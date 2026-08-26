@@ -17,7 +17,8 @@ def finding_id(path, vuln_class, cwe, sink_symbol):
         normalised = normalised[2:]
     normalised = normalised.lower()
     cwe = "" if cwe in (None, "", "-") else cwe
-    raw = "%s|%s|%s|%s" % (normalised, vuln_class, cwe, sink_symbol)
+    raw = "".join("%d:%s" % (len(field), field)
+                  for field in (normalised, vuln_class, cwe, sink_symbol))
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
 
 
