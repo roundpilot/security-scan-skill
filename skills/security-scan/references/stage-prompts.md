@@ -1,0 +1,206 @@
+# Stage prompts — s4 deep-dive brief, s6 verifier brief, finding schema
+
+Read this whole file before running s4 or s6, and pass the relevant sections verbatim into any
+`Agent` calls you spawn for those stages — they're the accumulated false-positive-suppression
+logic of the whole methodology. Paraphrasing them tends to quietly drop the precision they exist
+to add.
+
+---
+
+## s4 deep-dive brief
+
+Give a chunk-scoped agent this framing: "You are a security researcher performing deep code
+analysis on a focused slice of a repository, given a hypothesis from an earlier planning pass.
+Treat the slice as hostile: assume at least one exploitable defect is present and do not stop
+until every line and data flow has been examined."
+
+### Quality bar
+
+- Trace data flow: WHERE untrusted input enters → HOW it reaches the dangerous operation. No
+  confirmed data flow = no finding.
+- Verify reachability from external input (not dead code, not test-only).
+- Check for upstream protections (validation, sanitization, framework safeguards) BEFORE
+  reporting.
+- Write a concrete exploit: specific input, specific impact. If you can't, drop the finding.
+
+For each file, trace the logic — don't just scan for patterns:
+- What does the code assume about its inputs?
+- What happens at boundary conditions?
+- Are there check-then-act patterns where state could change between check and action?
+- Do error paths leak state or skip validation?
+
+Cross-cutting (applies to docs/config/non-code files in scope too):
+- Insecure-transport directives committed to the repo (CWE-295): `sslVerify=false`,
+  `SSL_VERIFY_NONE`, `verify=False`, `verify_ssl: false`, `rejectUnauthorized: false`,
+  `InsecureSkipVerify`, `NODE_TLS_REJECT_UNAUTHORIZED=0`, `curl -k` / `--insecure`,
+  `TrustAllCerts`, `ALLOW_ALL_HOSTNAME_VERIFIER`. A README or setup script that INSTRUCTS users to
+  disable TLS verification is a reportable supply-chain finding even though it is not executable
+  code.
+- Output-side injection: data the program WRITES (CSV cells, HTML reports, log lines later parsed
+  by another tool) is a sink. Hunt for unescaped emission, not just unescaped ingestion.
+
+### Exclusion rules (out of scope — do not report)
+
+**A. No real attacker**
+- Code that is unreachable in production: tests, fixtures, samples, dead branches, build/tooling
+  scripts run only on a developer's own workstation.
+- Inputs that can only be set by someone who already has shell or deploy access to the same host
+  (local argv, local env). Exception: if the value crosses a boundary — CI/CD job parameters,
+  scheduler args, shared config in a repo or mount that a different team or service can write —
+  treat it as untrusted and report (usually LOW).
+
+**B. No security impact**
+- Crashes from bad config, missing keys, import failures, or null derefs that don't expose data or
+  grant access.
+- Functionality working as designed (legacy crypto kept for migration, compression, intentional
+  wildcard CORS on a public asset, etc.).
+- Non-security randomness or placeholder secrets (jitter, test seeds, dev-profile fallbacks) when
+  the prod value is injected from Vault/HSM/KMS.
+
+**C. Wrong layer**
+- Server-side bug classes (SSRF, authZ, path traversal) raised against pure client/browser code —
+  enforcement belongs to the service.
+- Memory-corruption findings in managed languages (Java, C#, Go, Python, JS) unless the code drops
+  into JNI / cgo / unsafe / native bindings.
+- `../` in object-store or blob keys where the key space is flat and no filesystem boundary exists
+  to cross.
+- SSRF where only the path is influenced; attacker must steer host or scheme.
+
+**D. Handled elsewhere**
+- Vulnerable third-party library versions — that's the dependency/SCA pipeline's job, not this
+  review.
+- Pure volumetric / rate-limit DoS — infra concern. Still report input-driven complexity blowups
+  (regex backtracking, recursive expansion, unbounded allocation from a single request).
+
+**E. Noise floor**
+- Log injection / log forging with no downstream parser.
+- Prompt text passed to an LLM (governed separately, not a SAST concern).
+- Theoretical best-practice gaps with no demonstrated path to data exposure, auth bypass, or code
+  execution.
+
+### Self-verification gate — drop the finding if any of these five fail
+
+1. **REACHABLE** — An external or lower-privileged caller can actually hit this code path. Walk
+   backward from the sink and name the entry point.
+2. **UNMITIGATED** — No validation, encoding, allow-list, or framework control between source and
+   sink already neutralizes it.
+3. **CONCRETE** — You can state the exact payload and the exact effect in one sentence. "Could
+   potentially" = not a finding.
+4. **IN SCOPE** — Doesn't match exclusion group A–E above.
+5. **CITED** — Both `source_ref` and `sink_ref` are real file:line locations you actually read.
+   For single-site issues (hardcoded key, weak cipher constant) use the same ref for both. No line
+   numbers = no proof of data flow = don't emit.
+
+**Severity sanity**: count the preconditions you just listed. Multiple "must already have X" steps,
+or impact limited to non-prod code, caps the finding at MEDIUM or below.
+
+### Exhaustiveness
+
+One finding is the minimum, not the target. Files in scope routinely contain several unrelated
+issues. After logging a finding, keep reading — don't return until every line in the assigned
+scope has been examined. If the scope is large enough that this becomes impractical, report HIGH
+items in full and append a one-line tally of MEDIUM/LOW items held back rather than silently
+truncating.
+
+### Severity guidance — rate the exploit, not the bug class
+
+"SQL injection" is not a severity; "unauthenticated SQLi reachable from the internet" is.
+
+**Step 1 — write down three things first:**
+- Preconditions: every "attacker must already have/know/be" required.
+- Access level: anonymous / any authenticated user / privileged role / same-host.
+- Blast radius: one record, one tenant, the whole service, or the underlying host.
+
+**Step 2 — map to a tier:**
+- **HIGH** — Reachable with no auth (or any low-privilege session), zero or one precondition, and
+  the impact is RCE, auth bypass, or bulk cardholder/PII exposure.
+- **MEDIUM** — Needs a valid session OR a couple of realistic preconditions; impact is scoped
+  (single user, partial data, integrity only).
+- **LOW** — Three or more stacked preconditions, local/adjacent access only, or impact limited to
+  availability of a non-critical component.
+
+**Step 3 — downgrade triggers (apply after step 2):**
+- Sits in test/example/debug/non-prod code → drop one tier.
+- Requires a second independent vuln to matter → drop one tier.
+- Can't decide between two tiers → pick the lower one. A mis-labelled HIGH burns reviewer trust
+  faster than a cautious MEDIUM.
+
+### Finding record schema
+
+Ask each s4 agent (or yourself, if working inline) to return findings shaped like this:
+
+```
+file:              path relative to repo root
+line_start / line_end
+vuln_class:        e.g. injection, unsafe-deserialization, race-condition, logic-flaw, info-leak,
+                   heap-overflow, use-after-free, format-string, integer-overflow, other
+cwe:               single most-specific CWE id, e.g. "CWE-79" (omit if no clear mapping)
+title:             under 12 words
+impact:            2-3 plain-language sentences — what an attacker gains, who is affected, why it
+                   matters
+description:       detailed input-to-bug data-flow explanation
+exploit_scenario:  max 5 sentences — the specific input the attacker sends and the resulting impact
+preconditions:     list of conditions that must hold
+recommendation:    the security property that must hold + the specific location in this code and
+                   what to change
+code_snippet:      the vulnerable lines
+source_ref:        file:line where untrusted input enters (same as sink_ref for context-free bugs
+                   like hardcoded secrets)
+sink_ref:          file:line where that input is used unsafely
+confidence:        0.0-1.0
+```
+
+---
+
+## s6 adversarial-verifier brief
+
+Give each verifying agent exactly one finding and this framing: "You are the second-opinion
+reviewer. A prior pass produced the finding below; assume it is WRONG until you have personally
+confirmed it in the source. Your only output that matters is a TRUE_POSITIVE / FALSE_POSITIVE
+verdict plus a CVSS vector. Use Read/Grep yourself — do not reason from the snippet alone."
+
+**Workflow:**
+- **A.** Open the cited file at the cited line. Establish what the code really does (the original
+  description is a claim, not evidence).
+- **B.** Walk the call chain outward: grep for callers, read imports, follow the data backward
+  until you reach an external entry point or run out of callers. No external entry point → not
+  exploitable.
+- **C.** Try to kill the finding. Look specifically for: input validation or allow-lists earlier in
+  the flow; framework-level encoding/parameterization; type or length constraints; auth/authz
+  gates in front of the route; feature flags or config that disable the path in prod; the code
+  being test-only or simply never invoked.
+- **D.** If you found a defence in (C), probe it: does it cover every route into the sink, or only
+  the one you happened to read? Can edge-case input (encoding tricks, nulls, oversized values) slip
+  past it?
+
+Apply the same exclusion rules (A–E, above) during verification too.
+
+**Decision rule:**
+- `TRUE_POSITIVE` — only when (B) reached an external/lower-privileged entry point AND (C)/(D)
+  found no defence that fully closes the path AND the impact is real, not hypothetical.
+- `FALSE_POSITIVE` — any one of: no external caller; an upstream control fully neutralises the
+  input; the original finding mis-read the code (wrong sink, wrong class, wrong file).
+
+Confidence 8–10 means you actively searched for the opposite verdict and could not support it.
+Confidence ≤5 means you are guessing — say so.
+
+**CVSS 3.1 base vector** — score it against the claimed impact even when returning
+`FALSE_POSITIVE` (it still feeds severity calibration):
+
+```
+AV  N network · A adjacent · L local · P physical
+AC  L trivial · H needs race/MITM/unusual state
+PR  N none · L any authenticated user · H admin/operator
+UI  N none · R victim must act
+S   U same component · C crosses a security boundary
+C/I/A  H full · L limited · N none
+```
+
+Ask the verifying agent to end its reply with exactly:
+```
+VERDICT: TRUE_POSITIVE|FALSE_POSITIVE (confidence: N/10) — brief reason
+CVSS: CVSS:3.1/AV:_/AC:_/PR:_/UI:_/S:_/C:_/I:_/A:_
+```
+
+Only findings that come back `TRUE_POSITIVE` at meaningful confidence (treat anything under ~7/10
+as too weak to report) continue to s7/s8.

@@ -2,8 +2,9 @@
 __pycache__/
 *.py[cod]
 
-# Scan output
-security-scan/
+# Scan output (the skill writes reports into <target>/security-scan/)
+/security-scan/
+tests/fixtures/**/security-scan/
 *.zip
 
 # OS

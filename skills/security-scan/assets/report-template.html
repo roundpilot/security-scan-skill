@@ -1,0 +1,345 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Security Scan Report — {{APP_NAME}}</title>
+<!--
+  Security Scan Report Template v2.0
+  =========================
+  Replace {{PLACEHOLDERS}} with actual scan data when generating a report.
+
+  Required placeholders:
+    {{APP_NAME}}         - Application name (e.g., "Booking (CBS) SPA")
+    {{APP_DESCRIPTION}}  - One-line description of the app
+    {{TARGET_PATH}}      - Repository path scanned
+    {{SCAN_DATE}}        - Date of scan
+    {{FILE_COUNT}}       - Number of files scanned
+    {{TECH_STACK}}       - Technology stack summary
+    {{TOTAL_FINDINGS}}   - Total findings count
+    {{CRITICAL_COUNT}}, {{HIGH_COUNT}}, {{MEDIUM_COUNT}}, {{LOW_COUNT}} - Severity counts
+    {{CHAIN_COUNT}}      - Exploit chain count
+    {{RAW_FINDINGS}}     - Raw findings from S4
+    {{FILTERED_COUNT}}   - After S5 pre-filter
+    {{VERIFIED_COUNT}}   - After S6 verify
+    {{DEDUPED_COUNT}}    - After S7 dedup
+
+  Dynamic sections (repeat per finding):
+    Use the vuln-card HTML structure below.
+    For Exploit Scenarios: use callout-exploit class
+    For Recommendations:   use callout-recommend class
+
+  Dynamic sections (repeat per chain):
+    Use the chain-card HTML structure below.
+-->
+<style>
+  :root {
+    --bg: #0a0e1a;
+    --surface: #111827;
+    --surface2: #1a2236;
+    --border: #1e293b;
+    --text: #e2e8f0;
+    --text-muted: #94a3b8;
+    --critical: #ff3b5c;
+    --critical-bg: rgba(255,59,92,.08);
+    --high: #ff8c42;
+    --high-bg: rgba(255,140,66,.08);
+    --medium: #fbbf24;
+    --medium-bg: rgba(251,191,36,.08);
+    --low: #60a5fa;
+    --low-bg: rgba(96,165,250,.08);
+    --info: #a78bfa;
+    --info-bg: rgba(167,139,250,.08);
+    --accent: #06b6d4;
+    --positive: #34d399;
+    --chain: #e879f9;
+    --chain-bg: rgba(232,121,249,.06);
+    --radius: 12px;
+  }
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body { font-family:'Segoe UI',system-ui,-apple-system,sans-serif; background:var(--bg); color:var(--text); line-height:1.6; }
+  .container { max-width:1200px; margin:0 auto; padding:20px; }
+
+  /* ── Header ── */
+  .header { background:linear-gradient(135deg,#0f172a 0%,#1e1b4b 50%,#0f172a 100%); border:1px solid var(--border); border-radius:var(--radius); padding:40px; margin-bottom:24px; position:relative; overflow:hidden; }
+  .header::before { content:''; position:absolute; top:-50%; left:-50%; width:200%; height:200%; background:radial-gradient(circle at 30% 50%,rgba(6,182,212,.06) 0%,transparent 50%); pointer-events:none; }
+  .header h1 { font-size:2rem; font-weight:700; background:linear-gradient(135deg,#06b6d4,#a78bfa); -webkit-background-clip:text; -webkit-text-fill-color:transparent; margin-bottom:4px; }
+  .header .subtitle { color:var(--text-muted); font-size:.95rem; }
+  .header .meta { display:flex; gap:24px; margin-top:16px; flex-wrap:wrap; }
+  .header .meta-item { display:flex; align-items:center; gap:6px; font-size:.85rem; color:var(--text-muted); }
+  .header .meta-item .val { color:var(--text); font-weight:600; }
+
+  /* ── Stats Grid ── */
+  .stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:16px; margin-bottom:24px; }
+  .stat-card { background:var(--surface); border:1px solid var(--border); border-radius:var(--radius); padding:20px; text-align:center; transition:transform .2s,border-color .2s; }
+  .stat-card:hover { transform:translateY(-2px); border-color:var(--accent); }
+  .stat-card .stat-value { font-size:2rem; font-weight:700; }
+  .stat-card .stat-label { color:var(--text-muted); font-size:.8rem; text-transform:uppercase; letter-spacing:.05em; }
+  .stat-card.critical .stat-value { color:var(--critical); }
+  .stat-card.high .stat-value { color:var(--high); }
+  .stat-card.medium .stat-value { color:var(--medium); }
+  .stat-card.low .stat-value { color:var(--low); }
+  .stat-card.info .stat-value { color:var(--info); }
+  .stat-card.total .stat-value { color:var(--accent); }
+  .stat-card.chains .stat-value { color:var(--chain); }
+
+  /* ── Pipeline ── */
+  .pipeline { background:var(--surface); border:1px solid var(--border); border-radius:var(--radius); padding:24px; margin-bottom:24px; }
+  .pipeline h2 { font-size:1.1rem; color:var(--accent); margin-bottom:16px; }
+  .pipeline-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(120px,1fr)); gap:8px; }
+  .pipeline-stage { background:var(--surface2); border-radius:8px; padding:12px; text-align:center; border:1px solid transparent; }
+  .pipeline-stage.done { border-color:var(--positive); }
+  .pipeline-stage .stage-id { font-size:.7rem; color:var(--text-muted); text-transform:uppercase; letter-spacing:.1em; }
+  .pipeline-stage .stage-name { font-size:.85rem; font-weight:600; margin:4px 0; }
+  .pipeline-stage .stage-result { font-size:.75rem; color:var(--positive); }
+
+  /* ── Sections ── */
+  .section { margin-bottom:24px; }
+  .section-title { font-size:1.3rem; font-weight:700; margin-bottom:16px; padding-bottom:8px; border-bottom:2px solid var(--border); display:flex; align-items:center; gap:8px; }
+  .section-title .sev-dot { width:12px; height:12px; border-radius:50%; display:inline-block; }
+  .section-title .sev-dot.critical { background:var(--critical); }
+  .section-title .sev-dot.high { background:var(--high); }
+  .section-title .sev-dot.medium { background:var(--medium); }
+  .section-title .sev-dot.low { background:var(--low); }
+  .section-title .sev-dot.info { background:var(--info); }
+
+  /* ── Vulnerability Cards ── */
+  .vuln-card { background:var(--surface); border:1px solid var(--border); border-radius:var(--radius); margin-bottom:12px; overflow:hidden; transition:border-color .2s; }
+  .vuln-card:hover { border-color:var(--accent); }
+  .vuln-card.critical { border-left:4px solid var(--critical); }
+  .vuln-card.high { border-left:4px solid var(--high); }
+  .vuln-card.medium { border-left:4px solid var(--medium); }
+  .vuln-card.low { border-left:4px solid var(--low); }
+  .vuln-card.info { border-left:4px solid var(--info); }
+
+  .vuln-header { padding:16px 20px; cursor:pointer; display:flex; justify-content:space-between; align-items:center; }
+  .vuln-header:hover { background:var(--surface2); }
+  .vuln-header-left { display:flex; align-items:center; gap:12px; flex:1; min-width:0; }
+  .vuln-id { font-weight:700; font-size:.85rem; white-space:nowrap; padding:2px 8px; border-radius:4px; }
+  .vuln-id.critical { background:var(--critical-bg); color:var(--critical); }
+  .vuln-id.high { background:var(--high-bg); color:var(--high); }
+  .vuln-id.medium { background:var(--medium-bg); color:var(--medium); }
+  .vuln-id.low { background:var(--low-bg); color:var(--low); }
+  .vuln-id.info { background:var(--info-bg); color:var(--info); }
+  .vuln-title { font-weight:600; font-size:.95rem; }
+  .vuln-meta { display:flex; gap:8px; align-items:center; flex-shrink:0; }
+  .badge { padding:2px 8px; border-radius:4px; font-size:.7rem; font-weight:600; text-transform:uppercase; letter-spacing:.05em; }
+  .badge-cwe { background:rgba(6,182,212,.15); color:var(--accent); }
+  .badge-conf { background:rgba(148,163,184,.15); color:var(--text-muted); }
+  .chevron { transition:transform .3s; color:var(--text-muted); font-size:1.2rem; }
+  .chevron.open { transform:rotate(180deg); }
+
+  .vuln-body { display:none; padding:0 20px 20px; }
+  .vuln-body.open { display:block; }
+  .vuln-detail { margin-bottom:16px; }
+  .vuln-detail-label { font-size:.75rem; text-transform:uppercase; letter-spacing:.08em; color:var(--text-muted); margin-bottom:4px; font-weight:600; }
+  .vuln-detail-content { font-size:.9rem; color:var(--text); }
+  .vuln-detail-content p { margin-bottom:8px; }
+
+  /* ── Exploit Scenario Callout ── */
+  .callout-exploit { background:linear-gradient(135deg,rgba(255,59,92,.06) 0%,rgba(255,140,66,.04) 100%); border:1px solid rgba(255,59,92,.18); border-left:4px solid var(--critical); border-radius:var(--radius); padding:16px 20px; margin-bottom:16px; }
+  .callout-exploit .callout-header { display:flex; align-items:center; gap:8px; margin-bottom:8px; }
+  .callout-exploit .callout-icon { font-size:1rem; }
+  .callout-exploit .callout-title { font-size:.75rem; text-transform:uppercase; letter-spacing:.08em; color:var(--critical); font-weight:700; }
+  .callout-exploit .callout-body { font-size:.9rem; color:var(--text); line-height:1.7; }
+
+  /* ── Recommendation Callout ── */
+  .callout-recommend { background:linear-gradient(135deg,rgba(52,211,153,.06) 0%,rgba(6,182,212,.04) 100%); border:1px solid rgba(52,211,153,.18); border-left:4px solid var(--positive); border-radius:var(--radius); padding:16px 20px; margin-bottom:16px; }
+  .callout-recommend .callout-header { display:flex; align-items:center; gap:8px; margin-bottom:8px; }
+  .callout-recommend .callout-icon { font-size:1rem; }
+  .callout-recommend .callout-title { font-size:.75rem; text-transform:uppercase; letter-spacing:.08em; color:var(--positive); font-weight:700; }
+  .callout-recommend .callout-body { font-size:.9rem; color:var(--text); line-height:1.7; }
+
+  /* ── Code Blocks & Locations ── */
+  .code-block { background:#0d1117; border:1px solid #21262d; border-radius:8px; padding:16px; font-family:'Cascadia Code','Fira Code',monospace; font-size:.82rem; line-height:1.7; overflow-x:auto; white-space:pre-wrap; word-break:break-all; color:#c9d1d9; }
+  .vuln-location { display:inline-flex; align-items:center; gap:4px; background:var(--surface2); padding:2px 8px; border-radius:4px; font-size:.8rem; color:var(--accent); font-family:monospace; margin-top:4px; word-break:break-all; }
+  .vuln-grid { display:grid; grid-template-columns:1fr 1fr; gap:16px; }
+  @media (max-width:768px) { .vuln-grid { grid-template-columns:1fr; } }
+
+  /* ── Chain Cards ── */
+  .chain-card { background:var(--chain-bg); border:1px solid rgba(232,121,249,.2); border-radius:var(--radius); padding:20px; margin-bottom:12px; }
+  .chain-card h3 { color:var(--chain); font-size:1rem; margin-bottom:8px; display:flex; align-items:center; gap:8px; }
+  .chain-sev { padding:2px 8px; border-radius:4px; font-size:.7rem; font-weight:700; }
+  .chain-sev.critical { background:var(--critical-bg); color:var(--critical); }
+  .chain-sev.high { background:var(--high-bg); color:var(--high); }
+  .chain-flow { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin:12px 0; padding:12px; background:rgba(0,0,0,.2); border-radius:8px; }
+  .chain-step { background:var(--surface2); padding:4px 10px; border-radius:6px; font-size:.82rem; font-weight:600; color:var(--text); border:1px solid var(--border); }
+  .chain-arrow { color:var(--chain); font-weight:700; }
+  .chain-desc { font-size:.88rem; color:var(--text-muted); }
+
+  /* ── Positive Controls ── */
+  .positive-card { background:rgba(52,211,153,.05); border:1px solid rgba(52,211,153,.2); border-radius:var(--radius); padding:16px; margin-bottom:8px; }
+  .positive-card h4 { color:var(--positive); font-size:.9rem; margin-bottom:4px; }
+  .positive-card p { color:var(--text-muted); font-size:.85rem; }
+
+  /* ── Footer ── */
+  .footer { text-align:center; padding:24px; color:var(--text-muted); font-size:.8rem; border-top:1px solid var(--border); margin-top:32px; }
+  .expand-all { background:var(--surface2); color:var(--accent); border:1px solid var(--border); padding:6px 16px; border-radius:6px; cursor:pointer; font-size:.85rem; margin-bottom:16px; }
+  .expand-all:hover { background:var(--accent); color:var(--bg); }
+</style>
+</head>
+<body>
+<div class="container">
+
+<!-- ══════════════════ HEADER ══════════════════ -->
+<div class="header">
+  <h1>Security Scan Report</h1>
+  <div class="subtitle">{{APP_NAME}} — {{APP_DESCRIPTION}}</div>
+  <div class="meta">
+    <div class="meta-item">Target: <span class="val">{{TARGET_PATH}}</span></div>
+    <div class="meta-item">Date: <span class="val">{{SCAN_DATE}}</span></div>
+    <div class="meta-item">Engine: <span class="val">Claude Code Security Scan</span></div>
+    <div class="meta-item">Files: <span class="val">{{FILE_COUNT}}</span></div>
+    <div class="meta-item">Stack: <span class="val">{{TECH_STACK}}</span></div>
+  </div>
+</div>
+
+<!-- ══════════════════ STATS ══════════════════ -->
+<div class="stats">
+  <div class="stat-card total"><div class="stat-value">{{TOTAL_FINDINGS}}</div><div class="stat-label">Total Findings</div></div>
+  <div class="stat-card critical"><div class="stat-value">{{CRITICAL_COUNT}}</div><div class="stat-label">Critical</div></div>
+  <div class="stat-card high"><div class="stat-value">{{HIGH_COUNT}}</div><div class="stat-label">High</div></div>
+  <div class="stat-card medium"><div class="stat-value">{{MEDIUM_COUNT}}</div><div class="stat-label">Medium</div></div>
+  <div class="stat-card low"><div class="stat-value">{{LOW_COUNT}}</div><div class="stat-label">Low</div></div>
+  <div class="stat-card chains"><div class="stat-value">{{CHAIN_COUNT}}</div><div class="stat-label">Exploit Chains</div></div>
+</div>
+
+<!-- ══════════════════ PIPELINE ══════════════════ -->
+<div class="pipeline">
+  <h2>Pipeline Execution</h2>
+  <div class="pipeline-grid">
+    <div class="pipeline-stage done"><div class="stage-id">S1</div><div class="stage-name">Survey</div><div class="stage-result">{{FILE_COUNT}} files</div></div>
+    <div class="pipeline-stage done"><div class="stage-id">S2</div><div class="stage-name">Threat Model</div><div class="stage-result">STRIDE</div></div>
+    <div class="pipeline-stage done"><div class="stage-id">S3</div><div class="stage-name">Decompose</div><div class="stage-result">chunks</div></div>
+    <div class="pipeline-stage done"><div class="stage-id">S4</div><div class="stage-name">Deep Dive</div><div class="stage-result">{{RAW_FINDINGS}} raw</div></div>
+    <div class="pipeline-stage done"><div class="stage-id">S5</div><div class="stage-name">Pre-filter</div><div class="stage-result">{{FILTERED_COUNT}} kept</div></div>
+    <div class="pipeline-stage done"><div class="stage-id">S6</div><div class="stage-name">Verify</div><div class="stage-result">{{VERIFIED_COUNT}} TP</div></div>
+    <div class="pipeline-stage done"><div class="stage-id">S7</div><div class="stage-name">Dedup</div><div class="stage-result">→ {{DEDUPED_COUNT}}</div></div>
+    <div class="pipeline-stage done"><div class="stage-id">S8</div><div class="stage-name">Chain</div><div class="stage-result">{{CHAIN_COUNT}} chains</div></div>
+    <div class="pipeline-stage done"><div class="stage-id">S9</div><div class="stage-name">Report</div><div class="stage-result">HTML</div></div>
+  </div>
+</div>
+
+<button class="expand-all" onclick="toggleAll()">Expand / Collapse All</button>
+
+<!-- ══════════════════ FINDINGS ══════════════════
+
+  For each severity tier, create a section like:
+
+  <div class="section">
+    <div class="section-title"><span class="sev-dot critical"></span> Critical Findings (N)</div>
+
+    Then for each finding, use a vuln-card:
+
+    <div class="vuln-card critical">
+      <div class="vuln-header" onclick="toggle(this)">
+        <div class="vuln-header-left">
+          <span class="vuln-id critical">VULN-001</span>
+          <span class="vuln-title">Finding Title</span>
+        </div>
+        <div class="vuln-meta">
+          <span class="badge badge-cwe">CWE-XXX</span>
+          <span class="badge badge-conf">CVSS X.X</span>
+          <span class="chevron">▼</span>
+        </div>
+      </div>
+      <div class="vuln-body">
+        <div class="vuln-detail">
+          <div class="vuln-detail-label">Description</div>
+          <div class="vuln-detail-content">Detailed description...</div>
+        </div>
+        <div class="vuln-detail">
+          <div class="vuln-detail-label">Vulnerable Code</div>
+          <div class="code-block">code snippet here</div>
+          <div class="vuln-location">filename:line-range</div>
+        </div>
+
+        USE CALLOUT FOR EXPLOIT SCENARIO:
+        <div class="callout-exploit">
+          <div class="callout-header"><span class="callout-icon">!</span><span class="callout-title">Exploit Scenario</span></div>
+          <div class="callout-body">Step-by-step attack scenario...</div>
+        </div>
+
+        USE CALLOUT FOR RECOMMENDATION:
+        <div class="callout-recommend">
+          <div class="callout-header"><span class="callout-icon">+</span><span class="callout-title">Recommendation</span></div>
+          <div class="callout-body">How to fix...</div>
+        </div>
+
+        <div class="vuln-detail">
+          <div class="vuln-detail-label">Data Flow</div>
+          <div class="vuln-detail-content"><strong>Source:</strong> ...<br><strong>Sink:</strong> ...</div>
+        </div>
+      </div>
+    </div>
+
+    When Exploit Scenario and Recommendation appear side-by-side, wrap them in:
+    <div class="vuln-grid">
+      <div class="callout-exploit">...</div>
+      <div class="callout-recommend">...</div>
+    </div>
+
+  </div>
+
+  ══════════════════ EXPLOIT CHAINS ══════════════════
+
+  <div class="section">
+    <div class="section-title" style="color:var(--chain);">Exploit Chains (N)</div>
+
+    <div class="chain-card">
+      <h3><span class="chain-sev critical">CRITICAL</span> Chain N: Title</h3>
+      <div class="chain-flow">
+        <span class="chain-step">VULN-XXX Step</span>
+        <span class="chain-arrow">→</span>
+        <span class="chain-step">VULN-YYY Step</span>
+      </div>
+      <div class="chain-desc">Narrative of the attack chain...</div>
+    </div>
+  </div>
+
+  ══════════════════ POSITIVE CONTROLS ══════════════════
+
+  <div class="section">
+    <div class="section-title" style="color:var(--positive);">Positive Security Controls (N)</div>
+
+    <div class="positive-card">
+      <h4>Control Name</h4>
+      <p>Description of the positive control observed.</p>
+    </div>
+  </div>
+
+-->
+
+{{FINDINGS_HTML}}
+
+<!-- ══════════════════ FOOTER ══════════════════ -->
+<div class="footer">
+  <p>Security Audit — Generated {{SCAN_DATE}} — All findings are <strong>triage candidates, not confirmed vulnerabilities</strong></p>
+  <p>Engine: Claude Code Security Scan • {{RAW_FINDINGS}} raw → {{DEDUPED_COUNT}} verified unique findings</p>
+</div>
+
+</div>
+
+<script>
+function toggle(header) {
+  const body = header.nextElementSibling;
+  const chevron = header.querySelector('.chevron');
+  body.classList.toggle('open');
+  chevron.classList.toggle('open');
+}
+
+function toggleAll() {
+  const bodies = document.querySelectorAll('.vuln-body');
+  const anyOpen = Array.from(bodies).some(b => b.classList.contains('open'));
+  bodies.forEach(b => {
+    if (anyOpen) b.classList.remove('open');
+    else b.classList.add('open');
+  });
+  document.querySelectorAll('.chevron').forEach(c => {
+    if (anyOpen) c.classList.remove('open');
+    else c.classList.add('open');
+  });
+}
+</script>
+</body>
+</html>
