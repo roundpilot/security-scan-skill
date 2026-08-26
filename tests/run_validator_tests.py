@@ -42,5 +42,14 @@ class TestHappyPath(unittest.TestCase):
         self.assertIn("OK", out)
 
 
+class TestSchemaChecks(unittest.TestCase):
+    def test_unknown_vuln_class_rejected(self):
+        doc = load_valid()
+        doc["findings"][0]["vuln_class"] = "sql-injection"
+        code, out = validate_doc(doc)
+        self.assertEqual(code, 1, out)
+        self.assertIn("not in", out)
+
+
 if __name__ == "__main__":
     unittest.main()

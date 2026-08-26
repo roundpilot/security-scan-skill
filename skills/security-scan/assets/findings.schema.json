@@ -50,7 +50,21 @@
         "properties": {
           "id": {"type": "string", "pattern": "^[0-9a-f]{16}(-[0-9]+)?$"},
           "title": {"type": "string"},
-          "vuln_class": {"type": "string"},
+          "vuln_class": {
+            "type": "string",
+            "enum": [
+              "injection",
+              "unsafe-deserialization",
+              "race-condition",
+              "logic-flaw",
+              "info-leak",
+              "heap-overflow",
+              "use-after-free",
+              "format-string",
+              "integer-overflow",
+              "other"
+            ]
+          },
           "cwe": {"type": ["string", "null"]},
           "severity": {
             "type": "object",
