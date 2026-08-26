@@ -17,9 +17,10 @@ powerful features on sight.
       whether the caller's own reach is otherwise in scope, that the feature RESTORES, REINSTATES,
       REPLAYS, or RECOVERS a role, permission grant, membership, or other authorization-relevant
       fact from a prior snapshot/backup/version/undo history WITHOUT re-validating that fact
-      against CURRENT authorization ground truth — so the request silently brings back an
-      authorization that a later, independent action (a demotion, a revocation, an offboarding)
-      deliberately ended. A different principal on the other end is necessary but NOT sufficient
+      against CURRENT authorization ground truth, AND that a later, independent action — a
+      demotion, a revocation, an offboarding, or equivalent — deliberately ended that authorization
+      before the restore. The finding must NAME that specific ending action; if none can be named,
+      this branch does not apply. A different principal on the other end is necessary but NOT sufficient
       for the first branch: an org-admin export correctly scoped to `tenant_id ==
       session.tenant_id` that returns every user IN THAT TENANT touches a different principal on
       every row, yet reaching those rows is the entire point of the admin role — NOT a finding.

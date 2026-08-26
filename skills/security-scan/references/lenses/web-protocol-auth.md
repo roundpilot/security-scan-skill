@@ -25,13 +25,20 @@ verification logic, and (b) EITHER shape 1 OR shape 2, stated in one sentence:
 Two categories of "weaker, not wrong" are NEITHER shape and stay out of scope for this lens: the
 ABSENCE of a hardening header or best-practice setting (missing HSTS, no rate limit, no
 `SameSite`), and a PARAMETER or policy choice inside an otherwise-correct shape-2 routine (a lower
-bcrypt/Argon2/PBKDF2 cost factor or iteration count than best practice, a long-but-nonzero
-access-token TTL, no refresh-token rotation, a generous-but-nonzero password-reset expiry).
+bcrypt/Argon2/PBKDF2 cost factor or iteration count than best practice, an access-token TTL or
+password-reset expiry that is long but still BOUNDED to an operationally meaningful window
+(typically hours to a few weeks), or no refresh-token rotation).
 Neither disagrees with a second reader (shape 1), and neither is a step a routine OMITS or
 performs incorrectly (shape 2) — in both, the check/hash/rotation the property requires is
 present and executes correctly, just at a strength, duration, or infrastructure posture someone
-could reasonably tune. That's posture and policy, not a defective implementation of a check the
-code undertakes. It stays out of scope for this lens. If you cannot name either the two
+could reasonably tune within that bound. That's posture and policy, not a defective implementation
+of a check the code undertakes, and it stays out of scope for this lens. A lifetime so long — a
+password-reset token measured in years, an access-token TTL that lands in years because of a
+seconds-versus-days units error — that it provides no practical expiry at all is not this kind of
+tuning: the check still runs, but it no longer guarantees the property an expiry check exists to
+guarantee, the same as if the check were absent, so it is NOT covered by this exclusion; cite it
+under shape 2 on the same "no expiry" ground as a check that is missing outright, naming the
+routine as usual. If you cannot name either the two
 disagreeing readers and the field they disagree on (shape 1), OR the routine and the exact step
 it is missing or gets wrong (shape 2), drop it.
 

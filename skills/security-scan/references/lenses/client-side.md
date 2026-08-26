@@ -20,8 +20,11 @@ extension, a webview, or any code shipped to run on someone else's machine.
       deliberately chose to integrate with: `postMessage(data, '*')` or an attacker-influenced
       targetOrigin reaching any listening frame; a cross-origin request to a URL that is
       attacker-controlled or attacker-influenced (built from a query param, `document.referrer`,
-      a stored value, an open redirect) rather than an endpoint the application's own code
-      hardcodes or configures; or third-party script/iframe content that obtains the data WITHOUT
+      a stored value, an open redirect) rather than an endpoint the application's own OPERATORS
+      hardcode or configure — NOT an endpoint sourced from a lower-trust party's own
+      configuration (a tenant's, a user's, a third-party integrator's) and then applied to a
+      DIFFERENT principal's session that party doesn't own; or third-party script/iframe content
+      that obtains the data WITHOUT
       the application's own integration code having deliberately handed it over — a
       compromised/rogue ad or widget script scraping page state it was never given, or an iframe
       whose origin is never verified before the page posts sensitive data to it.
