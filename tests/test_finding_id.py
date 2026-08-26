@@ -82,5 +82,58 @@ class TestFindingId(unittest.TestCase):
         self.assertEqual(proc.returncode, 2, proc.stdout)
 
 
+class TestChainId(unittest.TestCase):
+    def test_is_sixteen_lowercase_hex(self):
+        value = mod.chain_id(["aaaa1111bbbb2222", "cccc3333dddd4444"])
+        self.assertEqual(len(value), 16)
+        self.assertTrue(all(c in "0123456789abcdef" for c in value))
+
+    def test_is_deterministic(self):
+        steps = ["aaaa1111bbbb2222", "cccc3333dddd4444"]
+        self.assertEqual(mod.chain_id(steps), mod.chain_id(list(steps)))
+
+    def test_order_is_significant(self):
+        self.assertNotEqual(
+            mod.chain_id(["aaaa1111bbbb2222", "cccc3333dddd4444"]),
+            mod.chain_id(["cccc3333dddd4444", "aaaa1111bbbb2222"]),
+        )
+
+    def test_different_step_set_gives_different_id(self):
+        self.assertNotEqual(
+            mod.chain_id(["aaaa1111bbbb2222", "cccc3333dddd4444"]),
+            mod.chain_id(["aaaa1111bbbb2222", "eeee5555ffff6666"]),
+        )
+
+    def test_does_not_collide_with_a_finding_id_of_the_same_encoding(self):
+        # Without the "chain:" domain separator, chain_id(["a", "b", "c", "d"])
+        # would length-prefix-encode to the exact same bytes finding_id's four
+        # fields do for finding_id("a", "b", "c", "d"): "1:a1:b1:c1:d" either
+        # way. The domain separator is what keeps the two id families apart.
+        self.assertNotEqual(
+            mod.finding_id("a", "b", "c", "d"),
+            mod.chain_id(["a", "b", "c", "d"]),
+        )
+
+    def test_field_content_cannot_forge_a_separator(self):
+        """Regression: encoding must be injective across step sequences,
+        same as finding_id's four fields."""
+        self.assertNotEqual(
+            mod.chain_id(["a|b", "c"]),
+            mod.chain_id(["a", "b|c"]),
+        )
+
+    def test_cli_chain_mode_matches_the_library_function(self):
+        proc = subprocess.run(
+            [sys.executable, os.path.join(ASSETS, "finding_id.py"),
+             "--chain", "aaaa1111bbbb2222", "cccc3333dddd4444"],
+            capture_output=True, text=True,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(
+            proc.stdout.strip(),
+            mod.chain_id(["aaaa1111bbbb2222", "cccc3333dddd4444"]),
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

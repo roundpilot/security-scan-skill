@@ -1,10 +1,20 @@
 #!/usr/bin/env python3
-"""Derive a stable security-scan finding id.
+"""Derive stable security-scan finding ids and chain ids.
 
-The id deliberately excludes line numbers so a finding survives the file
-being edited. See references/cross-run.md.
+The finding id deliberately excludes line numbers so a finding survives the
+file being edited. See references/cross-run.md.
 
-Usage: python finding_id.py <path> <vuln_class> <cwe|-> <sink_symbol>
+Usage:
+    finding_id.py <path> <vuln_class> <cwe|-> <sink_symbol>
+        Print a finding id: 16 lowercase hex chars derived from those four
+        inputs. See finding_id().
+
+    finding_id.py --chain <step_id> [<step_id> ...]
+        Print a chain id: 16 lowercase hex chars derived from an ordered
+        sequence of finding ids. See chain_id(). The leading --chain flag is
+        a required, unambiguous mode marker: a real <path> in the four-
+        argument form above is never literally "--chain", so the two forms
+        cannot be confused with (or accidentally parsed as) one another.
 """
 import hashlib
 import sys
@@ -22,9 +32,42 @@ def finding_id(path, vuln_class, cwe, sink_symbol):
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
 
 
+def chain_id(step_ids):
+    """Return 16 lowercase hex chars identifying this exploit chain across runs.
+
+    A chain's identity is the ordered sequence of findings it comprises: two
+    runs that rediscover the same findings in the same order describe the
+    same chain and must produce the same chain id -- that is what lets a
+    chain carry across runs the way a finding does. Order is significant:
+    reordering step_ids yields a different id, which is correct because a
+    chain's steps are an ordered attack sequence, not a set.
+
+    Uses the same length-prefixed encoding discipline as finding_id(), so a
+    step id containing separator-like characters cannot forge a step
+    boundary. The encoded sequence is then prefixed with the literal domain
+    separator "chain:" before hashing. This guarantees a chain id can never
+    collide with a finding id: without the prefix, a chain whose steps
+    happen to length-prefix-encode to the exact same bytes as some finding's
+    four length-prefixed fields would hash identically to that finding's id
+    (finding_id has no such prefix of its own). With it, the two families'
+    hashed inputs always differ by at least the "chain:" prefix.
+    """
+    encoded = "".join("%d:%s" % (len(step), step) for step in step_ids)
+    raw = "chain:" + encoded
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
+
+
 def main(argv):
+    if len(argv) >= 2 and argv[1] == "--chain":
+        steps = argv[2:]
+        if not steps:
+            print("usage: finding_id.py --chain <step_id> [<step_id> ...]", file=sys.stderr)
+            return 2
+        print(chain_id(steps))
+        return 0
     if len(argv) != 5:
         print("usage: finding_id.py <path> <vuln_class> <cwe|-> <sink_symbol>", file=sys.stderr)
+        print("       finding_id.py --chain <step_id> [<step_id> ...]", file=sys.stderr)
         return 2
     print(finding_id(argv[1], argv[2], argv[3], argv[4]))
     return 0

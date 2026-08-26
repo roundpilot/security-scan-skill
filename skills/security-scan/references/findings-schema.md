@@ -97,6 +97,8 @@ One entry per confirmed true positive. Every field below is required.
 
 **CVSS vector grammar** (applies to every `cvss_vector` field in this document — `findings[]`, `rejected[]`, and `chains[]` alike): `CVSS:3.1/AV:{N,A,L,P}/AC:{L,H}/PR:{N,L,H}/UI:{N,R}/S:{U,C}/C:{N,L,H}/I:{N,L,H}/A:{N,L,H}` — metrics in exactly that order, each a single uppercase letter from its allowed set. The validator enforces this by regex; reordered, lowercased, or spelled-out metrics fail.
 
+**`source_ref`/`sink_ref` grammar**: `path:line`, enforced by the pattern `^[^:]+:[0-9]+$` — a non-empty path containing no colon, followed by a literal `:` and a 1-based line number. Notably, the path portion may not itself contain a colon.
+
 **`status` semantics:** `new` = first seen this run, and `first_seen_run` equals `run.n`. `carried` = confirmed in a prior run and still present. `regressed` = was absent in the immediately previous run but confirmed in one before that, and is present again now.
 
 There is deliberately no `fixed` status. A finding that is no longer present is simply absent from `findings[]`; s11 computes the "apparently fixed" list at render time by diffing this run's ids against the previous run's known-confirmed set.
@@ -123,7 +125,7 @@ The audit trail: findings that were considered and turned down, with the reasoni
 
 One entry per exploit chain linking multiple findings into a single narrative.
 
-- `id` — string, same id family as findings and rejections
+- `id` — string, its own derivation from the chain's ordered `steps` — **not** the same four-input derivation as `findings[]`/`rejected[]`; see **Deriving `id`** below
 - `title` — string
 - `steps` — string[], ordered; every entry must resolve to an id in `findings[]` **only** — not the `findings[]`/`rejected[]` union that `duplicate_of` uses above; a chain step must reference a live confirmed finding
 - `severity` — a single enum string (`informational`, `low`, `medium`, `high`, `critical`), unlike the per-finding `severity`, which is an object
@@ -155,9 +157,9 @@ One object recording what was actually scanned. Silent truncation reads as full 
 
 ## Deriving `id`
 
-Every `id` in `findings[]`, `rejected[]`, and `chains[]` is derived, not invented. It is computed from four inputs: the finding's file path (repo-relative, forward slashes, lowercased), its `vuln_class`, its `cwe` (empty when there is none), and the sink symbol — the enclosing function or method name at `sink_ref`, or the sink API name itself (e.g. `Files.write`) when there is no enclosing function. Those four fields are length-prefixed and concatenated, hashed with SHA-256, and truncated to the first 16 hex characters. Length-prefixing — rather than a bare `|`-join — exists so a `|` character inside the path or sink symbol cannot forge a field boundary and silently merge two distinct findings into one id. Line numbers are deliberately excluded, which is what lets a finding survive the file around it being edited — the linchpin of cross-run matching. `rejected[]` entries use the identical derivation, so a finding rejected in one run and confirmed in a later one resolves to the same id.
+There are two id families in this document, with two different derivations. Neither is invented by hand — both are computed by the same script.
 
-**Do not compute this hash yourself.** A language model cannot compute SHA-256 reliably by hand, and a wrong-but-plausible-looking id is worse than an obviously missing one — it silently breaks cross-run matching instead of failing loudly. Run the script:
+**`findings[]` and `rejected[]` share one derivation.** Each `id` is computed from four inputs: the finding's file path (repo-relative, forward slashes, lowercased), its `vuln_class`, its `cwe` (empty when there is none), and the sink symbol — the enclosing function or method name at `sink_ref`, or the sink API name itself (e.g. `Files.write`) when there is no enclosing function. Those four fields are length-prefixed and concatenated, hashed with SHA-256, and truncated to the first 16 hex characters. Length-prefixing — rather than a bare `|`-join — exists so a `|` character inside the path or sink symbol cannot forge a field boundary and silently merge two distinct findings into one id. Line numbers are deliberately excluded, which is what lets a finding survive the file around it being edited — the linchpin of cross-run matching. `rejected[]` entries use the identical derivation, so a finding rejected in one run and confirmed in a later one resolves to the same id.
 
 ```bash
 python skills/security-scan/assets/finding_id.py <path> <vuln_class> <cwe|-> <sink_symbol>
@@ -165,7 +167,15 @@ python skills/security-scan/assets/finding_id.py <path> <vuln_class> <cwe|-> <si
 
 Pass `-` for the `<cwe|->` argument when the finding has no CWE — the script treats `-`, an empty string, and no value identically. The `cwe` field actually written into `findings.json` must still be a real `CWE-<digits>` string or JSON `null`, never the literal `-`; that placeholder exists only for this command line.
 
-The result is 16 lowercase hex characters, optionally followed by a collision suffix (`-2`, `-3`, ...) — the schema enforces the pattern `^[0-9a-f]{16}(-[0-9]+)?$`. Ids must be unique across `findings[]` and `rejected[]` combined *within a single run*; on the rare occasion that two genuinely distinct findings hash to the same 16 characters, append `-2`, `-3`, and so on by hand, and record the collision in `coverage.truncation_notes`. A repeated id across different runs is the intended signal, not a collision — it is how a finding is recognized as `carried` or `regressed`.
+**`chains[]` has its own, unrelated derivation.** A chain aggregates several findings — potentially spanning different files, `vuln_class`es, and sinks — so there is no single finding to pull the four inputs above from. A chain's identity is instead the ordered sequence of `steps` (finding ids) it comprises: two runs that rediscover the same findings in the same order describe the same chain and must produce the same chain id, which is what lets a chain carry across runs the way a finding does. Each step id is length-prefixed with the identical discipline used above, the encoded sequence is concatenated, and the result is prefixed with the literal domain separator `chain:` before hashing with SHA-256 and truncating to 16 hex characters. The `chain:` prefix guarantees a chain id can never collide with a finding/rejected id, even one that would otherwise length-prefix-encode to the exact same bytes — without it, a chain whose steps happen to encode identically to some finding's four fields would hash to that finding's id, since `finding_id` has no such prefix of its own. **Order is significant**: reordering a chain's `steps` produces a different id — this is correct, not a defect, because a chain's steps are an ordered attack sequence, not a set.
+
+```bash
+python skills/security-scan/assets/finding_id.py --chain <step_id> [<step_id> ...]
+```
+
+**Do not compute either hash yourself.** A language model cannot compute SHA-256 reliably by hand, and a wrong-but-plausible-looking id is worse than an obviously missing one — it silently breaks cross-run matching instead of failing loudly. Always run the script, for both finding ids and chain ids.
+
+The result of either form is 16 lowercase hex characters, optionally followed by a collision suffix (`-2`, `-3`, ...) — the schema enforces the pattern `^[0-9a-f]{16}(-[0-9]+)?$` for every `id` in this document, `chains[]` included. Ids must be unique across `findings[]` and `rejected[]` combined *within a single run*; on the rare occasion that two genuinely distinct findings hash to the same 16 characters, append `-2`, `-3`, and so on by hand, and record the collision in `coverage.truncation_notes`. `chains[]` ids occupy a separate namespace from `findings[]`/`rejected[]` — the `chain:` domain separator makes a cross-family collision structurally impossible — so they are not part of that combined-uniqueness check. A repeated `findings[]`/`rejected[]` id across different runs is the intended signal, not a collision — it is how a finding is recognized as `carried` or `regressed`. A repeated `chains[]` id across runs is the analogous signal for a chain — the same ordered step sequence was rediscovered — even though `chains[]` carries no `status` field of its own to record that fact.
 
 ## Validating
 
