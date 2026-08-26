@@ -69,6 +69,54 @@ def walk(value, spec, ptr, errs):
             walk(item, spec["items"], "%s/%d" % (ptr, index), errs)
 
 
+def cross_checks(doc, errs):
+    if not isinstance(doc, dict):
+        return
+    findings = doc.get("findings") or []
+    rejected = doc.get("rejected") or []
+    # Only string ids are hashable-safe and schema-valid; a malformed id
+    # (e.g. a JSON array/object) is left for walk()'s type check to report
+    # rather than crashing this set/dict membership logic on it.
+    finding_ids = {f.get("id") for f in findings if isinstance(f, dict) and isinstance(f.get("id"), str)}
+
+    seen = {}
+    for label, items in (("findings", findings), ("rejected", rejected)):
+        for index, item in enumerate(items):
+            if not isinstance(item, dict):
+                continue
+            fid = item.get("id")
+            if not isinstance(fid, str):
+                continue
+            if fid in seen:
+                errs.append(("/%s/%d/id" % (label, index),
+                             "duplicate id %r, also at %s" % (fid, seen[fid])))
+            else:
+                seen[fid] = "/%s/%d" % (label, index)
+
+    for index, chain in enumerate(doc.get("chains") or []):
+        if not isinstance(chain, dict):
+            continue
+        for position, step in enumerate(chain.get("steps") or []):
+            if isinstance(step, str) and step not in finding_ids:
+                errs.append(("/chains/%d/steps/%d" % (index, position),
+                             "dangling finding id %r" % step))
+
+    for index, item in enumerate(rejected):
+        if isinstance(item, dict) and item.get("reason_code") == "DUPLICATE_OF":
+            target = item.get("duplicate_of")
+            if isinstance(target, (str, type(None))) and target not in finding_ids:
+                errs.append(("/rejected/%d/duplicate_of" % index,
+                             "must reference an existing finding id, got %r" % target))
+
+    coverage = doc.get("coverage")
+    if isinstance(coverage, dict):
+        planned = coverage.get("chunks_planned")
+        completed = coverage.get("chunks_completed")
+        if isinstance(planned, int) and isinstance(completed, int) and completed > planned:
+            errs.append(("/coverage/chunks_completed",
+                         "%d exceeds chunks_planned %d" % (completed, planned)))
+
+
 def main(argv):
     if len(argv) < 2:
         print("usage: validate_findings.py <findings.json> [schema.json]", file=sys.stderr)
@@ -86,10 +134,11 @@ def main(argv):
 
     errs = []
     known = schema.get("x-known-versions", ["1.0"])
-    if isinstance(doc, dict) and "schema_version" in doc:
-        if doc.get("schema_version") not in known:
-            errs.append(("/schema_version", "unknown schema_version %r" % doc.get("schema_version")))
+    if isinstance(doc, dict) and isinstance(doc.get("schema_version"), str):
+        if doc["schema_version"] not in known:
+            errs.append(("/schema_version", "unknown schema_version %r" % doc["schema_version"]))
     walk(doc, schema, "", errs)
+    cross_checks(doc, errs)
 
     if errs:
         for ptr, msg in errs:

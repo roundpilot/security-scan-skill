@@ -117,6 +117,128 @@ class TestValidatorRobustness(unittest.TestCase):
         code, out = validate_doc(doc)
         self.assertEqual(code, 0, out)
 
+    def test_non_string_schema_version_single_violation(self):
+        # Finding 7: a present-but-non-string schema_version (e.g. null)
+        # must surface only the walk() type-mismatch violation, not also
+        # a misleading "unknown schema_version None" one from the
+        # known-versions check.
+        doc = load_valid()
+        doc["schema_version"] = None
+        code, out = validate_doc(doc)
+        self.assertEqual(code, 1, out)
+        self.assertNotIn("unknown schema_version", out)
+        self.assertIn("expected type string, got NoneType", out)
+        self.assertIn("1 violation(s)", out)
+
+    def test_non_string_id_in_cross_checks_no_crash(self):
+        # Additional hardening found alongside the cross_checks work: a
+        # finding id, chain step, or duplicate_of that is a JSON array or
+        # object (not a string) must not crash the set/dict membership
+        # tests in cross_checks with an unhashable-type TypeError. It
+        # should surface as an ordinary walk() type violation instead.
+        mutations = {
+            "finding_id_is_list": lambda doc: doc["findings"][0].__setitem__(
+                "id", ["not", "a", "string"]
+            ),
+            "chain_step_is_dict": lambda doc: doc["chains"][0]["steps"].__setitem__(
+                0, {"nested": "dict"}
+            ),
+            "duplicate_of_is_list": lambda doc: (
+                doc["rejected"][0].__setitem__("reason_code", "DUPLICATE_OF"),
+                doc["rejected"][0].__setitem__("duplicate_of", [1, 2]),
+            ),
+        }
+        for name, mutate in mutations.items():
+            with self.subTest(mutation=name):
+                doc = load_valid()
+                mutate(doc)
+                code, out = validate_doc(doc)
+                self.assertEqual(code, 1, out)
+                self.assertNotIn("Traceback", out)
+                self.assertIn("expected type", out)
+
+
+class TestSchemaChecks(unittest.TestCase):
+    def test_bad_enum_rejected(self):
+        doc = load_valid()
+        doc["findings"][0]["severity"]["overall"] = "catastrophic"
+        code, out = validate_doc(doc)
+        self.assertEqual(code, 1, out)
+        self.assertIn("not in", out)
+
+    def test_extra_property_rejected(self):
+        doc = load_valid()
+        doc["findings"][0]["surprise"] = "unexpected"
+        code, out = validate_doc(doc)
+        self.assertEqual(code, 1, out)
+        self.assertIn("additional property not allowed", out)
+
+    def test_missing_required_rejected(self):
+        doc = load_valid()
+        del doc["findings"][0]["intended_behavior"]
+        code, out = validate_doc(doc)
+        self.assertEqual(code, 1, out)
+        self.assertIn("missing required property 'intended_behavior'", out)
+
+    def test_bad_cvss_rejected(self):
+        doc = load_valid()
+        doc["findings"][0]["cvss_vector"] = "CVSS:3.1/AV:Z/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N"
+        code, out = validate_doc(doc)
+        self.assertEqual(code, 1, out)
+        self.assertIn("does not match pattern", out)
+
+    def test_confidence_out_of_range_rejected(self):
+        doc = load_valid()
+        doc["findings"][0]["confidence"]["score"] = 1.4
+        code, out = validate_doc(doc)
+        self.assertEqual(code, 1, out)
+        self.assertIn("above maximum", out)
+
+    def test_bad_ref_format_rejected(self):
+        doc = load_valid()
+        doc["findings"][0]["sink_ref"] = "app/routes.py"
+        code, out = validate_doc(doc)
+        self.assertEqual(code, 1, out)
+        self.assertIn("does not match pattern", out)
+
+    def test_unknown_schema_version_rejected(self):
+        doc = load_valid()
+        doc["schema_version"] = "9.9"
+        code, out = validate_doc(doc)
+        self.assertEqual(code, 1, out)
+        self.assertIn("unknown schema_version", out)
+
+
+class TestCrossChecks(unittest.TestCase):
+    def test_duplicate_id_rejected(self):
+        doc = load_valid()
+        doc["rejected"][0]["id"] = doc["findings"][0]["id"]
+        code, out = validate_doc(doc)
+        self.assertEqual(code, 1, out)
+        self.assertIn("duplicate id", out)
+
+    def test_dangling_chain_step_rejected(self):
+        doc = load_valid()
+        doc["chains"][0]["steps"] = ["deadbeefdeadbeef"]
+        code, out = validate_doc(doc)
+        self.assertEqual(code, 1, out)
+        self.assertIn("dangling finding id", out)
+
+    def test_dangling_duplicate_of_rejected(self):
+        doc = load_valid()
+        doc["rejected"][0]["reason_code"] = "DUPLICATE_OF"
+        doc["rejected"][0]["duplicate_of"] = "deadbeefdeadbeef"
+        code, out = validate_doc(doc)
+        self.assertEqual(code, 1, out)
+        self.assertIn("must reference an existing finding id", out)
+
+    def test_coverage_inconsistent_rejected(self):
+        doc = load_valid()
+        doc["coverage"]["chunks_completed"] = 99
+        code, out = validate_doc(doc)
+        self.assertEqual(code, 1, out)
+        self.assertIn("exceeds chunks_planned", out)
+
 
 if __name__ == "__main__":
     unittest.main()
