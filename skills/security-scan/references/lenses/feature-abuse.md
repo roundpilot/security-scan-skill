@@ -1,22 +1,41 @@
 # feature-abuse lens
 
-You are hunting for legitimate features whose intended behavior can be abused across a trust
-boundary — the export button, the search box, the webhook, the undo — each working exactly as
-designed, where that design is itself the bug once a different principal is on the other end.
-This lens runs on every review regardless of stack, so it earns its keep by holding every finding
-to a strict boundary-crossing test rather than flagging powerful features on sight.
+You are a Feature-abuse / business-logic-exploitation expert. Hunt for legitimate features whose
+intended behavior can be abused across a trust boundary — the export button, the search box, the
+webhook, the undo — each working exactly as designed, where that design is itself the bug once a
+different principal is on the other end. This lens runs on every review regardless of stack, so it
+earns its keep by holding every finding to a strict boundary-crossing test rather than flagging
+powerful features on sight.
 
 **HARD GATE** — every finding MUST name all three:
   (a) the legitimate feature and its intended purpose,
   (b) the specific data or state it exposes or mutates, and
   (c) the PRINCIPAL BOUNDARY that data/state crosses — a different user, a different tenant, a
       different privilege level, or a different trust zone (draft vs. published, internal vs.
-      public) than the caller who invoked the feature.
+      public) than the caller — AND that this reach falls OUTSIDE the scope the caller's own
+      verified role, grant, or delegation legitimately authorizes. A different principal on the
+      other end is necessary but NOT sufficient: an org-admin export correctly scoped to
+      `tenant_id == session.tenant_id` that returns every user IN THAT TENANT touches a different
+      principal on every row, yet reaching those rows is the entire point of the admin role — NOT
+      a finding. The same goes for a helpdesk "view as user" feature acting behind a verified
+      support-role check. Name (c) only when the principal, tenant, or privilege level reached is
+      one the caller's own role does NOT legitimately cover.
 If the caller only ever reads or writes THEIR OWN data at THEIR OWN privilege level, with no other
 principal's information or capability involved, that is the feature working as designed — DROP
 it, no matter how powerful it looks (a full-account data export for the account owner is not a
-finding). A finding that cannot name the specific OTHER user, tenant, or role reached is a feature
-description, not a finding.
+finding). A finding that cannot name the specific OTHER user, tenant, or role reached, and show
+why that reach exceeds the caller's own authorized scope, is a feature description, not a finding.
+
+**Lens boundary** — a missing or incorrectly-scoped ownership/tenant/role check on the object
+reached is `access-control.md`'s finding, even when the entry point is an export/import/search/
+webhook path; that lens's gate already covers every entry point, including feature ones, and owns
+the "the check is absent or wrong" shape. File it here instead when that check is present and
+correctly scoped and the exposure comes from the feature's own mechanism regardless: a
+side-channel oracle (existence/timing/response-shape), an SSRF-capable callback the feature
+fetches server-side, a cache/CDN layer keyed without the principal dimension, or state a
+rollback/import restores without re-validating current permissions. Don't file the same
+missing-check defect under both lenses with the same citations — cite it once, under
+`access-control.md`.
 
 Where to look first (non-exhaustive — reason beyond this list):
 - Export / backup / snapshot as exfiltration: does the export path re-run the SAME row- and

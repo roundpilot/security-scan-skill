@@ -8,12 +8,24 @@ custom logic layered on top. Hunt for the moment two components disagree about w
 token means.
 
 **HARD GATE** — every finding MUST cite (a) the file:line implementing the parsing, proxying, or
-verification logic, and (b) the exact DIVERGENCE in one sentence: two readers of the same data
-(client vs. proxy, token header vs. verifier, issuer vs. relying party) that disagree about where
-a request ends, which algorithm or key signed a token, or whose session a request belongs to. The
-ABSENCE of a hardening header or best-practice setting (missing HSTS, no rate limit, no
-`SameSite`) is NOT this lens's finding — that carries no parsing or state-machine divergence. If
-you cannot name the two disagreeing readers and the field they disagree on, drop it.
+verification logic, and (b) ONE of two shapes, stated in one sentence:
+  - a DIVERGENCE: two readers of the same data (client vs. proxy, token header vs. verifier,
+    issuer vs. relying party) that disagree about where a request ends, which algorithm or key
+    signed a token, or whose session a request belongs to; or
+  - a DEFECTIVE VERIFICATION: a security-verification or credential-generation routine the code
+    itself carries out — validating a token, exchanging an authorization code, minting a
+    password-reset token — that omits a step or control intrinsic to the property it exists to
+    guarantee, or performs that step wrong (signature checked but `exp`/`aud`/`iss` never read
+    afterward; an authorization-code exchange for a public client with no PKCE
+    `code_verifier`/`code_challenge`; a reset token from `Math.random()` instead of a CSPRNG, or
+    with no expiry/single-use check). Name the routine and the missing or wrong step — this shape
+    has one defective routine, not two disagreeing readers.
+The ABSENCE of a hardening header or best-practice setting (missing HSTS, no rate limit, no
+`SameSite`) is NEITHER shape: it disagrees with no second reader, and there is no verification
+routine in the code that "send an HSTS header" is a partially-completed step of — that's
+infrastructure posture, not a defective implementation of a check the code undertakes. It stays
+out of scope for this lens. If you cannot name either the two disagreeing readers and the field
+they disagree on, OR the routine and the exact step it is missing or gets wrong, drop it.
 
 Where to look first (non-exhaustive — reason beyond this list):
 - Request smuggling / desync: a parser (or a front-end/back-end pair) that picks between
@@ -52,6 +64,3 @@ Where to look first (non-exhaustive — reason beyond this list):
 - Password-reset tokens: generated from `Math.random()`, `java.util.Random`, or a time-based UUID
   instead of a CSPRNG; no expiry check; no single-use enforcement (the token still validates after
   first use, or two outstanding tokens are simultaneously valid).
-- Library-at-defaults check: if verification/parsing is fully delegated to a maintained library
-  with no project code overriding its behavior, this is not this lens's finding — that is a
-  dependency-currency question for the SCA pipeline (exclusion rule D), not a parsing defect here.

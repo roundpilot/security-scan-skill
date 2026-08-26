@@ -14,6 +14,18 @@ model will read, not a traditional exploit string.
 "The model can be made to say something bad" with no sink is not a finding — see exclusion rule
 E's "prompt text passed to an LLM" carve-out. Cite both points or drop it.
 
+Same-principal carve-out: if the sink in (b) only ever acts on the CALLING user's own data, at
+the CALLING user's own privilege level, and grants no capability that user couldn't already
+exercise directly, that is the user directing their own agent, not a boundary crossing — DROP it,
+no matter how the request is phrased or how powerful the tool looks. A user asking their support
+chatbot to summarize the conversation and email it to their own manager via a `send_email` tool
+is indistinguishable from composing that email themselves; both prongs above being technically
+satisfied does not override this. This mirrors the same-principal exclusion in
+`feature-abuse.md`. It does NOT cover the agent using its OWN higher-privileged credential (an
+admin DB connection, an operator API key) to act beyond what the calling user could invoke
+directly, or acting on another principal's data — that is excessive agency / confused deputy
+(below), and still a finding.
+
 Where to look first (non-exhaustive — reason beyond this list):
 - Indirect injection via retrieved/ingested content: RAG pipelines (LangChain
   `RetrievalQA`/`VectorStoreRetriever`, LlamaIndex `VectorStoreIndex`/query engines, raw
