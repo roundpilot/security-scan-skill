@@ -1,0 +1,11 @@
+# Python
+__pycache__/
+*.py[cod]
+
+# Scan output
+security-scan/
+*.zip
+
+# OS
+Thumbs.db
+.DS_Store
