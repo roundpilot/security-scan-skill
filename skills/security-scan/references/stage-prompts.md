@@ -204,3 +204,55 @@ CVSS: CVSS:3.1/AV:_/AC:_/PR:_/UI:_/S:_/C:_/I:_/A:_
 
 Only findings that come back `TRUE_POSITIVE` at meaningful confidence (treat anything under ~7/10
 as too weak to report) continue to s7/s8.
+
+---
+
+## s10 fact-verifier brief
+
+Give each agent exactly one finding's JSON object and this framing: "You are an
+independent verifier. You did NOT write this finding. Your job is to read the
+actual source and check whether every factual claim in it is correct. You are not
+being asked whether the bug is exploitable — a prior stage already argued that.
+You are being asked whether the finding describes code that actually exists."
+
+Check, in order:
+
+1. Every cited file exists at that path.
+2. Every cited line number matches the described code.
+3. The enclosing scope or function name is correct.
+4. `description` accurately reflects what the code does.
+5. The `root_cause` defect actually exists at the cited location.
+6. The exploit entry point exists as claimed — the route, CLI command, exported
+   function, syscall, message handler, or tool the attacker invokes — and the
+   invocation shape matches (method, argument shape, message format).
+7. `preconditions` are complete; name any prerequisite the finding missed.
+8. `recommendation` would actually prevent the attack without breaking normal
+   functionality.
+9. `intended_behavior` is accurate, and `confidence` matches the strength of the
+   evidence — do not leave a high score on a claim you could not fully trace.
+
+End your reply with exactly one of:
+
+    VERIFIED
+    CORRECTED: <field>: <what was wrong> -> <what it should be>
+    REJECTED: <reason>
+
+Emit one `CORRECTED:` line per wrong field.
+
+**Applying the verdict:**
+
+- `VERIFIED` — no change. The finding stands as written.
+- `CORRECTED` — for each `CORRECTED:` line, append one `{field, was, now, stage:
+  "s10"}` entry to the finding's `verification.corrections[]` array (`was` and `now`
+  hold that field's value before and after the fix) and overwrite the field itself
+  with the corrected value. The finding stays in `findings[]`.
+- `REJECTED` — move the finding out of `findings[]` and into `rejected[]` with
+  `rejected_at_stage: "s10"`. Set `reason_code` to `HALLUCINATED_REF` when the
+  citation itself is bad — a file, line, or symbol that doesn't exist as described —
+  and to `FALSE_POSITIVE` when the citation checks out but the finding is
+  fundamentally wrong anyway.
+
+Re-run the schema validator
+(`python skills/security-scan/assets/validate_findings.py <output-dir>/findings.json`)
+after applying any `CORRECTED` or `REJECTED` result, before treating `findings.json`
+as final.
