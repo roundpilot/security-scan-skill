@@ -1,0 +1,88 @@
+{
+  "schema_version": "1.0",
+  "run": {
+    "id": "demo-a1b2c3d4-run-1",
+    "n": 1,
+    "target_path": "C:/Projects/demo",
+    "repo_slug": "demo-a1b2c3d4",
+    "commit": "0f1e2d3c4b5a69788796a5b4c3d2e1f001234567",
+    "dirty": false,
+    "date": "2026-08-26T10:00:00Z",
+    "file_count": 42,
+    "tech_stack": ["python", "flask"],
+    "mode": "additive",
+    "prior_runs": []
+  },
+  "findings": [
+    {
+      "id": "0123456789abcdef",
+      "title": "Unauthenticated SQL injection in user lookup",
+      "vuln_class": "injection",
+      "cwe": "CWE-89",
+      "severity": {"likelihood": "high", "impact": "high", "overall": "high"},
+      "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",
+      "confidence": {"score": 0.9, "reason": "Traced request param to raw cursor.execute with no intervening validation."},
+      "file": "app/routes.py",
+      "line_start": 40,
+      "line_end": 42,
+      "source_ref": "app/routes.py:38",
+      "sink_ref": "app/routes.py:41",
+      "intended_behavior": "Look up one user by id, scoped to the caller's tenant.",
+      "root_cause": "The id query parameter is interpolated into SQL with an f-string.",
+      "description": "GET /user reads request.args['id'] at routes.py:38 and interpolates it into a query string executed at routes.py:41 without parameterisation.",
+      "impact": "An unauthenticated caller can read or modify any row in the users table. Tenant scoping is defeated because the injected clause replaces the WHERE predicate.",
+      "exploit_scenario": "Send GET /user?id=1 OR 1=1-- and the handler returns every user row.",
+      "preconditions": ["Endpoint is reachable without authentication"],
+      "recommendation": "Replace the f-string at app/routes.py:41 with a parameterised query passing id as a bound parameter.",
+      "code_snippet": "cursor.execute(f\"SELECT * FROM users WHERE id = {user_id}\")",
+      "also_seen_at": [],
+      "lens": "access-control",
+      "threat_ids": ["T1"],
+      "verification": {"verdict": "TRUE_POSITIVE", "verified_by": ["s6", "s10"], "corrections": []},
+      "first_seen_run": 1,
+      "status": "new"
+    }
+  ],
+  "rejected": [
+    {
+      "id": "fedcba9876543210",
+      "title": "Hardcoded key in test fixture",
+      "file": "tests/fixtures/conf.py",
+      "line_start": 3,
+      "reason_code": "TEST_PATH",
+      "reason": "Placeholder value in a test fixture; production key is injected from the environment.",
+      "rejected_at_stage": "s5",
+      "duplicate_of": null,
+      "cvss_vector": null
+    }
+  ],
+  "chains": [
+    {
+      "id": "aaaabbbbccccdddd",
+      "title": "Unauth SQLi to full table read",
+      "steps": ["0123456789abcdef"],
+      "severity": "high",
+      "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",
+      "blocking_controls": [],
+      "narrative": "A single unauthenticated injection is sufficient to dump the users table; no further step is required.",
+      "poc_generated": false,
+      "poc_path": null
+    }
+  ],
+  "positive_controls": [
+    {
+      "title": "Parameterised queries throughout the billing module",
+      "description": "Every query in app/billing.py binds parameters rather than interpolating.",
+      "file_refs": ["app/billing.py:12"]
+    }
+  ],
+  "coverage": {
+    "chunks_planned": 5,
+    "chunks_completed": 5,
+    "lenses_run": ["access-control", "logic-bug", "feature-abuse", "obvious-things"],
+    "lenses_skipped": [{"lens": "memory-safety", "reason": "no native code in scope"}],
+    "files_in_scope": 42,
+    "files_examined": 42,
+    "truncation_notes": []
+  }
+}

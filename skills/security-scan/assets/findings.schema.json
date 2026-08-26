@@ -1,0 +1,217 @@
+{
+  "x-known-versions": ["1.0"],
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "run", "findings", "rejected", "chains", "positive_controls", "coverage"],
+  "properties": {
+    "schema_version": {"type": "string"},
+    "run": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "n", "target_path", "repo_slug", "commit", "dirty", "date", "file_count", "tech_stack", "mode", "prior_runs"],
+      "properties": {
+        "id": {"type": "string"},
+        "n": {"type": "integer"},
+        "target_path": {"type": "string"},
+        "repo_slug": {"type": "string"},
+        "commit": {"type": ["string", "null"]},
+        "dirty": {"type": "boolean"},
+        "date": {"type": "string"},
+        "file_count": {"type": "integer"},
+        "tech_stack": {"type": "array", "items": {"type": "string"}},
+        "mode": {"type": "string", "enum": ["additive", "fresh"]},
+        "prior_runs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["n", "date", "findings_count"],
+            "properties": {
+              "n": {"type": "integer"},
+              "date": {"type": "string"},
+              "findings_count": {"type": "integer"}
+            }
+          }
+        }
+      }
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id", "title", "vuln_class", "cwe", "severity", "cvss_vector", "confidence",
+          "file", "line_start", "line_end", "source_ref", "sink_ref", "intended_behavior",
+          "root_cause", "description", "impact", "exploit_scenario", "preconditions",
+          "recommendation", "code_snippet", "also_seen_at", "lens", "threat_ids",
+          "verification", "first_seen_run", "status"
+        ],
+        "properties": {
+          "id": {"type": "string", "pattern": "^[0-9a-f]{16}(-[0-9]+)?$"},
+          "title": {"type": "string"},
+          "vuln_class": {"type": "string"},
+          "cwe": {"type": ["string", "null"]},
+          "severity": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["likelihood", "impact", "overall"],
+            "properties": {
+              "likelihood": {"type": "string", "enum": ["low", "medium", "high"]},
+              "impact": {"type": "string", "enum": ["low", "medium", "high", "critical"]},
+              "overall": {"type": "string", "enum": ["informational", "low", "medium", "high", "critical"]}
+            }
+          },
+          "cvss_vector": {
+            "type": "string",
+            "pattern": "^CVSS:3\\.1/AV:[NALP]/AC:[LH]/PR:[NLH]/UI:[NR]/S:[UC]/C:[NLH]/I:[NLH]/A:[NLH]$"
+          },
+          "confidence": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["score", "reason"],
+            "properties": {
+              "score": {"type": "number", "minimum": 0, "maximum": 1},
+              "reason": {"type": "string"}
+            }
+          },
+          "file": {"type": "string"},
+          "line_start": {"type": "integer"},
+          "line_end": {"type": "integer"},
+          "source_ref": {"type": "string", "pattern": "^[^:]+:[0-9]+$"},
+          "sink_ref": {"type": "string", "pattern": "^[^:]+:[0-9]+$"},
+          "intended_behavior": {"type": "string"},
+          "root_cause": {"type": "string"},
+          "description": {"type": "string"},
+          "impact": {"type": "string"},
+          "exploit_scenario": {"type": "string"},
+          "preconditions": {"type": "array", "items": {"type": "string"}},
+          "recommendation": {"type": "string"},
+          "code_snippet": {"type": "string"},
+          "also_seen_at": {"type": "array", "items": {"type": "string"}},
+          "lens": {"type": "string"},
+          "threat_ids": {"type": "array", "items": {"type": "string"}},
+          "verification": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["verdict", "verified_by", "corrections"],
+            "properties": {
+              "verdict": {"type": "string", "enum": ["TRUE_POSITIVE"]},
+              "verified_by": {"type": "array", "items": {"type": "string"}},
+              "corrections": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["field", "was", "now", "stage"],
+                  "properties": {
+                    "field": {"type": "string"},
+                    "was": {},
+                    "now": {},
+                    "stage": {"type": "string"}
+                  }
+                }
+              }
+            }
+          },
+          "first_seen_run": {"type": "integer"},
+          "status": {"type": "string", "enum": ["new", "carried", "regressed"]}
+        }
+      }
+    },
+    "rejected": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id", "title", "file", "line_start", "reason_code", "reason",
+          "rejected_at_stage", "duplicate_of", "cvss_vector"
+        ],
+        "properties": {
+          "id": {"type": "string", "pattern": "^[0-9a-f]{16}(-[0-9]+)?$"},
+          "title": {"type": "string"},
+          "file": {"type": "string"},
+          "line_start": {"type": "integer"},
+          "reason_code": {
+            "type": "string",
+            "enum": ["FALSE_POSITIVE", "TEST_PATH", "LOW_CONFIDENCE", "DUPLICATE_OF", "HALLUCINATED_REF"]
+          },
+          "reason": {"type": "string"},
+          "rejected_at_stage": {"type": "string", "enum": ["s5", "s6", "s10"]},
+          "duplicate_of": {"type": ["string", "null"], "pattern": "^[0-9a-f]{16}(-[0-9]+)?$"},
+          "cvss_vector": {
+            "type": ["string", "null"],
+            "pattern": "^CVSS:3\\.1/AV:[NALP]/AC:[LH]/PR:[NLH]/UI:[NR]/S:[UC]/C:[NLH]/I:[NLH]/A:[NLH]$"
+          }
+        }
+      }
+    },
+    "chains": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id", "title", "steps", "severity", "cvss_vector", "blocking_controls",
+          "narrative", "poc_generated", "poc_path"
+        ],
+        "properties": {
+          "id": {"type": "string", "pattern": "^[0-9a-f]{16}(-[0-9]+)?$"},
+          "title": {"type": "string"},
+          "steps": {"type": "array", "items": {"type": "string", "pattern": "^[0-9a-f]{16}(-[0-9]+)?$"}},
+          "severity": {"type": "string", "enum": ["informational", "low", "medium", "high", "critical"]},
+          "cvss_vector": {
+            "type": "string",
+            "pattern": "^CVSS:3\\.1/AV:[NALP]/AC:[LH]/PR:[NLH]/UI:[NR]/S:[UC]/C:[NLH]/I:[NLH]/A:[NLH]$"
+          },
+          "blocking_controls": {"type": "array", "items": {"type": "string"}},
+          "narrative": {"type": "string"},
+          "poc_generated": {"type": "boolean"},
+          "poc_path": {"type": ["string", "null"]}
+        }
+      }
+    },
+    "positive_controls": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["title", "description", "file_refs"],
+        "properties": {
+          "title": {"type": "string"},
+          "description": {"type": "string"},
+          "file_refs": {"type": "array", "items": {"type": "string"}}
+        }
+      }
+    },
+    "coverage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "chunks_planned", "chunks_completed", "lenses_run", "lenses_skipped",
+        "files_in_scope", "files_examined", "truncation_notes"
+      ],
+      "properties": {
+        "chunks_planned": {"type": "integer"},
+        "chunks_completed": {"type": "integer"},
+        "lenses_run": {"type": "array", "items": {"type": "string"}},
+        "lenses_skipped": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["lens", "reason"],
+            "properties": {
+              "lens": {"type": "string"},
+              "reason": {"type": "string"}
+            }
+          }
+        },
+        "files_in_scope": {"type": "integer"},
+        "files_examined": {"type": "integer"},
+        "truncation_notes": {"type": "array", "items": {"type": "string"}}
+      }
+    }
+  }
+}
