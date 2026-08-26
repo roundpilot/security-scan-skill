@@ -42,13 +42,80 @@ class TestHappyPath(unittest.TestCase):
         self.assertIn("OK", out)
 
 
-class TestSchemaChecks(unittest.TestCase):
+class TestVulnClassChecks(unittest.TestCase):
     def test_unknown_vuln_class_rejected(self):
         doc = load_valid()
         doc["findings"][0]["vuln_class"] = "sql-injection"
         code, out = validate_doc(doc)
         self.assertEqual(code, 1, out)
         self.assertIn("not in", out)
+
+
+class TestValidatorRobustness(unittest.TestCase):
+    def test_non_object_root_reports_violation_not_crash(self):
+        # Finding 1: a non-dict root (but valid JSON) must not crash the
+        # validator with an AttributeError from doc.get(...). It should be
+        # reported as an ordinary schema violation and exit 1.
+        for bad_root in ([], None, "hello", 42):
+            with self.subTest(root=bad_root):
+                code, out = validate_doc(bad_root)
+                self.assertEqual(code, 1, out)
+                self.assertNotIn("Traceback", out)
+                self.assertIn("expected type object", out)
+
+    def test_pattern_rejects_trailing_newline(self):
+        # Finding 3: re.match lets $-anchored patterns accept a trailing
+        # newline. re.fullmatch must reject it.
+        doc = load_valid()
+        doc["findings"][0]["sink_ref"] = doc["findings"][0]["sink_ref"] + "\n"
+        code, out = validate_doc(doc)
+        self.assertEqual(code, 1, out)
+        self.assertIn("does not match pattern", out)
+
+    def test_missing_schema_version_no_phantom_error(self):
+        # Finding 4: an absent schema_version key should surface only the
+        # "missing required property" violation, not also a misleading
+        # "unknown schema_version None" one.
+        doc = load_valid()
+        del doc["schema_version"]
+        code, out = validate_doc(doc)
+        self.assertEqual(code, 1, out)
+        self.assertNotIn("unknown schema_version", out)
+        self.assertIn("missing required property 'schema_version'", out)
+        self.assertIn("1 violation(s)", out)
+
+    def test_line_start_zero_rejected(self):
+        # Finding 5: line numbers are 1-based; 0 must be below minimum.
+        doc = load_valid()
+        doc["findings"][0]["line_start"] = 0
+        code, out = validate_doc(doc)
+        self.assertEqual(code, 1, out)
+        self.assertIn("below minimum", out)
+
+    def test_run_n_negative_rejected(self):
+        # Finding 5: run.n cannot be negative.
+        doc = load_valid()
+        doc["run"]["n"] = -1
+        code, out = validate_doc(doc)
+        self.assertEqual(code, 1, out)
+        self.assertIn("below minimum", out)
+
+    def test_cwe_requires_canonical_format(self):
+        # Finding 6: cwe must match ^CWE-[0-9]+$ so the same defect hashes
+        # the same way across runs regardless of how it was spelled.
+        doc = load_valid()
+        doc["findings"][0]["cwe"] = "89"
+        code, out = validate_doc(doc)
+        self.assertEqual(code, 1, out)
+        self.assertIn("does not match pattern", out)
+
+    def test_cwe_null_still_allowed(self):
+        # Finding 6: cwe stays nullable; null must not be run through the
+        # new pattern check.
+        doc = load_valid()
+        doc["findings"][0]["cwe"] = None
+        code, out = validate_doc(doc)
+        self.assertEqual(code, 0, out)
 
 
 if __name__ == "__main__":

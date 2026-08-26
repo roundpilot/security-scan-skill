@@ -11,13 +11,13 @@
       "required": ["id", "n", "target_path", "repo_slug", "commit", "dirty", "date", "file_count", "tech_stack", "mode", "prior_runs"],
       "properties": {
         "id": {"type": "string"},
-        "n": {"type": "integer"},
+        "n": {"type": "integer", "minimum": 1},
         "target_path": {"type": "string"},
         "repo_slug": {"type": "string"},
         "commit": {"type": ["string", "null"]},
         "dirty": {"type": "boolean"},
         "date": {"type": "string"},
-        "file_count": {"type": "integer"},
+        "file_count": {"type": "integer", "minimum": 0},
         "tech_stack": {"type": "array", "items": {"type": "string"}},
         "mode": {"type": "string", "enum": ["additive", "fresh"]},
         "prior_runs": {
@@ -27,9 +27,9 @@
             "additionalProperties": false,
             "required": ["n", "date", "findings_count"],
             "properties": {
-              "n": {"type": "integer"},
+              "n": {"type": "integer", "minimum": 1},
               "date": {"type": "string"},
-              "findings_count": {"type": "integer"}
+              "findings_count": {"type": "integer", "minimum": 0}
             }
           }
         }
@@ -65,7 +65,7 @@
               "other"
             ]
           },
-          "cwe": {"type": ["string", "null"]},
+          "cwe": {"type": ["string", "null"], "pattern": "^CWE-[0-9]+$"},
           "severity": {
             "type": "object",
             "additionalProperties": false,
@@ -90,8 +90,8 @@
             }
           },
           "file": {"type": "string"},
-          "line_start": {"type": "integer"},
-          "line_end": {"type": "integer"},
+          "line_start": {"type": "integer", "minimum": 1},
+          "line_end": {"type": "integer", "minimum": 1},
           "source_ref": {"type": "string", "pattern": "^[^:]+:[0-9]+$"},
           "sink_ref": {"type": "string", "pattern": "^[^:]+:[0-9]+$"},
           "intended_behavior": {"type": "string"},
@@ -128,7 +128,7 @@
               }
             }
           },
-          "first_seen_run": {"type": "integer"},
+          "first_seen_run": {"type": "integer", "minimum": 1},
           "status": {"type": "string", "enum": ["new", "carried", "regressed"]}
         }
       }
@@ -146,7 +146,7 @@
           "id": {"type": "string", "pattern": "^[0-9a-f]{16}(-[0-9]+)?$"},
           "title": {"type": "string"},
           "file": {"type": "string"},
-          "line_start": {"type": "integer"},
+          "line_start": {"type": "integer", "minimum": 1},
           "reason_code": {
             "type": "string",
             "enum": ["FALSE_POSITIVE", "TEST_PATH", "LOW_CONFIDENCE", "DUPLICATE_OF", "HALLUCINATED_REF"]
@@ -207,8 +207,8 @@
         "files_in_scope", "files_examined", "truncation_notes"
       ],
       "properties": {
-        "chunks_planned": {"type": "integer"},
-        "chunks_completed": {"type": "integer"},
+        "chunks_planned": {"type": "integer", "minimum": 0},
+        "chunks_completed": {"type": "integer", "minimum": 0},
         "lenses_run": {"type": "array", "items": {"type": "string"}},
         "lenses_skipped": {
           "type": "array",
@@ -222,8 +222,8 @@
             }
           }
         },
-        "files_in_scope": {"type": "integer"},
-        "files_examined": {"type": "integer"},
+        "files_in_scope": {"type": "integer", "minimum": 0},
+        "files_examined": {"type": "integer", "minimum": 0},
         "truncation_notes": {"type": "array", "items": {"type": "string"}}
       }
     }

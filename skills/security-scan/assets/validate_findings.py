@@ -45,7 +45,7 @@ def walk(value, spec, ptr, errs):
     if "enum" in spec and value not in spec["enum"]:
         errs.append((ptr, "%r not in %s" % (value, spec["enum"])))
     if "pattern" in spec and isinstance(value, str):
-        if not re.match(spec["pattern"], value):
+        if not re.fullmatch(spec["pattern"], value):
             errs.append((ptr, "%r does not match pattern %s" % (value, spec["pattern"])))
     if isinstance(value, (int, float)) and not isinstance(value, bool):
         if "minimum" in spec and value < spec["minimum"]:
@@ -86,8 +86,9 @@ def main(argv):
 
     errs = []
     known = schema.get("x-known-versions", ["1.0"])
-    if doc.get("schema_version") not in known:
-        errs.append(("/schema_version", "unknown schema_version %r" % doc.get("schema_version")))
+    if isinstance(doc, dict) and "schema_version" in doc:
+        if doc.get("schema_version") not in known:
+            errs.append(("/schema_version", "unknown schema_version %r" % doc.get("schema_version")))
     walk(doc, schema, "", errs)
 
     if errs:
