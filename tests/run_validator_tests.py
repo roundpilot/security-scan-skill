@@ -239,6 +239,77 @@ class TestCrossChecks(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertIn("exceeds chunks_planned", out)
 
+    def test_truthy_scalar_containers_do_not_crash(self):
+        # Finding 1: "doc.get(x) or []" only rescues *falsy* values (None,
+        # 0, "", missing key). A truthy scalar -- 5, 3.14, True -- sails
+        # through unrescued and lands in enumerate()/a set comprehension,
+        # raising an uncaught TypeError instead of a clean violation. Each
+        # of the four containers must instead degrade to walk()'s ordinary
+        # type-mismatch report.
+        mutations = {
+            "findings": lambda doc: doc.__setitem__("findings", 5),
+            "rejected": lambda doc: doc.__setitem__("rejected", 5),
+            "chains": lambda doc: doc.__setitem__("chains", 5),
+            "chains[0].steps": lambda doc: doc["chains"][0].__setitem__("steps", 5),
+        }
+        for name, mutate in mutations.items():
+            with self.subTest(container=name):
+                doc = load_valid()
+                mutate(doc)
+                code, out = validate_doc(doc)
+                self.assertEqual(code, 1, out)
+                self.assertNotIn("Traceback", out)
+                self.assertIn("expected type", out)
+
+    def test_findings_wrong_type_does_not_fabricate_dangling_chain_step(self):
+        # Finding 2: a findings[] replaced by a string is iterable, so it
+        # doesn't crash -- but the old code silently built an empty
+        # finding_ids set from it and then reported the fixture's
+        # genuinely-valid chain step as a dangling reference: a false
+        # positive against untouched, correct data. cross_checks must
+        # leave the malformed findings[] to walk() and skip the dangling
+        # check entirely rather than guess from a hollowed-out id set.
+        doc = load_valid()
+        doc["findings"] = "ab"
+        code, out = validate_doc(doc)
+        self.assertEqual(code, 1, out)
+        self.assertNotIn("dangling finding id", out)
+
+    def test_duplicate_of_resolves_against_rejected(self):
+        # Finding 3: dedup (s7) runs before adversarial verification /
+        # fact-check (s6/s10). A finding can be collapsed as a duplicate at
+        # dedup time and its canonical twin subsequently rejected at
+        # verification time, so duplicate_of legitimately targets an id
+        # that now lives in rejected[], not findings[]. That must resolve,
+        # not be reported as dangling.
+        doc = load_valid()
+        canonical_id = doc["rejected"][0]["id"]
+        doc["rejected"].append({
+            "id": "1111222233334444",
+            "title": "Duplicate of another rejected finding",
+            "file": "app/routes.py",
+            "line_start": 10,
+            "reason_code": "DUPLICATE_OF",
+            "reason": "Same root cause as the canonical rejected finding.",
+            "rejected_at_stage": "s6",
+            "duplicate_of": canonical_id,
+            "cvss_vector": None,
+        })
+        code, out = validate_doc(doc)
+        self.assertEqual(code, 0, out)
+
+    def test_duplicate_of_self_reference_rejected(self):
+        # Finding 3: a rejection whose duplicate_of equals its own id is
+        # nonsense -- without an explicit check it would silently pass,
+        # since an id trivially resolves against the set that contains
+        # itself.
+        doc = load_valid()
+        doc["rejected"][0]["reason_code"] = "DUPLICATE_OF"
+        doc["rejected"][0]["duplicate_of"] = doc["rejected"][0]["id"]
+        code, out = validate_doc(doc)
+        self.assertEqual(code, 1, out)
+        self.assertIn("own id", out)
+
 
 if __name__ == "__main__":
     unittest.main()

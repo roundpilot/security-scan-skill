@@ -72,12 +72,27 @@ def walk(value, spec, ptr, errs):
 def cross_checks(doc, errs):
     if not isinstance(doc, dict):
         return
-    findings = doc.get("findings") or []
-    rejected = doc.get("rejected") or []
+    # A container that isn't a list (a truthy scalar like 5, or a wrong-type
+    # value like "ab") is walk()'s job to report as a type violation, not
+    # ours to iterate: enumerate() on a non-iterable scalar raises, and
+    # iterating a string/dict yields characters/keys that look like ids.
+    findings_raw = doc.get("findings")
+    findings_ok = isinstance(findings_raw, list)
+    findings = findings_raw if findings_ok else []
+    rejected_raw = doc.get("rejected")
+    rejected = rejected_raw if isinstance(rejected_raw, list) else []
     # Only string ids are hashable-safe and schema-valid; a malformed id
     # (e.g. a JSON array/object) is left for walk()'s type check to report
     # rather than crashing this set/dict membership logic on it.
     finding_ids = {f.get("id") for f in findings if isinstance(f, dict) and isinstance(f.get("id"), str)}
+    rejected_ids = {r.get("id") for r in rejected if isinstance(r, dict) and isinstance(r.get("id"), str)}
+    # duplicate_of may legitimately resolve against either set: dedup (s7)
+    # runs before adversarial verification / fact-check (s6/s10), so a
+    # finding's canonical twin can be collapsed as a duplicate at dedup time
+    # and then itself get rejected at verification time, moving its id from
+    # findings[] to rejected[]. chain steps deliberately stay findings[]-only
+    # below -- a chain step must reference a *live* confirmed finding.
+    known_ids = finding_ids | rejected_ids
 
     seen = {}
     for label, items in (("findings", findings), ("rejected", rejected)):
@@ -93,20 +108,35 @@ def cross_checks(doc, errs):
             else:
                 seen[fid] = "/%s/%d" % (label, index)
 
-    for index, chain in enumerate(doc.get("chains") or []):
-        if not isinstance(chain, dict):
-            continue
-        for position, step in enumerate(chain.get("steps") or []):
-            if isinstance(step, str) and step not in finding_ids:
-                errs.append(("/chains/%d/steps/%d" % (index, position),
-                             "dangling finding id %r" % step))
+    chains = doc.get("chains")
+    if isinstance(chains, list):
+        for index, chain in enumerate(chains):
+            if not isinstance(chain, dict):
+                continue
+            steps = chain.get("steps")
+            if not isinstance(steps, list):
+                continue
+            for position, step in enumerate(steps):
+                # A dangling verdict needs a trustworthy finding_ids universe;
+                # if findings[] itself was malformed, that's walk()'s type
+                # violation to report, not license to guess at this one --
+                # an empty finding_ids born of corruption would otherwise
+                # fabricate a "dangling" claim against every real step.
+                if findings_ok and isinstance(step, str) and step not in finding_ids:
+                    errs.append(("/chains/%d/steps/%d" % (index, position),
+                                 "dangling finding id %r" % step))
 
     for index, item in enumerate(rejected):
-        if isinstance(item, dict) and item.get("reason_code") == "DUPLICATE_OF":
-            target = item.get("duplicate_of")
-            if isinstance(target, (str, type(None))) and target not in finding_ids:
-                errs.append(("/rejected/%d/duplicate_of" % index,
-                             "must reference an existing finding id, got %r" % target))
+        if not isinstance(item, dict) or item.get("reason_code") != "DUPLICATE_OF":
+            continue
+        target = item.get("duplicate_of")
+        fid = item.get("id")
+        if isinstance(target, str) and isinstance(fid, str) and target == fid:
+            errs.append(("/rejected/%d/duplicate_of" % index,
+                         "duplicate_of must not reference its own id %r" % target))
+        elif findings_ok and isinstance(target, (str, type(None))) and target not in known_ids:
+            errs.append(("/rejected/%d/duplicate_of" % index,
+                         "must reference an existing finding id, got %r" % target))
 
     coverage = doc.get("coverage")
     if isinstance(coverage, dict):
