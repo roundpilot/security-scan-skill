@@ -11,10 +11,28 @@ Usage:
 
     finding_id.py --chain <step_id> [<step_id> ...]
         Print a chain id: 16 lowercase hex chars derived from an ordered
-        sequence of finding ids. See chain_id(). The leading --chain flag is
-        a required, unambiguous mode marker: a real <path> in the four-
-        argument form above is never literally "--chain", so the two forms
-        cannot be confused with (or accidentally parsed as) one another.
+        sequence of finding ids. See chain_id().
+
+    finding_id.py -- <path> <vuln_class> <cwe|-> <sink_symbol>
+        End-of-options marker (POSIX convention). Forces the four-argument
+        finding form on the arguments that follow, taken verbatim with no
+        flag interpretation. Use this whenever <path> could otherwise be
+        misread as a flag -- most importantly when <path> is literally
+        "--chain".
+
+Mode selection is purely positional, not semantic: argv[1] == "--chain"
+always selects chain mode, and argv[1] == "--" always forces finding mode
+on the four arguments after it. A <path> that is literally "--chain",
+passed to the bare four-argument form, IS silently reinterpreted as chain
+mode -- that is a real collision, not a hypothetical one, since this tool
+is run against untrusted and adversarial repositories, where "unlikely" is
+not "impossible". Pass such a path after "--" to disambiguate:
+
+    finding_id.py -- --chain <vuln_class> <cwe|-> <sink_symbol>
+
+A step id equal to "--chain" in a non-first position of the chain form is
+unaffected either way, since only argv[1] is ever inspected for mode
+selection.
 """
 import hashlib
 import sys
@@ -57,17 +75,30 @@ def chain_id(step_ids):
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
 
 
+def _print_usage():
+    print("usage: finding_id.py <path> <vuln_class> <cwe|-> <sink_symbol>", file=sys.stderr)
+    print("       finding_id.py --chain <step_id> [<step_id> ...]", file=sys.stderr)
+    print("       finding_id.py -- <path> <vuln_class> <cwe|-> <sink_symbol>", file=sys.stderr)
+    print("       (use -- when <path> is literally \"--chain\", or otherwise starts with -)", file=sys.stderr)
+
+
 def main(argv):
+    if len(argv) >= 2 and argv[1] == "--":
+        rest = argv[2:]
+        if len(rest) != 4:
+            _print_usage()
+            return 2
+        print(finding_id(rest[0], rest[1], rest[2], rest[3]))
+        return 0
     if len(argv) >= 2 and argv[1] == "--chain":
         steps = argv[2:]
         if not steps:
-            print("usage: finding_id.py --chain <step_id> [<step_id> ...]", file=sys.stderr)
+            _print_usage()
             return 2
         print(chain_id(steps))
         return 0
     if len(argv) != 5:
-        print("usage: finding_id.py <path> <vuln_class> <cwe|-> <sink_symbol>", file=sys.stderr)
-        print("       finding_id.py --chain <step_id> [<step_id> ...]", file=sys.stderr)
+        _print_usage()
         return 2
     print(finding_id(argv[1], argv[2], argv[3], argv[4]))
     return 0

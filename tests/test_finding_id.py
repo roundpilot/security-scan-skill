@@ -135,5 +135,78 @@ class TestChainId(unittest.TestCase):
         )
 
 
+class TestEndOfOptionsSeparator(unittest.TestCase):
+    """Regression coverage for the `--` end-of-options convention that lets
+    a caller force finding mode when <path> would otherwise be misread as
+    the --chain flag (or any other flag-like token)."""
+
+    def test_forces_finding_mode_for_a_path_literally_named_chain(self):
+        # Without "--", `--chain injection CWE-89 get_user` is silently
+        # read as chain mode: this is the collision Finding 1 closes.
+        proc = subprocess.run(
+            [sys.executable, os.path.join(ASSETS, "finding_id.py"),
+             "--", "--chain", "injection", "CWE-89", "get_user"],
+            capture_output=True, text=True,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(
+            proc.stdout.strip(),
+            mod.finding_id("--chain", "injection", "CWE-89", "get_user"),
+        )
+
+    def test_wrong_argument_count_after_separator_exits_2(self):
+        too_few = subprocess.run(
+            [sys.executable, os.path.join(ASSETS, "finding_id.py"),
+             "--", "app/routes.py", "injection"],
+            capture_output=True, text=True,
+        )
+        self.assertEqual(too_few.returncode, 2, too_few.stdout)
+        too_many = subprocess.run(
+            [sys.executable, os.path.join(ASSETS, "finding_id.py"),
+             "--", "a", "b", "c", "d", "e"],
+            capture_output=True, text=True,
+        )
+        self.assertEqual(too_many.returncode, 2, too_many.stdout)
+
+    def test_bare_four_argument_form_unchanged_by_this_addition(self):
+        proc = subprocess.run(
+            [sys.executable, os.path.join(ASSETS, "finding_id.py"),
+             "app/routes.py", "injection", "CWE-89", "get_user"],
+            capture_output=True, text=True,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(
+            proc.stdout.strip(),
+            mod.finding_id("app/routes.py", "injection", "CWE-89", "get_user"),
+        )
+
+    def test_chain_form_unchanged_by_this_addition(self):
+        proc = subprocess.run(
+            [sys.executable, os.path.join(ASSETS, "finding_id.py"),
+             "--chain", "aaaa1111bbbb2222", "cccc3333dddd4444"],
+            capture_output=True, text=True,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(
+            proc.stdout.strip(),
+            mod.chain_id(["aaaa1111bbbb2222", "cccc3333dddd4444"]),
+        )
+
+    def test_path_containing_chain_substring_is_unaffected_in_bare_form(self):
+        # A path that merely *contains* "--chain" (rather than being
+        # exactly "--chain") was never ambiguous -- argv[1] != "--chain" --
+        # but this locks that in explicitly rather than leaving it implicit.
+        proc = subprocess.run(
+            [sys.executable, os.path.join(ASSETS, "finding_id.py"),
+             "src/--chain/x.py", "injection", "CWE-89", "get_user"],
+            capture_output=True, text=True,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(
+            proc.stdout.strip(),
+            mod.finding_id("src/--chain/x.py", "injection", "CWE-89", "get_user"),
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
