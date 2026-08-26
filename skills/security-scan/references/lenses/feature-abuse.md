@@ -10,16 +10,24 @@ powerful features on sight.
 **HARD GATE** — every finding MUST name all three:
   (a) the legitimate feature and its intended purpose,
   (b) the specific data or state it exposes or mutates, and
-  (c) the PRINCIPAL BOUNDARY that data/state crosses — a different user, a different tenant, a
-      different privilege level, or a different trust zone (draft vs. published, internal vs.
-      public) than the caller — AND that this reach falls OUTSIDE the scope the caller's own
-      verified role, grant, or delegation legitimately authorizes. A different principal on the
-      other end is necessary but NOT sufficient: an org-admin export correctly scoped to
-      `tenant_id == session.tenant_id` that returns every user IN THAT TENANT touches a different
-      principal on every row, yet reaching those rows is the entire point of the admin role — NOT
-      a finding. The same goes for a helpdesk "view as user" feature acting behind a verified
-      support-role check. Name (c) only when the principal, tenant, or privilege level reached is
-      one the caller's own role does NOT legitimately cover.
+  (c) EITHER the PRINCIPAL BOUNDARY that data/state crosses — a different user, a different
+      tenant, a different privilege level, or a different trust zone (draft vs. published,
+      internal vs. public) than the caller — AND that this reach falls OUTSIDE the scope the
+      caller's own verified role, grant, or delegation legitimately authorizes; OR, independent of
+      whether the caller's own reach is otherwise in scope, that the feature RESTORES, REINSTATES,
+      REPLAYS, or RECOVERS a role, permission grant, membership, or other authorization-relevant
+      fact from a prior snapshot/backup/version/undo history WITHOUT re-validating that fact
+      against CURRENT authorization ground truth — so the request silently brings back an
+      authorization that a later, independent action (a demotion, a revocation, an offboarding)
+      deliberately ended. A different principal on the other end is necessary but NOT sufficient
+      for the first branch: an org-admin export correctly scoped to `tenant_id ==
+      session.tenant_id` that returns every user IN THAT TENANT touches a different principal on
+      every row, yet reaching those rows is the entire point of the admin role — NOT a finding.
+      The same goes for a helpdesk "view as user" feature acting behind a verified support-role
+      check — neither one restores anything, so only the first branch is even in play, and it is
+      in scope. Name (c) either when the principal, tenant, or privilege level reached is one the
+      caller's own role does NOT legitimately cover, or when authorization-relevant state is
+      restored/reinstated without a fresh check against current ground truth.
 If the caller only ever reads or writes THEIR OWN data at THEIR OWN privilege level, with no other
 principal's information or capability involved, that is the feature working as designed — DROP
 it, no matter how powerful it looks (a full-account data export for the account owner is not a

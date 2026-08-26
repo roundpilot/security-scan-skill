@@ -8,24 +8,32 @@ custom logic layered on top. Hunt for the moment two components disagree about w
 token means.
 
 **HARD GATE** — every finding MUST cite (a) the file:line implementing the parsing, proxying, or
-verification logic, and (b) ONE of two shapes, stated in one sentence:
-  - a DIVERGENCE: two readers of the same data (client vs. proxy, token header vs. verifier,
-    issuer vs. relying party) that disagree about where a request ends, which algorithm or key
-    signed a token, or whose session a request belongs to; or
-  - a DEFECTIVE VERIFICATION: a security-verification or credential-generation routine the code
-    itself carries out — validating a token, exchanging an authorization code, minting a
-    password-reset token — that omits a step or control intrinsic to the property it exists to
-    guarantee, or performs that step wrong (signature checked but `exp`/`aud`/`iss` never read
-    afterward; an authorization-code exchange for a public client with no PKCE
+verification logic, and (b) EITHER shape 1 OR shape 2, stated in one sentence:
+  - shape 1, a DIVERGENCE: two readers of the same data (client vs. proxy, token header vs.
+    verifier, issuer vs. relying party) that disagree about where a request ends, which algorithm
+    or key signed a token, or whose session a request belongs to; or
+  - shape 2, a DEFECTIVE VERIFICATION: a security-verification or credential-generation routine
+    the code itself carries out — validating a token, exchanging an authorization code, minting a
+    password-reset token — that OMITS a step intrinsic to the property it exists to guarantee, or
+    performs a present step with a LOGIC DEFECT: the wrong value is checked, the comparison itself
+    is wrong, the steps run in the wrong order, or a non-cryptographic mechanism is substituted
+    where the property requires a cryptographic one (signature checked but `exp`/`aud`/`iss` never
+    read afterward; an authorization-code exchange for a public client with no PKCE
     `code_verifier`/`code_challenge`; a reset token from `Math.random()` instead of a CSPRNG, or
-    with no expiry/single-use check). Name the routine and the missing or wrong step — this shape
+    with no expiry/single-use check). Name the routine and the missing or incorrect step — shape 2
     has one defective routine, not two disagreeing readers.
-The ABSENCE of a hardening header or best-practice setting (missing HSTS, no rate limit, no
-`SameSite`) is NEITHER shape: it disagrees with no second reader, and there is no verification
-routine in the code that "send an HSTS header" is a partially-completed step of — that's
-infrastructure posture, not a defective implementation of a check the code undertakes. It stays
-out of scope for this lens. If you cannot name either the two disagreeing readers and the field
-they disagree on, OR the routine and the exact step it is missing or gets wrong, drop it.
+Two categories of "weaker, not wrong" are NEITHER shape and stay out of scope for this lens: the
+ABSENCE of a hardening header or best-practice setting (missing HSTS, no rate limit, no
+`SameSite`), and a PARAMETER or policy choice inside an otherwise-correct shape-2 routine (a lower
+bcrypt/Argon2/PBKDF2 cost factor or iteration count than best practice, a long-but-nonzero
+access-token TTL, no refresh-token rotation, a generous-but-nonzero password-reset expiry).
+Neither disagrees with a second reader (shape 1), and neither is a step a routine OMITS or
+performs incorrectly (shape 2) — in both, the check/hash/rotation the property requires is
+present and executes correctly, just at a strength, duration, or infrastructure posture someone
+could reasonably tune. That's posture and policy, not a defective implementation of a check the
+code undertakes. It stays out of scope for this lens. If you cannot name either the two
+disagreeing readers and the field they disagree on (shape 1), OR the routine and the exact step
+it is missing or gets wrong (shape 2), drop it.
 
 Where to look first (non-exhaustive — reason beyond this list):
 - Request smuggling / desync: a parser (or a front-end/back-end pair) that picks between
