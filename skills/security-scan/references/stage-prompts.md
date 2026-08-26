@@ -217,19 +217,28 @@ You are being asked whether the finding describes code that actually exists."
 
 Check, in order:
 
-1. Every cited file exists at that path.
-2. Every cited line number matches the described code.
-3. The enclosing scope or function name is correct.
+1. Every cited file exists at that path — `file`, `source_ref`, and `sink_ref`
+   alike.
+2. Every cited line number matches the described code — `line_start`,
+   `line_end`, and the line numbers inside `source_ref` and `sink_ref` alike.
+3. The enclosing scope or function name at `sink_ref` is correct.
 4. `description` accurately reflects what the code does.
 5. The `root_cause` defect actually exists at the cited location.
-6. The exploit entry point exists as claimed — the route, CLI command, exported
-   function, syscall, message handler, or tool the attacker invokes — and the
-   invocation shape matches (method, argument shape, message format).
+6. The exploit entry point that `exploit_scenario` claims — the route, CLI
+   command, exported function, syscall, message handler, or tool the attacker
+   invokes — actually exists, and the invocation shape matches (method,
+   argument shape, message format).
 7. `preconditions` are complete; name any prerequisite the finding missed.
 8. `recommendation` would actually prevent the attack without breaking normal
    functionality.
 9. `intended_behavior` is accurate, and `confidence` matches the strength of the
    evidence — do not leave a high score on a claim you could not fully trace.
+10. `code_snippet` matches the actual source at the cited lines — not a
+    paraphrase, not reformatted, not reconstructed from a different version of
+    the file.
+11. Concrete specifics asserted in `exploit_scenario` — named columns, routes,
+    parameters, files — actually exist; a plausible-sounding detail you did not
+    confirm is a fabrication, not color.
 
 End your reply with exactly one of:
 
@@ -241,16 +250,41 @@ Emit one `CORRECTED:` line per wrong field.
 
 **Applying the verdict:**
 
-- `VERIFIED` — no change. The finding stands as written.
+On every finding it processes and does not move to `rejected[]` — that is, on
+both `VERIFIED` and `CORRECTED` — append `"s10"` to the finding's
+`verification.verified_by` array. That array is the only record that this
+stage ever looked at the finding, so it is never skipped.
+
+- `VERIFIED` — append `"s10"` to `verification.verified_by` as above; nothing
+  else about the finding changes.
 - `CORRECTED` — for each `CORRECTED:` line, append one `{field, was, now, stage:
   "s10"}` entry to the finding's `verification.corrections[]` array (`was` and `now`
-  hold that field's value before and after the fix) and overwrite the field itself
-  with the corrected value. The finding stays in `findings[]`.
+  hold that field's value before and after the fix), overwrite the field itself
+  with the corrected value, and append `"s10"` to `verification.verified_by` as
+  above. The finding stays in `findings[]`. If any `CORRECTED:` line changed
+  `file`, `vuln_class`, `cwe`, or the enclosing symbol at `sink_ref` — the four
+  inputs the finding's `id` is derived from, see
+  `skills/security-scan/references/findings-schema.md` — recompute `id` by
+  running `skills/security-scan/assets/finding_id.py` with the corrected values
+  and overwrite the finding's `id` with the result. Never compute the hash by
+  hand: a wrong-but-plausible-looking id fails silently instead of loudly. A
+  changed `id` here is the correct outcome, not a defect — the old id was
+  derived from a file, class, CWE, or enclosing symbol that has just been shown
+  to be wrong, so the id must move with the correction or cross-run `carried`/
+  `regressed` matching silently breaks.
 - `REJECTED` — move the finding out of `findings[]` and into `rejected[]` with
-  `rejected_at_stage: "s10"`. Set `reason_code` to `HALLUCINATED_REF` when the
-  citation itself is bad — a file, line, or symbol that doesn't exist as described —
-  and to `FALSE_POSITIVE` when the citation checks out but the finding is
-  fundamentally wrong anyway.
+  `rejected_at_stage: "s10"`, `reason` set to the agent's `<reason>` text,
+  `duplicate_of` set to `null` (s10 never assigns `reason_code: DUPLICATE_OF`,
+  and the schema expects `duplicate_of` null for every other reason code), and
+  `cvss_vector` carried over unchanged from the finding being rejected. Set
+  `reason_code` to `HALLUCINATED_REF` when the citation itself is bad — a file,
+  line, or symbol that doesn't exist as described — and to `FALSE_POSITIVE`
+  when the citation checks out but the finding's factual description of the
+  code is wrong some other way: the code does not do what the finding says it
+  does. `FALSE_POSITIVE` at s10 is never a verdict that the bug isn't
+  exploitable — that question is stage 6's, and it was already answered before
+  this finding reached you. If fact-checking turns up evidence bearing on
+  exploitability, put it in `reason`; do not use it to overturn s6's verdict.
 
 Re-run the schema validator
 (`python skills/security-scan/assets/validate_findings.py <output-dir>/findings.json`)
