@@ -1,0 +1,190 @@
+# `findings.json` reference
+
+## Purpose
+
+This document is the pipeline's source of truth for the shape and meaning of `findings.json` — read it before assembling the document in s9, not just when something goes wrong. Every later stage defers to what is written here rather than to any prior understanding of the format: s10 corrects fields named here, and s11 renders the Markdown/HTML report and PoC pages purely by reading the verified `findings.json` and filling template placeholders from it, so no fact may appear in a rendered artifact that is not present here. This file and `skills/security-scan/assets/findings.schema.json` are required to describe the same set of fields; `tests/check_docs_match_schema.py` enforces that mechanically, failing whenever a schema property has no matching backticked mention below.
+
+## Top-level shape
+
+`findings.json` is a single JSON object with exactly seven top-level keys. Every one of them is required, and — like every object at every level of this schema — no other key is allowed (`additionalProperties: false` everywhere). There are no optional fields anywhere in `findings.schema.json`: if a field appears in a table or list below, it is required, full stop.
+
+```json
+{
+  "schema_version": "1.0",
+  "run": { ... },
+  "findings": [ ... ],
+  "rejected": [ ... ],
+  "chains": [ ... ],
+  "positive_controls": [ ... ],
+  "coverage": { ... }
+}
+```
+
+- `schema_version` — string, currently always `"1.0"`. The validator rejects any value not in the schema's known-versions list.
+- `run` — one object describing this scan invocation. See `run` below.
+- `findings` — array of confirmed true-positive findings. See `findings[]` below.
+- `rejected` — array: the audit trail of findings that were considered and turned down. See `rejected[]` below.
+- `chains` — array of exploit chains linking multiple findings together. See `chains[]` below.
+- `positive_controls` — array of security controls observed to be working correctly. See `positive_controls[]` below.
+- `coverage` — one object recording what was actually scanned. See `coverage` below.
+
+## `run`
+
+One `run` object per scan invocation.
+
+| Field | Type | Notes |
+|---|---|---|
+| `id` | string | `<repo-slug>-run-<n>` |
+| `n` | int | run number, 1-based |
+| `target_path` | string | absolute, forward slashes |
+| `repo_slug` | string | stable slug identifying the repo across runs |
+| `commit` | string or null | `git rev-parse HEAD`, null if not a repo |
+| `dirty` | bool | working tree had uncommitted changes |
+| `date` | string | ISO 8601 |
+| `file_count` | int | files in scope after exclusions |
+| `tech_stack` | string[] | from s1 |
+| `mode` | enum | `additive` or `fresh` |
+| `prior_runs` | object[] | one entry per earlier run |
+
+Each entry in `prior_runs` is its own object with three required fields: `n` (that prior run's number), `date` (that run's date), and `findings_count` (how many confirmed findings it had). These reuse two of the same field names as the outer `run` object but describe a different, earlier run each time.
+
+## `findings[]`
+
+One entry per confirmed true positive. Every field below is required.
+
+| Field | Type | Notes |
+|---|---|---|
+| `id` | string | 16 hex chars, plus an optional collision suffix; see **Deriving `id`** below |
+| `title` | string | under 12 words |
+| `vuln_class` | string | one of `injection`, `unsafe-deserialization`, `race-condition`, `logic-flaw`, `info-leak`, `heap-overflow`, `use-after-free`, `format-string`, `integer-overflow`, `other` |
+| `cwe` | string or null | single most-specific CWE, e.g. `CWE-79`; must match `^CWE-[0-9]+$` or be `null` — never the literal string `-` (see **Deriving `id`**, which uses `-` only as a command-line placeholder) |
+| `severity` | object | `{likelihood, impact, overall}` — three enum sub-fields, detailed below |
+| `cvss_vector` | string | CVSS 3.1 base vector, e.g. `CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N`; grammar below |
+| `confidence` | object | `{score, reason}` — detailed below |
+| `file` | string | repo-relative, forward slashes |
+| `line_start` | int | 1-based |
+| `line_end` | int | 1-based |
+| `source_ref` | string | `path:line` where untrusted input enters |
+| `sink_ref` | string | `path:line` where it is used unsafely |
+| `intended_behavior` | string | what the code is *supposed* to do |
+| `root_cause` | string | the defect itself, one sentence |
+| `description` | string | input-to-bug data-flow explanation |
+| `impact` | string | 2–3 plain-language sentences — the finding's own top-level field, distinct from `severity`'s `impact` sub-field above (same name, nested one level deeper, different type) |
+| `exploit_scenario` | string | max 5 sentences, specific input then specific effect |
+| `preconditions` | string[] | |
+| `recommendation` | string | security property + specific location + change |
+| `code_snippet` | string | the vulnerable lines |
+| `also_seen_at` | string[] | `path:line` locations collapsed into this finding by s7 dedup |
+| `lens` | string | which lens or chunk produced it |
+| `threat_ids` | string[] | T-ids from s2 this finding realises |
+| `verification` | object | `{verdict, verified_by, corrections}` — detailed below |
+| `first_seen_run` | int | run N where this id first appeared confirmed |
+| `status` | enum | `new`, `carried`, `regressed` — semantics below |
+
+**`severity`** has three required sub-fields, each its own enum:
+- `likelihood` — one of `low`, `medium`, `high`
+- `impact` — one of `low`, `medium`, `high`, `critical`
+- `overall` — one of `informational`, `low`, `medium`, `high`, `critical`
+
+**`confidence`** has two required sub-fields:
+- `score` — number, `0.0`–`1.0`
+- `reason` — string explaining the score (free text)
+
+**`verification`** has three required sub-fields:
+- `verdict` — enum with exactly one legal value today, `TRUE_POSITIVE`. Findings that don't reach that verdict belong in `rejected[]` with a `reason_code`, not in `findings[]` under a different verdict.
+- `verified_by` — string[], e.g. `["s6","s10"]`
+- `corrections` — object[], one entry per correction s10 made to this finding, each `{field, was, now, stage}`: `field` names which finding field was corrected; `was` and `now` hold that field's value before and after (either can be any JSON type, matching whatever the corrected field's own type is); `stage` names which stage made the correction, e.g. `s10`.
+
+**CVSS vector grammar** (applies to every `cvss_vector` field in this document — `findings[]`, `rejected[]`, and `chains[]` alike): `CVSS:3.1/AV:{N,A,L,P}/AC:{L,H}/PR:{N,L,H}/UI:{N,R}/S:{U,C}/C:{N,L,H}/I:{N,L,H}/A:{N,L,H}` — metrics in exactly that order, each a single uppercase letter from its allowed set. The validator enforces this by regex; reordered, lowercased, or spelled-out metrics fail.
+
+**`status` semantics:** `new` = first seen this run, and `first_seen_run` equals `run.n`. `carried` = confirmed in a prior run and still present. `regressed` = was absent in the immediately previous run but confirmed in one before that, and is present again now.
+
+There is deliberately no `fixed` status. A finding that is no longer present is simply absent from `findings[]`; s11 computes the "apparently fixed" list at render time by diffing this run's ids against the previous run's known-confirmed set.
+
+## `rejected[]`
+
+The audit trail: findings that were considered and turned down, with the reasoning kept rather than discarded.
+
+| Field | Type | Notes |
+|---|---|---|
+| `id` | string | same derivation as `findings[].id` — see **Deriving `id`** |
+| `title` | string | |
+| `file` | string | |
+| `line_start` | int | |
+| `reason_code` | enum | `FALSE_POSITIVE`, `TEST_PATH`, `LOW_CONFIDENCE`, `DUPLICATE_OF`, `HALLUCINATED_REF` |
+| `reason` | string | prose |
+| `rejected_at_stage` | enum | `s5`, `s6`, `s10` |
+| `duplicate_of` | string or null | required (non-null) when `reason_code` is `DUPLICATE_OF`; otherwise expected null |
+| `cvss_vector` | string or null | s6 scores even on `FALSE_POSITIVE`; grammar as above |
+
+**`duplicate_of` resolution:** it must resolve against an id in the union of `findings[]` and `rejected[]` — not `findings[]` alone — and it must never equal this rejection's own `id`. The union matters because dedup (s7) runs before adversarial verification and fact-check (s6/s10): a finding can be collapsed as a duplicate at dedup time, and its canonical twin can subsequently be rejected at verification time, moving that twin's id from `findings[]` into `rejected[]` out from under the pointer. A document written against the older "must point into `findings[]` only" reading will be rejected by the validator's cross-checks.
+
+## `chains[]`
+
+One entry per exploit chain linking multiple findings into a single narrative.
+
+- `id` — string, same id family as findings and rejections
+- `title` — string
+- `steps` — string[], ordered; every entry must resolve to an id in `findings[]` **only** — not the `findings[]`/`rejected[]` union that `duplicate_of` uses above; a chain step must reference a live confirmed finding
+- `severity` — a single enum string (`informational`, `low`, `medium`, `high`, `critical`), unlike the per-finding `severity`, which is an object
+- `cvss_vector` — string, grammar as in `findings[]` above
+- `blocking_controls` — string[], controls that would block or mitigate the chain
+- `narrative` — string, the chain's story end to end
+- `poc_generated` — bool, whether a proof-of-concept was produced
+- `poc_path` — string or null; null when `poc_generated` is false
+
+## `positive_controls[]`
+
+One entry per security control observed to be working correctly — the report is not only a list of problems.
+
+- `title` — string
+- `description` — string
+- `file_refs` — string[], where the control is implemented
+
+## `coverage`
+
+One object recording what was actually scanned. Silent truncation reads as full coverage unless something says otherwise; if a lens was gated off or a chunk was dropped, this object — and therefore the report — must say so.
+
+- `chunks_planned` — int
+- `chunks_completed` — int; the validator additionally rejects any document where this exceeds `chunks_planned` — a rule enforced in code, not expressible in the static JSON Schema alone
+- `lenses_run` — string[]
+- `lenses_skipped` — object[], `{lens, reason}` per skipped lens
+- `files_in_scope` — int
+- `files_examined` — int
+- `truncation_notes` — string[]
+
+## Deriving `id`
+
+Every `id` in `findings[]`, `rejected[]`, and `chains[]` is derived, not invented. It is computed from four inputs: the finding's file path (repo-relative, forward slashes, lowercased), its `vuln_class`, its `cwe` (empty when there is none), and the sink symbol — the enclosing function or method name at `sink_ref`, or the sink API name itself (e.g. `Files.write`) when there is no enclosing function. Those four fields are length-prefixed and concatenated, hashed with SHA-256, and truncated to the first 16 hex characters. Length-prefixing — rather than a bare `|`-join — exists so a `|` character inside the path or sink symbol cannot forge a field boundary and silently merge two distinct findings into one id. Line numbers are deliberately excluded, which is what lets a finding survive the file around it being edited — the linchpin of cross-run matching. `rejected[]` entries use the identical derivation, so a finding rejected in one run and confirmed in a later one resolves to the same id.
+
+**Do not compute this hash yourself.** A language model cannot compute SHA-256 reliably by hand, and a wrong-but-plausible-looking id is worse than an obviously missing one — it silently breaks cross-run matching instead of failing loudly. Run the script:
+
+```bash
+python skills/security-scan/assets/finding_id.py <path> <vuln_class> <cwe|-> <sink_symbol>
+```
+
+Pass `-` for the `<cwe|->` argument when the finding has no CWE — the script treats `-`, an empty string, and no value identically. The `cwe` field actually written into `findings.json` must still be a real `CWE-<digits>` string or JSON `null`, never the literal `-`; that placeholder exists only for this command line.
+
+The result is 16 lowercase hex characters, optionally followed by a collision suffix (`-2`, `-3`, ...) — the schema enforces the pattern `^[0-9a-f]{16}(-[0-9]+)?$`. Ids must be unique across `findings[]` and `rejected[]` combined *within a single run*; on the rare occasion that two genuinely distinct findings hash to the same 16 characters, append `-2`, `-3`, and so on by hand, and record the collision in `coverage.truncation_notes`. A repeated id across different runs is the intended signal, not a collision — it is how a finding is recognized as `carried` or `regressed`.
+
+## Validating
+
+Before a run is considered finished, validate the assembled document against the schema:
+
+```bash
+python skills/security-scan/assets/validate_findings.py <output-dir>/findings.json
+```
+
+Exit codes:
+- **0** — valid. Prints `OK: N finding(s), M rejected`.
+- **1** — schema or cross-check violations. Prints one `<json-pointer>: <message>` line per violation, then a count. Nothing in the document may be trusted until this is 0.
+- **2** — execution error: bad usage, the file doesn't exist, or it isn't valid JSON. Printed to stderr.
+
+The validator checks more than the static shape in `findings.schema.json`. It also cross-checks, across the whole document:
+- every `id` is unique across `findings[]` and `rejected[]` combined,
+- every `chains[].steps` entry resolves to a live id in `findings[]`,
+- every `duplicate_of` resolves within the `findings[]`/`rejected[]` union and never equals its own rejection's `id`,
+- `coverage.chunks_completed` does not exceed `coverage.chunks_planned`,
+- `schema_version` is one of the schema's known versions.
+
+None of these cross-document rules can be expressed in static JSON Schema alone; they only run inside `validate_findings.py`, so running it — not just eyeballing the JSON against the tables above — is the only way to know a `findings.json` is actually acceptable.
