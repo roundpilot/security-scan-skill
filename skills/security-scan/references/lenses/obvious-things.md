@@ -12,7 +12,7 @@ literal reading of this list turns up dozens of matches in most repos, and most 
 inert. A match is a lead, not a finding: before you file anything, run it through the same
 five-point self-verification gate every other lens uses — REACHABLE, UNMITIGATED, CONCRETE, IN
 SCOPE, CITED, defined in `stage-prompts.md` — and hold it to the same bar as a finding from any
-specialist lens. Three of these items fail that gate almost every time they're grepped blind, so
+specialist lens. Four of these items fail that gate almost every time they're grepped blind, so
 confirm explicitly:
   - A cookie missing `HttpOnly`/`Secure`/`SameSite` is a finding only once you show BOTH that the
     cookie carries something security-sensitive (a session id, an auth token, a CSRF secret — not
@@ -27,6 +27,11 @@ confirm explicitly:
     and confirm the value inside is LIVE — rotated, obviously-placeholder (`CHANGE_ME`,
     `xxxxxxxx`), example/test-only, or also injected at runtime from Vault/KMS/CI secrets
     (exclusion rule B, `stage-prompts.md`) is not a finding; read the value before you file it.
+  - A credential-shaped match — `password\s*=\s*["']`, `api[_-]?key`, `secret`, `token\s*=`, or a
+    cloud-key shape — is a finding only once you confirm it isn't a documented placeholder, a
+    test-mode key (`sk_test_`, `AKIAIOSFODNN7EXAMPLE`, and similar), an unresolved template or
+    interpolation token (`${DB_PASSWORD}`, `{{secret}}`), or an empty-string default parameter
+    (`def login(username, password=""):`) — matching the shape alone is not a finding.
 Every item still needs a real citation — "the pattern appears in this file" is not one; "the
 pattern appears in this file, reachable from this externally-facing route, at this line" is.
 
@@ -42,7 +47,7 @@ dropping it — the goal is one citation per defect, not zero.
 
 Where to look first (non-exhaustive — reason beyond this list):
 - Hardcoded credentials: grep `password\s*=\s*["']`, `api[_-]?key`, `secret`, `token\s*=`, and
-  private-key blocks (`-----BEGIN (RSA|EC|OPENSSH|PRIVATE) KEY-----`) — a PEM/key hit is
+  private-key blocks (`-----BEGIN ([A-Z]+ )?PRIVATE KEY-----`) — a PEM/key hit is
   `crypto.md`'s finding per the lens boundary above, everything else stays this checklist's. Also
   check cloud-key shapes (`AKIA[0-9A-Z]{16}`, `xox[baprs]-`, `sk_live_`) and connection strings
   with embedded credentials (`postgres://user:pass@`, `mongodb+srv://user:pass@`,
@@ -99,7 +104,8 @@ Where to look first (non-exhaustive — reason beyond this list):
   `client-side.md` per the lens boundary above.
 - Plaintext HTTP for anything sensitive: `http://` (not `https://`) as a login-form action, an API
   base URL, a webhook target, or anywhere else that will carry a credential, session token, or PII
-  — not `http://` in a comment or a link to public docs.
+  — not `http://` in a comment, a link to public docs, or an XML namespace/schema URI (`xmlns`,
+  `xsi:schemaLocation`, WSDL/XSD identifiers).
 - Verbose error responses: a stack trace, file-system path, or raw SQL/ORM error string returned
   in a response body under production-looking config — Django's default `DEBUG=True` error page,
   Express with no production error handler installed, a `catch` block that re-serializes

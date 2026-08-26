@@ -38,9 +38,9 @@ Where to look first (non-exhaustive — reason beyond this list):
   security-relevant behavior for ones that were never meant to be operator-facing.
 - Feature combinations nobody designed together: pick two features that each ship independently
   and ask what happens when both are active on the same request — localisation, preview mode, and
-  caching; the import pipeline and the plugin system; OAuth login and an admin "log in as"
-  impersonation feature. Each one alone is fine; check whether the combination was ever actually
-  exercised, or just happens to compile.
+  caching; the import pipeline, the plugin system, and webhooks; OAuth login, an admin "log in as"
+  impersonation feature, and API keys. Each one alone is fine; check whether the combination was
+  ever actually exercised, or just happens to compile.
 - Git history as a source, not just current state: reverted commits touching auth, session, or
   crypto code with no follow-up fix; authorization checks left commented out "for now"; secrets
   committed in an earlier commit and later removed from the working tree but not from history.
