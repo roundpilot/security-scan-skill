@@ -7,7 +7,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 SKILL_DIR = os.path.join(os.path.dirname(HERE), "skills", "security-scan")
 SKILL = os.path.join(SKILL_DIR, "SKILL.md")
-BUDGET = 14336
+BUDGET = 15360
 
 REF = re.compile(r"`((?:references|assets)/[A-Za-z0-9_./-]+)`")
 

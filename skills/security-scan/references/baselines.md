@@ -70,7 +70,7 @@ Each threat gets:
 - `actor` — `remote_unauth | remote_auth | adjacent_network | local_user | local_admin |
   supply_chain | insider`
 - `surface` — which trust boundary this crosses
-- `asset` — the asset at risk (from the assets list above)
+- `asset` — the asset at risk (from `SKILL.md`'s s2 assets step)
 - `impact` — `low | medium | high | critical | existential`
 - `likelihood` — `very_rare | rare | possible | likely | almost_certain`
 - `controls` — current mitigations, if any
