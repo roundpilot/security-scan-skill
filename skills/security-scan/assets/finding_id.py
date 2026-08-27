@@ -4,17 +4,28 @@
 The finding id deliberately excludes line numbers so a finding survives the
 file being edited. See references/cross-run.md.
 
+The finding id is derived from three inputs only: `path`, `cwe`, and
+`sink_symbol`. `vuln_class` is deliberately NOT one of them -- it is a
+judgment call (the schema's enum inevitably has boundary cases where two
+buckets both plausibly fit), and a hash input that a later run can
+legitimately relabel makes the id unstable: the same unchanged defect would
+then be reported simultaneously as a "new" finding under the new label and
+as "apparently fixed" under the old one. `path`, `cwe`, and `sink_symbol`
+are objective facts about the code, not judgment calls, so the id stays
+stable across relabeling. `vuln_class` remains in the schema as a display
+and grouping field -- a debatable bucket there is merely cosmetic.
+
 Usage:
-    finding_id.py <path> <vuln_class> <cwe|-> <sink_symbol>
-        Print a finding id: 16 lowercase hex chars derived from those four
+    finding_id.py <path> <cwe|-> <sink_symbol>
+        Print a finding id: 16 lowercase hex chars derived from those three
         inputs. See finding_id().
 
     finding_id.py --chain <step_id> [<step_id> ...]
         Print a chain id: 16 lowercase hex chars derived from an ordered
         sequence of finding ids. See chain_id().
 
-    finding_id.py -- <path> <vuln_class> <cwe|-> <sink_symbol>
-        End-of-options marker (POSIX convention). Forces the four-argument
+    finding_id.py -- <path> <cwe|-> <sink_symbol>
+        End-of-options marker (POSIX convention). Forces the three-argument
         finding form on the arguments that follow, taken verbatim with no
         flag interpretation. Use this whenever <path> could otherwise be
         misread as a flag -- most importantly when <path> is literally
@@ -22,13 +33,13 @@ Usage:
 
 Mode selection is purely positional, not semantic: argv[1] == "--chain"
 always selects chain mode, and argv[1] == "--" always forces finding mode
-on the four arguments after it. A <path> that is literally "--chain",
-passed to the bare four-argument form, IS silently reinterpreted as chain
+on the three arguments after it. A <path> that is literally "--chain",
+passed to the bare three-argument form, IS silently reinterpreted as chain
 mode -- that is a real collision, not a hypothetical one, since this tool
 is run against untrusted and adversarial repositories, where "unlikely" is
 not "impossible". Pass such a path after "--" to disambiguate:
 
-    finding_id.py -- --chain <vuln_class> <cwe|-> <sink_symbol>
+    finding_id.py -- --chain <cwe|-> <sink_symbol>
 
 A step id equal to "--chain" in a non-first position of the chain form is
 unaffected either way, since only argv[1] is ever inspected for mode
@@ -38,7 +49,7 @@ import hashlib
 import sys
 
 
-def finding_id(path, vuln_class, cwe, sink_symbol):
+def finding_id(path, cwe, sink_symbol):
     """Return 16 lowercase hex chars identifying this defect across runs."""
     normalised = path.replace("\\", "/")
     while normalised.startswith("./"):
@@ -46,7 +57,7 @@ def finding_id(path, vuln_class, cwe, sink_symbol):
     normalised = normalised.lower()
     cwe = "" if cwe in (None, "", "-") else cwe
     raw = "".join("%d:%s" % (len(field), field)
-                  for field in (normalised, vuln_class, cwe, sink_symbol))
+                  for field in (normalised, cwe, sink_symbol))
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
 
 
@@ -66,7 +77,7 @@ def chain_id(step_ids):
     separator "chain:" before hashing. This guarantees a chain id can never
     collide with a finding id: without the prefix, a chain whose steps
     happen to length-prefix-encode to the exact same bytes as some finding's
-    four length-prefixed fields would hash identically to that finding's id
+    three length-prefixed fields would hash identically to that finding's id
     (finding_id has no such prefix of its own). With it, the two families'
     hashed inputs always differ by at least the "chain:" prefix.
     """
@@ -76,19 +87,19 @@ def chain_id(step_ids):
 
 
 def _print_usage():
-    print("usage: finding_id.py <path> <vuln_class> <cwe|-> <sink_symbol>", file=sys.stderr)
+    print("usage: finding_id.py <path> <cwe|-> <sink_symbol>", file=sys.stderr)
     print("       finding_id.py --chain <step_id> [<step_id> ...]", file=sys.stderr)
-    print("       finding_id.py -- <path> <vuln_class> <cwe|-> <sink_symbol>", file=sys.stderr)
+    print("       finding_id.py -- <path> <cwe|-> <sink_symbol>", file=sys.stderr)
     print("       (use -- when <path> is literally \"--chain\", or otherwise starts with -)", file=sys.stderr)
 
 
 def main(argv):
     if len(argv) >= 2 and argv[1] == "--":
         rest = argv[2:]
-        if len(rest) != 4:
+        if len(rest) != 3:
             _print_usage()
             return 2
-        print(finding_id(rest[0], rest[1], rest[2], rest[3]))
+        print(finding_id(rest[0], rest[1], rest[2]))
         return 0
     if len(argv) >= 2 and argv[1] == "--chain":
         steps = argv[2:]
@@ -97,10 +108,10 @@ def main(argv):
             return 2
         print(chain_id(steps))
         return 0
-    if len(argv) != 5:
+    if len(argv) != 4:
         _print_usage()
         return 2
-    print(finding_id(argv[1], argv[2], argv[3], argv[4]))
+    print(finding_id(argv[1], argv[2], argv[3]))
     return 0
 
 

@@ -11,6 +11,11 @@ tests/fixtures/**/security-scan/
 # agree, not regenerable noise.
 !tests/fixtures/vulnerable-app/security-scan/
 !tests/fixtures/vulnerable-app/security-scan/**
+# ...but the blanket "**" re-include above also un-ignores __pycache__/ beneath
+# that one directory (a later negation beats the earlier top-of-file
+# __pycache__/ rule) -- re-assert it so bytecode cache dirs stay excluded even
+# here.
+tests/fixtures/vulnerable-app/security-scan/**/__pycache__/
 *.zip
 
 # OS

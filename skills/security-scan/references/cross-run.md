@@ -297,7 +297,7 @@ every cross-run comparison in this document instead of failing loudly. Always ru
 `skills/security-scan/assets/finding_id.py`:
 
 ```bash
-python skills/security-scan/assets/finding_id.py <path> <vuln_class> <cwe|-> <sink_symbol>
+python skills/security-scan/assets/finding_id.py <path> <cwe|-> <sink_symbol>
 ```
 
 ```bash
@@ -305,11 +305,11 @@ python skills/security-scan/assets/finding_id.py --chain <step_id> [<step_id> ..
 ```
 
 Pass `-` for `<cwe|->` when the finding has no CWE. If `<path>` could itself be misread as a flag
-— most importantly a path that is literally `--chain` — force the four-argument finding form with
+— most importantly a path that is literally `--chain` — force the three-argument finding form with
 the POSIX end-of-options marker instead of the bare form:
 
 ```bash
-python skills/security-scan/assets/finding_id.py -- <path> <vuln_class> <cwe|-> <sink_symbol>
+python skills/security-scan/assets/finding_id.py -- <path> <cwe|-> <sink_symbol>
 ```
 
 The chain form's inputs are ordered, and order is significant: `chain_id` hashes the sequence of

@@ -137,8 +137,8 @@ To update later, run the same commands again — the `rm -rf` / `Remove-Item` li
 | Artifact | Where it lands | What it is |
 |---|---|---|
 | `findings.json` | `<target-repo>/security-scan/findings.json` | The schema-validated source of truth. Every artifact below is rendered *from* this file, never written independently. |
-| `<name>_<date>_report.md` | `<target-repo>/security-scan/` | The Markdown report — executive summary, findings by severity, exploit chains, positive controls observed, a rejected-findings audit trail, and a since-last-run diff. |
-| `<name>_<date>_report.html` | `<target-repo>/security-scan/` | An interactive HTML dashboard rendered from the same data. |
+| `<name>_<date>_run-<n>_report.md` | `<target-repo>/security-scan/` | The Markdown report — executive summary, findings by severity, exploit chains, positive controls observed, a rejected-findings audit trail, and a since-last-run diff. |
+| `<name>_<date>_run-<n>_report.html` | `<target-repo>/security-scan/` | An interactive HTML dashboard rendered from the same data. |
 | `poc_<chain>_<name>.html` | `<target-repo>/security-scan/` | A standalone proof-of-concept page for one exploit chain — generated only for chains concrete enough to demonstrate, not for every chain. |
 
 ## 🔬 Attack Coverage

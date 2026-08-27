@@ -132,8 +132,12 @@ Ask each s4 agent (or yourself, if working inline) to return findings shaped lik
 ```
 file:              path relative to repo root
 line_start / line_end
-vuln_class:        e.g. injection, unsafe-deserialization, race-condition, logic-flaw, info-leak,
-                   heap-overflow, use-after-free, format-string, integer-overflow, other
+vuln_class:        closed enum, pick the closest match, never invent a value — the validator
+                   rejects anything not in findings.schema.json / findings-schema.md's list:
+                   injection, unsafe-deserialization, race-condition, logic-flaw, info-leak,
+                   heap-overflow, use-after-free, format-string, integer-overflow,
+                   path-traversal, hardcoded-credential, weak-crypto, broken-access-control,
+                   auth-bypass, xss, ssrf, xxe, csrf, open-redirect, misconfiguration, dos, other
 cwe:               single most-specific CWE id, e.g. "CWE-79" (omit if no clear mapping)
 title:             under 12 words
 impact:            2-3 plain-language sentences — what an attacker gains, who is affected, why it
@@ -262,16 +266,18 @@ stage ever looked at the finding, so it is never skipped.
   hold that field's value before and after the fix), overwrite the field itself
   with the corrected value, and append `"s10"` to `verification.verified_by` as
   above. The finding stays in `findings[]`. If any `CORRECTED:` line changed
-  `file`, `vuln_class`, `cwe`, or the enclosing symbol at `sink_ref` — the four
-  inputs the finding's `id` is derived from, see
+  `file`, `cwe`, or the enclosing symbol at `sink_ref` — the three inputs the
+  finding's `id` is derived from, see
   `skills/security-scan/references/findings-schema.md` — recompute `id` by
   running `skills/security-scan/assets/finding_id.py` with the corrected values
-  and overwrite the finding's `id` with the result. Never compute the hash by
-  hand: a wrong-but-plausible-looking id fails silently instead of loudly. A
-  changed `id` here is the correct outcome, not a defect — the old id was
-  derived from a file, class, CWE, or enclosing symbol that has just been shown
-  to be wrong, so the id must move with the correction or cross-run `carried`/
-  `regressed` matching silently breaks.
+  and overwrite the finding's `id` with the result. A `CORRECTED:` line that
+  changes only `vuln_class` does not change `id` — `vuln_class` is a
+  display/grouping field, deliberately not one of the three id inputs. Never
+  compute the hash by hand: a wrong-but-plausible-looking id fails silently
+  instead of loudly. A changed `id` here is the correct outcome, not a defect —
+  the old id was derived from a file, CWE, or enclosing symbol that has just
+  been shown to be wrong, so the id must move with the correction or cross-run
+  `carried`/`regressed` matching silently breaks.
 - `REJECTED` — move the finding out of `findings[]` and into `rejected[]` with
   `rejected_at_stage: "s10"`, `reason` set to the agent's `<reason>` text,
   `duplicate_of` set to `null` (s10 never assigns `reason_code: DUPLICATE_OF`,

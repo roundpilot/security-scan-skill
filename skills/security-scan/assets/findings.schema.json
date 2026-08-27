@@ -62,6 +62,18 @@
               "use-after-free",
               "format-string",
               "integer-overflow",
+              "path-traversal",
+              "hardcoded-credential",
+              "weak-crypto",
+              "broken-access-control",
+              "auth-bypass",
+              "xss",
+              "ssrf",
+              "xxe",
+              "csrf",
+              "open-redirect",
+              "misconfiguration",
+              "dos",
               "other"
             ]
           },

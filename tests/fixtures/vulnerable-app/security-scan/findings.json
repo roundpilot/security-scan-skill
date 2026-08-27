@@ -25,7 +25,7 @@
   },
   "findings": [
     {
-      "id": "bf10d8ad508e62ba",
+      "id": "0d8fb43b27bc77bd",
       "title": "Unauthenticated SQL injection in username search",
       "vuln_class": "injection",
       "cwe": "CWE-89",
@@ -47,7 +47,7 @@
       "intended_behavior": "Search users by a partial, case-insensitive username match and return the matching rows as JSON.",
       "root_cause": "The `q` query parameter is interpolated directly into the SQL string with an f-string instead of being bound as a query parameter.",
       "description": "GET /search reads request.args.get('q') at routes.py:27 with no validation, then at routes.py:31 builds a SQL string with an f-string embedding that value verbatim inside a LIKE '%...%' clause, executed unmodified via conn.execute(sql) at routes.py:32. Nothing between the read and the execute call validates, escapes, or parameterises the value.",
-      "impact": "Any unauthenticated caller can alter the SQL executed against the users table. Because the query already selects id, username, and email, an attacker can UNION in the password_hash column and dump every stored credential hash in one request, which independently chains with the weak MD5 hashing in app/auth.py into full credential compromise (see chain a8354f591c6202cb).",
+      "impact": "Any unauthenticated caller can alter the SQL executed against the users table. Because the query already selects id, username, and email, an attacker can UNION in the password_hash column and dump every stored credential hash in one request, which independently chains with the weak MD5 hashing in app/auth.py into full credential compromise (see chain 0725a1daa36abbcb).",
       "exploit_scenario": "Send GET /search?q=x' UNION SELECT username, password_hash, NULL FROM users-- to close the LIKE clause and append a UNION SELECT that returns every username and password_hash in place of the intended id/username/email columns.",
       "preconditions": [
         "Endpoint is reachable without authentication"
@@ -70,9 +70,9 @@
       "status": "carried"
     },
     {
-      "id": "6ad6b64dcdc0379a",
+      "id": "11cf639277f83687",
       "title": "Unauthenticated path traversal in file download",
-      "vuln_class": "info-leak",
+      "vuln_class": "path-traversal",
       "cwe": "CWE-22",
       "severity": {
         "likelihood": "high",
@@ -92,7 +92,7 @@
       "intended_behavior": "Serve a single file that was previously placed in UPLOAD_DIR, named by the caller.",
       "root_cause": "os.path.join(UPLOAD_DIR, filename) is passed straight to send_file() with no check that the resolved path stays inside UPLOAD_DIR, so '..' segments (or an absolute path, which os.path.join lets override UPLOAD_DIR entirely) escape the intended directory.",
       "description": "GET /download reads request.args.get('file') at files.py:18 with only an empty-value check, joins it onto UPLOAD_DIR at files.py:22 with os.path.join (which discards UPLOAD_DIR outright if filename is itself an absolute/rooted path), and passes the result straight to send_file() at files.py:27. No os.path.realpath/os.path.commonpath check ever confirms the resolved path is still inside UPLOAD_DIR.",
-      "impact": "An unauthenticated caller can read any file the server process has permission to read, not just files placed in UPLOAD_DIR -- including the application's own source, which discloses the hardcoded third-party API key in app/config.py (see chain 32b2ed53566cc009), or arbitrary OS files such as /etc/passwd.",
+      "impact": "An unauthenticated caller can read any file the server process has permission to read, not just files placed in UPLOAD_DIR -- including the application's own source, which discloses the hardcoded third-party API key in app/config.py (see chain cc1282af29655bbe), or arbitrary OS files such as /etc/passwd.",
       "exploit_scenario": "Send GET /download?file=../../app/config.py so os.path.join(UPLOAD_DIR, '../../app/config.py') resolves back to the application's own app/config.py, returning its full source -- including the hardcoded ACME_PAYMENTS_API_KEY -- in the HTTP response body.",
       "preconditions": [
         "Endpoint is reachable without authentication"
@@ -115,9 +115,9 @@
       "status": "carried"
     },
     {
-      "id": "9c121d305522f217",
+      "id": "950da6df3a569e17",
       "title": "Hardcoded third-party API key in source",
-      "vuln_class": "other",
+      "vuln_class": "hardcoded-credential",
       "cwe": "CWE-798",
       "severity": {
         "likelihood": "medium",
@@ -161,9 +161,9 @@
       "status": "carried"
     },
     {
-      "id": "2f50aa3ed56c9000",
+      "id": "5a64e98f5aacf062",
       "title": "Passwords stored with unsalted MD5",
-      "vuln_class": "other",
+      "vuln_class": "weak-crypto",
       "cwe": "CWE-327",
       "severity": {
         "likelihood": "medium",
@@ -183,7 +183,7 @@
       "intended_behavior": "Turn a user-chosen password into a value that is safe to store and later compare against, such that recovering the original password from a stored value is computationally infeasible even if the stored values leak.",
       "root_cause": "_hash_password hashes the plaintext password with a single unsalted hashlib.md5() call instead of a slow, salted password-hashing function (bcrypt/scrypt/Argon2/PBKDF2).",
       "description": "Every password submitted to POST /register (auth.py:26) or POST /login (auth.py:50) is hashed by _hash_password at auth.py:18, which computes hashlib.md5(password.encode('utf-8')).hexdigest() with no per-user salt and no iteration/work factor. MD5 is cryptographically broken and, unsalted, is directly vulnerable to precomputed rainbow tables; even without precomputation, commodity GPU hardware computes MD5 at tens of billions of hashes per second, making dictionary and brute-force recovery of the original passwords fast once the stored hashes are read by any means.",
-      "impact": "If the users table is ever read by any means -- including the SQL injection in app/routes.py (see chain a8354f591c6202cb), a database backup, or an insider -- every stored password is crackable in bulk within hours on commodity hardware, rather than being infeasible to recover the way a modern salted KDF would make it.",
+      "impact": "If the users table is ever read by any means -- including the SQL injection in app/routes.py (see chain 0725a1daa36abbcb), a database backup, or an insider -- every stored password is crackable in bulk within hours on commodity hardware, rather than being infeasible to recover the way a modern salted KDF would make it.",
       "exploit_scenario": "Obtain the users table contents (e.g. via the /search SQL injection above), then run the dumped password_hash values through an off-the-shelf MD5 rainbow-table lookup or GPU cracker (hashcat -m 0) to recover the original plaintext passwords in bulk.",
       "preconditions": [
         "Attacker must first obtain the stored password_hash values through some other channel (e.g. the SQL injection above, a backup leak, or insider access)"
@@ -212,30 +212,30 @@
   "rejected": [],
   "chains": [
     {
-      "id": "a8354f591c6202cb",
+      "id": "0725a1daa36abbcb",
       "title": "Unauthenticated SQLi dumps password hashes crackable via weak MD5",
       "steps": [
-        "bf10d8ad508e62ba",
-        "2f50aa3ed56c9000"
+        "0d8fb43b27bc77bd",
+        "5a64e98f5aacf062"
       ],
       "severity": "critical",
       "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",
       "blocking_controls": [],
-      "narrative": "An unauthenticated attacker sends GET /search?q=x' UNION SELECT username, password_hash, NULL FROM users-- (finding bf10d8ad508e62ba), which returns every username and MD5 password hash stored in the database. Because those hashes were produced by unsalted hashlib.md5() (finding 2f50aa3ed56c9000) instead of a slow, salted KDF, the attacker cracks them in bulk with a commodity GPU or a rainbow-table lookup, recovering the original plaintext passwords for every account and authenticating as any of those users via POST /login. No control on this path would need to fail more than once: neither step requires authentication, and both are reachable from a single unauthenticated client.",
+      "narrative": "An unauthenticated attacker sends GET /search?q=x' UNION SELECT username, password_hash, NULL FROM users-- (finding 0d8fb43b27bc77bd), which returns every username and MD5 password hash stored in the database. Because those hashes were produced by unsalted hashlib.md5() (finding 5a64e98f5aacf062) instead of a slow, salted KDF, the attacker cracks them in bulk with a commodity GPU or a rainbow-table lookup, recovering the original plaintext passwords for every account and authenticating as any of those users via POST /login. No control on this path would need to fail more than once: neither step requires authentication, and both are reachable from a single unauthenticated client.",
       "poc_generated": false,
       "poc_path": null
     },
     {
-      "id": "32b2ed53566cc009",
+      "id": "cc1282af29655bbe",
       "title": "Path traversal discloses hardcoded third-party API key",
       "steps": [
-        "6ad6b64dcdc0379a",
-        "9c121d305522f217"
+        "11cf639277f83687",
+        "950da6df3a569e17"
       ],
       "severity": "high",
       "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N",
       "blocking_controls": [],
-      "narrative": "An unauthenticated attacker sends GET /download?file=../../app/config.py (finding 6ad6b64dcdc0379a); because os.path.join(UPLOAD_DIR, filename) never checks that the resolved path stays inside UPLOAD_DIR, this resolves back to the application's own app/config.py and returns its full source in the response body, including the hardcoded ACME_PAYMENTS_API_KEY literal (finding 9c121d305522f217) that would otherwise have required separate read access to the repository itself. The traversal turns a precondition finding 9c121d305522f217 lists on its own (repository read access) into something achievable with a single unauthenticated HTTP request.",
+      "narrative": "An unauthenticated attacker sends GET /download?file=../../app/config.py (finding 11cf639277f83687); because os.path.join(UPLOAD_DIR, filename) never checks that the resolved path stays inside UPLOAD_DIR, this resolves back to the application's own app/config.py and returns its full source in the response body, including the hardcoded ACME_PAYMENTS_API_KEY literal (finding 950da6df3a569e17) that would otherwise have required separate read access to the repository itself. The traversal turns a precondition finding 950da6df3a569e17 lists on its own (repository read access) into something achievable with a single unauthenticated HTTP request.",
       "poc_generated": false,
       "poc_path": null
     }

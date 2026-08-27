@@ -38,7 +38,7 @@ still goes through fact-verification (s10) every run.
 ### High severity
 
 #### [HIGH] Unauthenticated SQL injection in username search — carried
-- **id:** `bf10d8ad508e62ba` (first seen run 1)
+- **id:** `0d8fb43b27bc77bd` (first seen run 1)
 - **CWE:** CWE-89
 - **Location:** `app/routes.py:27-32` (source `app/routes.py:27`, sink `app/routes.py:31`)
 - **CVSS:** `CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N`
@@ -46,7 +46,7 @@ still goes through fact-verification (s10) every run.
 
 **Impact.** Any unauthenticated caller can alter the SQL executed against the `users` table and
 UNION in the `password_hash` column, dumping every stored credential hash in one request — this
-chains with the weak MD5 hashing below (Chain `a8354f591c6202cb`).
+chains with the weak MD5 hashing below (Chain `0725a1daa36abbcb`).
 
 **Exploit scenario.** `GET /search?q=x' UNION SELECT username, password_hash, NULL FROM users--`.
 
@@ -62,14 +62,14 @@ rows = conn.execute(sql).fetchall()
 ---
 
 #### [HIGH] Unauthenticated path traversal in file download — carried
-- **id:** `6ad6b64dcdc0379a` (first seen run 1)
+- **id:** `11cf639277f83687` (first seen run 1)
 - **CWE:** CWE-22
 - **Location:** `app/files.py:18-27` (source `app/files.py:18`, sink `app/files.py:22`)
 - **CVSS:** `CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N`
 - **Confidence:** 0.95
 
 **Impact.** An unauthenticated caller can read any file the server process can read, including the
-application's own source (Chain `32b2ed53566cc009`).
+application's own source (Chain `cc1282af29655bbe`).
 
 **Exploit scenario.** `GET /download?file=../../app/config.py`.
 
@@ -85,7 +85,7 @@ path = os.path.join(UPLOAD_DIR, filename)
 ### Medium severity
 
 #### [MEDIUM] Hardcoded third-party API key in source — carried
-- **id:** `9c121d305522f217` (first seen run 1)
+- **id:** `950da6df3a569e17` (first seen run 1)
 - **CWE:** CWE-798
 - **Location:** `app/config.py:15`
 - **CVSS:** `CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:L/A:N`
@@ -103,14 +103,14 @@ ACME_PAYMENTS_API_KEY = "acme_live_4f9c2b8e1a6d4f0b9c3e7a2d5f8b1c4e9f2b8e1a"
 ---
 
 #### [MEDIUM] Passwords stored with unsalted MD5 — carried
-- **id:** `2f50aa3ed56c9000` (first seen run 1)
+- **id:** `5a64e98f5aacf062` (first seen run 1)
 - **CWE:** CWE-327
 - **Location:** `app/auth.py:12-18` (source `app/auth.py:26`, sink `app/auth.py:18`)
 - **CVSS:** `CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N`
 - **Confidence:** 0.9
 
 **Impact.** Every stored password is crackable in bulk if the hash table is ever read by any
-means, including the SQLi above (Chain `a8354f591c6202cb`). Also seen at `app/auth.py:30` and
+means, including the SQLi above (Chain `0725a1daa36abbcb`). Also seen at `app/auth.py:30` and
 `app/auth.py:60`.
 
 **Recommendation.** Replace `hashlib.md5` with a salted, slow KDF (bcrypt/Argon2).
@@ -125,13 +125,13 @@ def _hash_password(password):
 Both chains recur from run 1 with identical ids, because a chain's id is the hash of its ordered
 step (finding) ids, and both findings in each chain carried forward unchanged.
 
-### Chain `a8354f591c6202cb` — Unauthenticated SQLi dumps password hashes crackable via weak MD5
+### Chain `0725a1daa36abbcb` — Unauthenticated SQLi dumps password hashes crackable via weak MD5
 - **Severity:** CRITICAL — `CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N`
-- **Steps:** `bf10d8ad508e62ba` → `2f50aa3ed56c9000`
+- **Steps:** `0d8fb43b27bc77bd` → `5a64e98f5aacf062`
 
-### Chain `32b2ed53566cc009` — Path traversal discloses hardcoded third-party API key
+### Chain `cc1282af29655bbe` — Path traversal discloses hardcoded third-party API key
 - **Severity:** HIGH — `CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N`
-- **Steps:** `6ad6b64dcdc0379a` → `9c121d305522f217`
+- **Steps:** `11cf639277f83687` → `950da6df3a569e17`
 
 No PoC pages were generated for either chain — see run 1's report for the reasoning, unchanged
 this run.
@@ -180,8 +180,8 @@ produce a matching candidate for s5 to stamp `carried` (carry-forward is not aut
 Comparing this run's finding ids against the known-confirmed set from run 1:
 
 - **New this run:** none.
-- **Carried from a prior run:** all 4 findings — `bf10d8ad508e62ba`, `6ad6b64dcdc0379a`,
-  `9c121d305522f217`, `2f50aa3ed56c9000` (all first seen in run 1, all still present and
+- **Carried from a prior run:** all 4 findings — `0d8fb43b27bc77bd`, `11cf639277f83687`,
+  `950da6df3a569e17`, `5a64e98f5aacf062` (all first seen in run 1, all still present and
   unchanged).
 - **Apparently fixed (no longer detected):** none. Every id that was known-confirmed going into
   this run is still present in this run's `findings[]`.

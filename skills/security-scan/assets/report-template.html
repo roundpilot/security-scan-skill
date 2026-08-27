@@ -11,7 +11,6 @@
 
   Required placeholders:
     {{APP_NAME}}         - Application name (e.g., "Booking (CBS) SPA")
-    {{APP_DESCRIPTION}}  - One-line description of the app
     {{TARGET_PATH}}      - Repository path scanned
     {{SCAN_DATE}}        - Date of scan
     {{FILE_COUNT}}       - Number of files scanned
@@ -126,6 +125,7 @@
   .badge { padding:2px 8px; border-radius:4px; font-size:.7rem; font-weight:600; text-transform:uppercase; letter-spacing:.05em; }
   .badge-cwe { background:rgba(6,182,212,.15); color:var(--accent); }
   .badge-conf { background:rgba(148,163,184,.15); color:var(--text-muted); }
+  .badge-cvss { background:rgba(167,139,250,.15); color:var(--info); font-family:monospace; text-transform:none; letter-spacing:0; }
   .chevron { transition:transform .3s; color:var(--text-muted); font-size:1.2rem; }
   .chevron.open { transform:rotate(180deg); }
 
@@ -184,7 +184,7 @@
 <!-- ══════════════════ HEADER ══════════════════ -->
 <div class="header">
   <h1>Security Scan Report</h1>
-  <div class="subtitle">{{APP_NAME}} — {{APP_DESCRIPTION}}</div>
+  <div class="subtitle">{{APP_NAME}}</div>
   <div class="meta">
     <div class="meta-item">Target: <span class="val">{{TARGET_PATH}}</span></div>
     <div class="meta-item">Date: <span class="val">{{SCAN_DATE}}</span></div>
@@ -216,7 +216,9 @@
     <div class="pipeline-stage done"><div class="stage-id">S6</div><div class="stage-name">Verify</div><div class="stage-result">{{VERIFIED_COUNT}} TP</div></div>
     <div class="pipeline-stage done"><div class="stage-id">S7</div><div class="stage-name">Dedup</div><div class="stage-result">→ {{DEDUPED_COUNT}}</div></div>
     <div class="pipeline-stage done"><div class="stage-id">S8</div><div class="stage-name">Chain</div><div class="stage-result">{{CHAIN_COUNT}} chains</div></div>
-    <div class="pipeline-stage done"><div class="stage-id">S9</div><div class="stage-name">Report</div><div class="stage-result">HTML</div></div>
+    <div class="pipeline-stage done"><div class="stage-id">S9</div><div class="stage-name">Emit JSON</div><div class="stage-result">{{DEDUPED_COUNT}} validated</div></div>
+    <div class="pipeline-stage done"><div class="stage-id">S10</div><div class="stage-name">Fact-Verify</div><div class="stage-result">{{TOTAL_FINDINGS}} confirmed</div></div>
+    <div class="pipeline-stage done"><div class="stage-id">S11</div><div class="stage-name">Render</div><div class="stage-result">MD + HTML</div></div>
   </div>
 </div>
 
@@ -239,7 +241,8 @@
         </div>
         <div class="vuln-meta">
           <span class="badge badge-cwe">CWE-XXX</span>
-          <span class="badge badge-conf">CVSS X.X</span>
+          <span class="badge badge-conf">CONF 0.XX</span>
+          <span class="badge badge-cvss">CVSS:3.1/AV:X/AC:X/PR:X/UI:X/S:X/C:X/I:X/A:X</span>
           <span class="chevron">▼</span>
         </div>
       </div>

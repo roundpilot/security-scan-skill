@@ -17,62 +17,71 @@ import finding_id as mod  # noqa: E402
 class TestFindingId(unittest.TestCase):
     def test_matches_documented_derivation(self):
         # Independently reconstructs the length-prefixed encoding by hand
-        # (13:app/routes.py, 9:injection, 6:CWE-89, 8:get_user) rather than
-        # calling finding_id() twice, so a drift in the formula is caught.
+        # (13:app/routes.py, 6:CWE-89, 8:get_user) rather than calling
+        # finding_id() twice, so a drift in the formula is caught.
         expected = hashlib.sha256(
-            b"13:app/routes.py9:injection6:CWE-898:get_user"
+            b"13:app/routes.py6:CWE-898:get_user"
         ).hexdigest()[:16]
-        self.assertEqual(mod.finding_id("app/routes.py", "injection", "CWE-89", "get_user"), expected)
+        self.assertEqual(mod.finding_id("app/routes.py", "CWE-89", "get_user"), expected)
 
     def test_is_sixteen_lowercase_hex(self):
-        value = mod.finding_id("a.py", "logic-flaw", "-", "f")
+        value = mod.finding_id("a.py", "-", "f")
         self.assertEqual(len(value), 16)
         self.assertTrue(all(c in "0123456789abcdef" for c in value))
 
     def test_normalises_backslash_separators(self):
-        a = mod.finding_id("app\\routes.py", "injection", "CWE-89", "get_user")
-        b = mod.finding_id("app/routes.py", "injection", "CWE-89", "get_user")
+        a = mod.finding_id("app\\routes.py", "CWE-89", "get_user")
+        b = mod.finding_id("app/routes.py", "CWE-89", "get_user")
         self.assertEqual(a, b)
 
     def test_normalises_leading_dot_slash_prefix(self):
-        a = mod.finding_id("./app/routes.py", "injection", "CWE-89", "get_user")
-        b = mod.finding_id("app/routes.py", "injection", "CWE-89", "get_user")
+        a = mod.finding_id("./app/routes.py", "CWE-89", "get_user")
+        b = mod.finding_id("app/routes.py", "CWE-89", "get_user")
         self.assertEqual(a, b)
 
     def test_normalises_case(self):
-        a = mod.finding_id("App/Routes.py", "injection", "CWE-89", "get_user")
-        b = mod.finding_id("app/routes.py", "injection", "CWE-89", "get_user")
+        a = mod.finding_id("App/Routes.py", "CWE-89", "get_user")
+        b = mod.finding_id("app/routes.py", "CWE-89", "get_user")
         self.assertEqual(a, b)
 
     def test_missing_cwe_sentinel_equals_empty(self):
         self.assertEqual(
-            mod.finding_id("a.py", "logic-flaw", "-", "f"),
-            mod.finding_id("a.py", "logic-flaw", "", "f"),
+            mod.finding_id("a.py", "-", "f"),
+            mod.finding_id("a.py", "", "f"),
         )
 
     def test_distinct_inputs_give_distinct_ids(self):
         self.assertNotEqual(
-            mod.finding_id("a.py", "injection", "CWE-89", "handler"),
-            mod.finding_id("a.py", "injection", "CWE-79", "handler"),
+            mod.finding_id("a.py", "CWE-89", "handler"),
+            mod.finding_id("a.py", "CWE-79", "handler"),
         )
+
+    def test_vuln_class_is_no_longer_accepted(self):
+        """Regression: vuln_class must not be a hash input, so relabelling
+        it across runs (a subjective judgment call) cannot change a
+        finding's id. Locks in that finding_id() takes exactly three
+        positional arguments now -- a fourth (the old vuln_class slot)
+        raises, rather than being silently accepted and ignored."""
+        with self.assertRaises(TypeError):
+            mod.finding_id("app/routes.py", "injection", "CWE-89", "search")
 
     def test_field_content_cannot_forge_a_separator(self):
         """Regression: a `|` inside one field must not collide with a
         different split of the same characters across two fields."""
         self.assertNotEqual(
-            mod.finding_id("a", "b|c", "-", "d"),
-            mod.finding_id("a|b", "c", "-", "d"),
+            mod.finding_id("a", "b|c", "d"),
+            mod.finding_id("a|b", "c", "d"),
         )
 
     def test_cli_prints_the_same_value(self):
         proc = subprocess.run(
             [sys.executable, os.path.join(ASSETS, "finding_id.py"),
-             "app/routes.py", "injection", "CWE-89", "get_user"],
+             "app/routes.py", "CWE-89", "get_user"],
             capture_output=True, text=True,
         )
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(proc.stdout.strip(),
-                         mod.finding_id("app/routes.py", "injection", "CWE-89", "get_user"))
+                         mod.finding_id("app/routes.py", "CWE-89", "get_user"))
 
     def test_cli_exits_2_on_wrong_argument_count(self):
         proc = subprocess.run(
@@ -105,18 +114,18 @@ class TestChainId(unittest.TestCase):
         )
 
     def test_does_not_collide_with_a_finding_id_of_the_same_encoding(self):
-        # Without the "chain:" domain separator, chain_id(["a", "b", "c", "d"])
-        # would length-prefix-encode to the exact same bytes finding_id's four
-        # fields do for finding_id("a", "b", "c", "d"): "1:a1:b1:c1:d" either
+        # Without the "chain:" domain separator, chain_id(["a", "b", "c"])
+        # would length-prefix-encode to the exact same bytes finding_id's
+        # three fields do for finding_id("a", "b", "c"): "1:a1:b1:c" either
         # way. The domain separator is what keeps the two id families apart.
         self.assertNotEqual(
-            mod.finding_id("a", "b", "c", "d"),
-            mod.chain_id(["a", "b", "c", "d"]),
+            mod.finding_id("a", "b", "c"),
+            mod.chain_id(["a", "b", "c"]),
         )
 
     def test_field_content_cannot_forge_a_separator(self):
         """Regression: encoding must be injective across step sequences,
-        same as finding_id's four fields."""
+        same as finding_id's three fields."""
         self.assertNotEqual(
             mod.chain_id(["a|b", "c"]),
             mod.chain_id(["a", "b|c"]),
@@ -141,43 +150,43 @@ class TestEndOfOptionsSeparator(unittest.TestCase):
     the --chain flag (or any other flag-like token)."""
 
     def test_forces_finding_mode_for_a_path_literally_named_chain(self):
-        # Without "--", `--chain injection CWE-89 get_user` is silently
-        # read as chain mode: this is the collision Finding 1 closes.
+        # Without "--", `--chain CWE-89 get_user` is silently read as chain
+        # mode: this is the collision Finding 1 closes.
         proc = subprocess.run(
             [sys.executable, os.path.join(ASSETS, "finding_id.py"),
-             "--", "--chain", "injection", "CWE-89", "get_user"],
+             "--", "--chain", "CWE-89", "get_user"],
             capture_output=True, text=True,
         )
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(
             proc.stdout.strip(),
-            mod.finding_id("--chain", "injection", "CWE-89", "get_user"),
+            mod.finding_id("--chain", "CWE-89", "get_user"),
         )
 
     def test_wrong_argument_count_after_separator_exits_2(self):
         too_few = subprocess.run(
             [sys.executable, os.path.join(ASSETS, "finding_id.py"),
-             "--", "app/routes.py", "injection"],
+             "--", "app/routes.py"],
             capture_output=True, text=True,
         )
         self.assertEqual(too_few.returncode, 2, too_few.stdout)
         too_many = subprocess.run(
             [sys.executable, os.path.join(ASSETS, "finding_id.py"),
-             "--", "a", "b", "c", "d", "e"],
+             "--", "a", "b", "c", "d"],
             capture_output=True, text=True,
         )
         self.assertEqual(too_many.returncode, 2, too_many.stdout)
 
-    def test_bare_four_argument_form_unchanged_by_this_addition(self):
+    def test_bare_three_argument_form_unchanged_by_this_addition(self):
         proc = subprocess.run(
             [sys.executable, os.path.join(ASSETS, "finding_id.py"),
-             "app/routes.py", "injection", "CWE-89", "get_user"],
+             "app/routes.py", "CWE-89", "get_user"],
             capture_output=True, text=True,
         )
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(
             proc.stdout.strip(),
-            mod.finding_id("app/routes.py", "injection", "CWE-89", "get_user"),
+            mod.finding_id("app/routes.py", "CWE-89", "get_user"),
         )
 
     def test_chain_form_unchanged_by_this_addition(self):
@@ -198,13 +207,13 @@ class TestEndOfOptionsSeparator(unittest.TestCase):
         # but this locks that in explicitly rather than leaving it implicit.
         proc = subprocess.run(
             [sys.executable, os.path.join(ASSETS, "finding_id.py"),
-             "src/--chain/x.py", "injection", "CWE-89", "get_user"],
+             "src/--chain/x.py", "CWE-89", "get_user"],
             capture_output=True, text=True,
         )
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(
             proc.stdout.strip(),
-            mod.finding_id("src/--chain/x.py", "injection", "CWE-89", "get_user"),
+            mod.finding_id("src/--chain/x.py", "CWE-89", "get_user"),
         )
 
 

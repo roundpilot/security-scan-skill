@@ -26,7 +26,9 @@ of how widespread the pattern is.
 
 ## Markdown report (s11)
 
-Write to `<target-repo>/security-scan/<name>_<date>_report.md` (create the directory if needed):
+Write to `<target-repo>/security-scan/<name>_<date>_run-<n>_report.md` (create the directory if
+needed; `<n>` is this run's `run.n`) — run-granular, not just date-granular, so a second run on
+the same day does not silently overwrite the first run's rendered report:
 
 1. **Executive summary** — a table of finding counts by severity (Critical/High/Medium/Low/Info).
 2. **Findings**, grouped by severity, each with: CWE, file:line, impact (2–3 plain-language
@@ -54,20 +56,38 @@ Write to `<target-repo>/security-scan/<name>_<date>_report.md` (create the direc
 ## Interactive HTML report (s11)
 
 Read the template at `assets/report-template.html`. Copy it to
-`<target-repo>/security-scan/<name>_<date>_report.html` and replace the `{{PLACEHOLDER}}` tokens
-with actual scan data read from `findings.json`. The template comment block at the top lists every
-placeholder:
+`<target-repo>/security-scan/<name>_<date>_run-<n>_report.html` and replace the `{{PLACEHOLDER}}`
+tokens with actual scan data read from `findings.json`. The template comment block at the top
+lists every placeholder. This map must stay exhaustive — every `{{PLACEHOLDER}}` token that
+actually appears anywhere in `assets/report-template.html` belongs in one of the bullets below;
+an uncovered slot is exactly what forces whoever renders next to invent a value, which is how the
+stale CVSS/pipeline/APP_DESCRIPTION slots happened in the first place:
 
-- **Header**: `{{APP_NAME}}`, `{{APP_DESCRIPTION}}`, `{{TARGET_PATH}}`, `{{SCAN_DATE}}`,
-  `{{FILE_COUNT}}`, `{{TECH_STACK}}` — from `run`.
+- **Header**: `{{APP_NAME}}`, `{{TARGET_PATH}}`, `{{SCAN_DATE}}`, `{{FILE_COUNT}}`,
+  `{{TECH_STACK}}` — from `run`. There is no `{{APP_DESCRIPTION}}` slot: `run` has no free-text
+  description field, and inventing prose to fill one would violate the rendering contract (no
+  fact may appear in a rendered artifact that is not present in `findings.json`), so the header
+  subtitle carries `{{APP_NAME}}` alone.
 - **Stats**: `{{TOTAL_FINDINGS}}`, `{{CRITICAL_COUNT}}`, `{{HIGH_COUNT}}`, `{{MEDIUM_COUNT}}`,
-  `{{LOW_COUNT}}`, `{{CHAIN_COUNT}}` — counted from `findings[]` / `chains[]`.
-- **Pipeline**: `{{RAW_FINDINGS}}`, `{{FILTERED_COUNT}}`, `{{VERIFIED_COUNT}}`, `{{DEDUPED_COUNT}}`
-  — the s4/s5/s6/s7 survivor counts.
+  `{{LOW_COUNT}}`, `{{CHAIN_COUNT}}` — counted from `findings[]` / `chains[]`. `{{TOTAL_FINDINGS}}`
+  is the post-s10 count: everything still in `findings[]` once fact-verification is done, which is
+  also what feeds the S10 pipeline tile below.
+- **Pipeline** (all eleven stage tiles, S1–S11): `{{FILE_COUNT}}` (S1), `{{RAW_FINDINGS}}` (S4),
+  `{{FILTERED_COUNT}}` (S5), `{{VERIFIED_COUNT}}` (S6), `{{DEDUPED_COUNT}}` (S7, and reused
+  verbatim on the S9 tile — nothing is dropped between dedup and emit-JSON, s9 only packages and
+  validates what s7/s8 already produced), `{{TOTAL_FINDINGS}}` (reused on the S10 tile — the count
+  left in `findings[]` after fact-verification). S2, S3, and S11 carry no scan-derived value, only
+  a static method label already fixed in the template markup (`STRIDE`, `chunks`, `MD + HTML`
+  respectively) — same treatment S2/S3 already had before S9–S11 existed, not a new pattern.
 - **Findings**: replace `{{FINDINGS_HTML}}` with the HTML for every finding, chain, and positive
   control, using the card structures documented in the template's own HTML comments:
   - `vuln-card` (severity class, `vuln-header`/`vuln-body`, `callout-exploit`,
-    `callout-recommend`) — one per `findings[]` entry.
+    `callout-recommend`) — one per `findings[]` entry, with three badges in `vuln-meta`: a
+    `badge-cwe` showing `cwe`, a `badge-conf` showing `confidence.score`, and a `badge-cvss`
+    showing the finding's `cvss_vector` **verbatim** — the vector string itself, e.g.
+    `CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:L/A:N`, never a computed numeric score.
+    `findings.json` carries no such number, so displaying one would again violate the rendering
+    contract — this is exactly the mistake `badge-cvss` replaces.
   - `chain-card` (`chain-flow` step badges, `chain-arrow` connectors) — one per `chains[]` entry.
   - `positive-card` — one per `positive_controls[]` entry.
   - Group findings by severity tier in `section` divs with `sev-dot` indicators.
