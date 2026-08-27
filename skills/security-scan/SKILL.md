@@ -1,11 +1,11 @@
 ---
 name: security-scan
 description: >
-  Runs a 9-stage agentic SAST review (survey, threat-model, decompose, deep-dive, prefilter,
-  adversarial-verify, dedup, chain, report) entirely through Claude Code's own
-  Read/Glob/Grep/Bash/Agent tools — no separate scanner install, no separate API key. Produces a
-  Markdown report with CWE/CVSS-rated findings, exploit chains, and a rejected-findings audit
-  trail. Use this whenever the user asks to security-scan, audit, pentest, or vulnerability-scan
+  Runs an 11-stage agentic SAST review (survey, threat-model, decompose, deep-dive, prefilter,
+  adversarial-verify, dedup, chain, emit-json, fact-verify, render) entirely through Claude
+  Code's own Read/Glob/Grep/Bash/Agent tools — no separate scanner install, no separate API key.
+  Produces a schema-validated findings.json plus a Markdown report, an interactive HTML
+  dashboard, CWE/CVSS-rated findings, exploit chains, and a rejected-findings audit trail. Use this whenever the user asks to security-scan, audit, pentest, or vulnerability-scan
   a codebase/repo, wants a SAST-style review, asks to find vulnerabilities or security issues in
   a project. This is a real, thorough, multi-pass
   review meant to replace running a dedicated scanner tool — don't substitute a quick
