@@ -1,0 +1,9 @@
+name: "CodeQL config"
+
+# tests/fixtures/ holds intentionally vulnerable code used to exercise the
+# security-scan skill end-to-end (see tests/fixtures/vulnerable-app/README.md).
+# Every defect in it is planted on purpose and is not part of anything this
+# repo ships -- installation only ever copies skills/security-scan/. Exclude
+# the whole fixtures tree so CodeQL doesn't flag known, deliberate findings.
+paths-ignore:
+  - tests/fixtures/**

@@ -198,7 +198,9 @@ Look at the **entire surviving finding set together** — do this inline, not de
 Assemble `findings.json` per `references/findings-schema.md`: `findings[]` from the s5–s8
 survivors, `rejected[]` from what s5–s6 set aside (s10 adds more next). Derive every
 `id` — findings, rejected, chains (`--chain`, over s8's ordered `steps`) — with
-`assets/finding_id.py`, never by hand. Then validate and fix every violation before continuing:
+`assets/finding_id.py`, never by hand. Also record `coverage.stage_counts`
+(`raw`/`filtered`/`verified`/`deduped`) from the s4/s5/s6/s7 finding counts so s11 has real
+numbers to render, not invented ones. Then validate and fix every violation before continuing:
 
 ```bash
 python skills/security-scan/assets/validate_findings.py <output-dir>/findings.json

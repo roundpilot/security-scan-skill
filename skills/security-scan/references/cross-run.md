@@ -1,5 +1,7 @@
 # Cross-run memory reference
 
+Every `skills/security-scan/...`-rooted path below (e.g. `skills/security-scan/assets/finding_id.py`) resolves from wherever the skill is installed, such as `~/.claude/skills/security-scan/...` — not from this literal repo layout.
+
 ## Purpose
 
 The pipeline runs against the same repository repeatedly over time, and each run should build
@@ -63,16 +65,16 @@ The hash half is not something to reason about by hand — compute it:
 python -c "import hashlib,sys;print(hashlib.sha256(sys.argv[1].encode()).hexdigest()[:8])" "<abs-target-path>"
 ```
 
-Worked example, run for real against `C:/Projects/demo`:
+Worked example, run for real against `C:/dev/demo`:
 
 ```
-$ python -c "import hashlib,sys;print(hashlib.sha256(sys.argv[1].encode()).hexdigest()[:8])" "C:/Projects/demo"
-84449ef1
+$ python -c "import hashlib,sys;print(hashlib.sha256(sys.argv[1].encode()).hexdigest()[:8])" "C:/dev/demo"
+f116a647
 ```
 
-so `repo-slug` for that target is `demo-84449ef1` (basename `demo` needs no character
+so `repo-slug` for that target is `demo-f116a647` (basename `demo` needs no character
 substitution). The memory directory for that target is
-`~/.claude/security-scan/demo-84449ef1/`.
+`~/.claude/security-scan/demo-f116a647/`.
 
 ## `runs.json`
 
@@ -220,7 +222,7 @@ reporting a result, it's reporting a guess dressed as one.
 ## Chain continuity
 
 A chain's id is derived from the ordered sequence of finding ids it comprises
-(`chain_id(step_ids)`, spec §5.2) — not from anything about the chain itself. That has a direct
+(`chain_id(step_ids)`, see `findings-schema.md`'s "Deriving `id`" section) — not from anything about the chain itself. That has a direct
 cross-run consequence: **a chain whose constituent findings all recur, in the same order, is
 itself a recurring chain** — it hashes to the same `chains[].id` automatically, with no separate
 chain-level memory to load or reconcile. Unlike findings, chains need no dedicated entry in `s0`'s
@@ -234,10 +236,11 @@ silently dropped, it is still there for `s8` to see and re-assemble into the sam
 even on a run where `s3` sent no chunk anywhere near it.
 
 Chains have no `rejected[]` counterpart and no `verification` field of their own — every entry in
-`chains[].steps` must already resolve to a live id in `findings[]` (§5's schema rule), which by
-construction only holds already-confirmed findings. So there is no unconfirmed-chain state to
-filter the way `findings[]`/`rejected[]` needed the `verification.verdict` filter, and no
-chain-level "contested" concept — a chain simply is or isn't in `chains[]` for a given run.
+`chains[].steps` must already resolve to a live id in `findings[]` (see `findings-schema.md`'s
+"Deriving `id`" section), which by construction only holds already-confirmed findings. So there is
+no unconfirmed-chain state to filter the way `findings[]`/`rejected[]` needed the
+`verification.verdict` filter, and no chain-level "contested" concept — a chain simply is or isn't
+in `chains[]` for a given run.
 
 For `s11`'s reporting: the same recurrence check that applies to findings applies unchanged to
 chains — comparing this run's `chains[].id` set against a prior run's `chains[].id` set is a
@@ -268,12 +271,12 @@ doesn't exist, and burying it would contradict the point of still recording `pri
 
 ## ID stability
 
-Full derivations live in `findings-schema.md` (findings/rejected) and spec §5.1/§5.2 (both
-families); this section covers only what cross-run memory specifically depends on.
+Full derivations for both id families live in `findings-schema.md`'s "Deriving `id`" section;
+this section covers only what cross-run memory specifically depends on.
 
-**Line numbers are deliberately excluded** from the finding id (spec §5.1) so an id survives the
-file around it being edited — a finding at line 40 today and line 55 next month, same file, same
-defect, same sink symbol, is still the same id. This is the entire mechanism that makes
+**Line numbers are deliberately excluded** from the finding id (see `findings-schema.md`'s
+"Deriving `id`" section) so an id survives the file around it being edited — a finding at line 40
+today and line 55 next month, same file, same defect, same sink symbol, is still the same id. This is the entire mechanism that makes
 "known-confirmed," "carried," and "contested" possible: without it, every edit to a file would
 mint a new id and history would never match anything.
 

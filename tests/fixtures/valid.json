@@ -83,6 +83,7 @@
     "lenses_skipped": [{"lens": "memory-safety", "reason": "no native code in scope"}],
     "files_in_scope": 42,
     "files_examined": 42,
-    "truncation_notes": []
+    "truncation_notes": [],
+    "stage_counts": {"raw": 2, "filtered": 1, "verified": 1, "deduped": 1}
   }
 }

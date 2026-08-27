@@ -216,7 +216,7 @@
       "additionalProperties": false,
       "required": [
         "chunks_planned", "chunks_completed", "lenses_run", "lenses_skipped",
-        "files_in_scope", "files_examined", "truncation_notes"
+        "files_in_scope", "files_examined", "truncation_notes", "stage_counts"
       ],
       "properties": {
         "chunks_planned": {"type": "integer", "minimum": 0},
@@ -236,7 +236,18 @@
         },
         "files_in_scope": {"type": "integer", "minimum": 0},
         "files_examined": {"type": "integer", "minimum": 0},
-        "truncation_notes": {"type": "array", "items": {"type": "string"}}
+        "truncation_notes": {"type": "array", "items": {"type": "string"}},
+        "stage_counts": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["raw", "filtered", "verified", "deduped"],
+          "properties": {
+            "raw": {"type": "integer", "minimum": 0},
+            "filtered": {"type": "integer", "minimum": 0},
+            "verified": {"type": "integer", "minimum": 0},
+            "deduped": {"type": "integer", "minimum": 0}
+          }
+        }
       }
     }
   }

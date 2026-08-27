@@ -28,7 +28,7 @@ def search():
 
     conn = sqlite3.connect(DATABASE_PATH)
     try:
-        sql = f"SELECT id, username, email FROM users WHERE username LIKE '%{query}%'"
+        sql = f"SELECT id, username, email FROM users WHERE username LIKE '%{query}%'"  # nosec B608 # nosemgrep -- planted defect, see tests/fixtures/vulnerable-app/README.md
         rows = conn.execute(sql).fetchall()
     finally:
         conn.close()

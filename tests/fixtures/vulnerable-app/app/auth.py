@@ -15,7 +15,7 @@ def _hash_password(password):
     Uses MD5 with no per-user salt -- fast to compute and long since
     broken for this purpose, which is exactly why it is here.
     """
-    return hashlib.md5(password.encode("utf-8")).hexdigest()
+    return hashlib.md5(password.encode("utf-8")).hexdigest()  # nosec B324 # nosemgrep -- planted defect, see tests/fixtures/vulnerable-app/README.md
 
 
 @bp.route("/register", methods=["POST"])

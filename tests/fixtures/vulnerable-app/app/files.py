@@ -19,7 +19,7 @@ def download():
     if not filename:
         abort(400)
 
-    path = os.path.join(UPLOAD_DIR, filename)
+    path = os.path.join(UPLOAD_DIR, filename)  # nosemgrep -- planted defect, see tests/fixtures/vulnerable-app/README.md
 
     if not os.path.isfile(path):
         abort(404)

@@ -1,5 +1,7 @@
 # `findings.json` reference
 
+Every `skills/security-scan/...`-rooted path in this document (e.g. `skills/security-scan/assets/finding_id.py`) resolves from wherever the skill is installed, such as `~/.claude/skills/security-scan/...` — not from this literal repo layout.
+
 ## Purpose
 
 This document is the pipeline's source of truth for the shape and meaning of `findings.json` — read it before assembling the document in s9, not just when something goes wrong. Every later stage defers to what is written here rather than to any prior understanding of the format: s10 corrects fields named here, and s11 renders the Markdown/HTML report and PoC pages purely by reading the verified `findings.json` and filling template placeholders from it, so no fact may appear in a rendered artifact that is not present here. This file and `assets/findings.schema.json` are required to describe the same set of fields; `tests/check_docs_match_schema.py` enforces that mechanically, failing whenever a schema property has no matching backticked mention below.
@@ -154,6 +156,7 @@ One object recording what was actually scanned. Silent truncation reads as full 
 - `files_in_scope` — int
 - `files_examined` — int
 - `truncation_notes` — string[]
+- `stage_counts` — object, `{raw, filtered, verified, deduped}`, each a non-negative int: `raw` is the finding count s4 produced before any filtering, `filtered` is how many survived s5 pre-filter, `verified` is how many survived s6 adversarial verification, and `deduped` is the count remaining after s7 dedup — the same total s9 packages into `findings[]` (s8 only connects findings into chains, it doesn't add or remove any, and s10 fact-verification runs after this document is assembled, so it isn't reflected here). These four are the source `report-template.html`'s `{{RAW_FINDINGS}}`, `{{FILTERED_COUNT}}`, `{{VERIFIED_COUNT}}`, and `{{DEDUPED_COUNT}}` placeholders render — see `reporting.md`'s placeholder map.
 
 ## Deriving `id`
 

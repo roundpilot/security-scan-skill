@@ -72,12 +72,14 @@ stale CVSS/pipeline/APP_DESCRIPTION slots happened in the first place:
   `{{LOW_COUNT}}`, `{{CHAIN_COUNT}}` — counted from `findings[]` / `chains[]`. `{{TOTAL_FINDINGS}}`
   is the post-s10 count: everything still in `findings[]` once fact-verification is done, which is
   also what feeds the S10 pipeline tile below.
-- **Pipeline** (all eleven stage tiles, S1–S11): `{{FILE_COUNT}}` (S1), `{{RAW_FINDINGS}}` (S4),
-  `{{FILTERED_COUNT}}` (S5), `{{VERIFIED_COUNT}}` (S6), `{{DEDUPED_COUNT}}` (S7, and reused
-  verbatim on the S9 tile — nothing is dropped between dedup and emit-JSON, s9 only packages and
-  validates what s7/s8 already produced), `{{TOTAL_FINDINGS}}` (reused on the S10 tile — the count
-  left in `findings[]` after fact-verification). S2, S3, and S11 carry no scan-derived value, only
-  a static method label already fixed in the template markup (`STRIDE`, `chunks`, `MD + HTML`
+- **Pipeline** (all eleven stage tiles, S1–S11): `{{FILE_COUNT}}` (S1) from `run.file_count`,
+  `{{RAW_FINDINGS}}` (S4) from `coverage.stage_counts.raw`, `{{FILTERED_COUNT}}` (S5) from
+  `coverage.stage_counts.filtered`, `{{VERIFIED_COUNT}}` (S6) from `coverage.stage_counts.verified`,
+  `{{DEDUPED_COUNT}}` (S7) from `coverage.stage_counts.deduped` (and reused verbatim on the S9
+  tile — nothing is dropped between dedup and emit-JSON, s9 only packages and validates what
+  s7/s8 already produced), `{{TOTAL_FINDINGS}}` (reused on the S10 tile — the count left in
+  `findings[]` after fact-verification). S2, S3, and S11 carry no scan-derived value, only a
+  static method label already fixed in the template markup (`STRIDE`, `chunks`, `MD + HTML`
   respectively) — same treatment S2/S3 already had before S9–S11 existed, not a new pattern.
 - **Findings**: replace `{{FINDINGS_HTML}}` with the HTML for every finding, chain, and positive
   control, using the card structures documented in the template's own HTML comments:

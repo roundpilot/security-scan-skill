@@ -26,7 +26,7 @@ The first pass, stage 6, asks whether a finding is actually exploitable. A fresh
 
 The second pass, stage 10, asks a stranger and much less common question: does this code even exist? A different fresh agent checks every citation against the actual source — the file, the line, the function name at the sink, the route the exploit scenario claims, the code snippet itself — independent of what stage 6 decided about exploitability. This is the anti-hallucination gate. It exists because an LLM-driven pipeline that skips it will, sooner or later, confidently write up a vulnerability in a function that was refactored out of existence three commits ago, and nothing downstream would ever catch it.
 
-Whatever survives both passes gets written to exactly one document, `findings.json` — and that document is the only thing allowed to know the truth. The Markdown report, the interactive HTML dashboard, and any proof-of-concept pages are all rendered *from* it, never written independently, which is what makes it structurally impossible for them to disagree with each other.
+Whatever survives both passes gets written to exactly one document, `findings.json` — and that document is the only thing allowed to know the truth. The Markdown report, the interactive HTML dashboard, and any proof-of-concept pages are all rendered *from* it, never written independently — that's what stops them disagreeing with each other.
 
 ## 🚀 The Pipeline
 
@@ -128,9 +128,8 @@ To update later, run the same commands again — the `rm -rf` / `Remove-Item` li
 ## ✅ Verify Installation
 
 1. Start a new Claude Code session in any project.
-2. Ask it to **"security scan this repo"** (or "audit this codebase for vulnerabilities," "pentest this project," or any close variant).
-3. Before it reads a single file, the skill should ask you to confirm two things: the target repo path, and that you're authorized to assess it. If it starts reading code without asking, the skill isn't installed where Claude Code is looking for it.
-4. Alternatively, ask "what skills do you have available?" — `security-scan` should be in the list.
+2. Ask "what skills do you have available?" — `security-scan` should be in the list. This is the reliable check: it doesn't depend on how you phrase a request.
+3. Alternatively, ask it to **"security scan this repo"** (or "audit this codebase for vulnerabilities," "pentest this project," or any close variant). Before it reads a single file, the skill should normally ask you to confirm two things: the target repo path, and that you're authorized to assess it. It's allowed to skip that when you've already made both obvious from context (e.g. "scan my repo at ~/foo, I own it") — so proceeding straight to reading code isn't on its own proof the skill is missing. Check 2 above is the one to trust.
 
 ## 🎯 What You Get
 

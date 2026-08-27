@@ -1,5 +1,7 @@
 # Stage prompts — s4 deep-dive brief, s6 verifier brief, finding schema
 
+Every `skills/security-scan/...`-rooted path below (e.g. `skills/security-scan/assets/finding_id.py`) resolves from wherever the skill is installed, such as `~/.claude/skills/security-scan/...` — not from this literal repo layout.
+
 Read this whole file before running s4 or s6, and pass the relevant sections verbatim into any
 `Agent` calls you spawn for those stages — they're the accumulated false-positive-suppression
 logic of the whole methodology. Paraphrasing them tends to quietly drop the precision they exist
@@ -151,7 +153,15 @@ code_snippet:      the vulnerable lines
 source_ref:        file:line where untrusted input enters (same as sink_ref for context-free bugs
                    like hardcoded secrets)
 sink_ref:          file:line where that input is used unsafely
-confidence:        0.0-1.0
+intended_behavior: what the code is *supposed* to do (from its docstring, naming, or surrounding
+                   context) — the baseline the bug deviates from
+root_cause:        the defect itself, in one sentence — distinct from `description`'s full
+                   input-to-bug data-flow narrative
+lens:              which lens or chunk produced this finding (the lens name from s3, or the
+                   chunk's own hypothesis/id when not lens-driven)
+threat_ids:        list of T-ids from s2's threat model that this finding realises
+confidence:        object {score, reason} — score: 0.0-1.0 how confident you are this is a real,
+                   exploitable bug; reason: free text explaining what would raise or lower it
 ```
 
 ---
