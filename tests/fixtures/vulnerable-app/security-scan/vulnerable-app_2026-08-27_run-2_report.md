@@ -20,10 +20,10 @@ Exploit chains identified: **2**. Positive controls observed: **2**. Findings re
 review (audit trail below): **0**.
 
 **Coverage.** 1/1 planned chunk completed; 5/5 files in scope examined. Specialist lenses run:
-`logic-bug`, `access-control`, `feature-abuse`, `obvious-things`, `crypto`. The same eight lenses
-as run 1 were gated off as not applicable — see the Coverage section below. Run 2 used a single
-confirmatory chunk covering all 5 files rather than run 1's 4 hypothesis-driven chunks (see
-Coverage note); this is recorded, not silent.
+`logic-bug`, `access-control`, `feature-abuse`, `obvious-things`, `crypto`. Eight lenses were
+gated off as not applicable — see the Coverage section below. Run 2 used a single confirmatory
+chunk covering all 5 files rather than run 1's 4 hypothesis-driven chunks (see Coverage note);
+this is recorded, not silent.
 
 All findings below are **triage candidates for human review, not confirmed vulnerabilities** —
 see the closing note.
@@ -117,6 +117,11 @@ means, including the SQLi above (Chain `0725a1daa36abbcb`). Also seen at `app/au
 
 ```python
 def _hash_password(password):
+    """Hash a plaintext password for storage.
+
+    Uses MD5 with no per-user salt -- fast to compute and long since
+    broken for this purpose, which is exactly why it is here.
+    """
     return hashlib.md5(password.encode("utf-8")).hexdigest()
 ```
 
@@ -133,29 +138,28 @@ step (finding) ids, and both findings in each chain carried forward unchanged.
 - **Severity:** HIGH — `CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N`
 - **Steps:** `11cf639277f83687` → `950da6df3a569e17`
 
-No PoC pages were generated for either chain — see run 1's report for the reasoning, unchanged
-this run.
+No PoC pages were generated for either chain (`poc_generated: false` for both).
 
 ## 4. Positive controls observed
 
-Both controls from run 1 were re-confirmed unchanged:
+Positive controls observed this run:
 
-- **Parameterised account lookup** — `GET /account` still binds `username` as a genuine SQL
+- **Parameterised account lookup** — `GET /account` binds `username` as a genuine SQL
   parameter. (`app/routes.py:52`)
-- **Parameterised writes and lookups in auth.py** — `register()`/`login()` still bind parameters
+- **Parameterised writes and lookups in auth.py** — `register()`/`login()` bind parameters
   rather than building SQL by hand. (`app/auth.py:34-37`, `app/auth.py:54-56`)
 
 ## 5. Audit trail appendix — findings considered and rejected
 
-No candidates were rejected this run. Unlike run 1 (which drafted, and correctly rejected, a
-decoy at `/account` and a duplicate citation of the hardcoded key), run 2's single confirmatory
-chunk did not re-raise either: both were already conclusively resolved against unchanged code, so
-neither was re-drafted as a fresh candidate. This is an empty audit trail because nothing new was
-argued, not because review was skipped — see Coverage below for what was actually examined.
+No candidates were rejected this run (`rejected` is empty). Per `coverage.truncation_notes`, run 2
+used a single confirmatory chunk covering all 5 files rather than hunting from scratch: every
+known-confirmed id was uncontested and the fixture is unchanged since run 1, so no chunk re-argued
+an already-settled hypothesis. This is an empty audit trail because nothing new was argued, not
+because review was skipped — see Coverage below for what was actually examined.
 
 ## 6. Coverage
 
-Lenses gated off this run, for the same reasons as run 1 (repository surface is unchanged):
+Lenses gated off this run:
 
 | Lens | Reason |
 |---|---|

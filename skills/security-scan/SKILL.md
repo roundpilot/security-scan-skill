@@ -22,9 +22,9 @@ decompose → deep-dive → prefilter → adversarial-verify → dedup → chain
 fact-verify → render. Each stage hardens the last; skipping one — especially s6 or s10 — is the
 single biggest cause of a false-positive-riddled report.
 
-Findings are **triage candidates for human review, not confirmed vulnerabilities.** Say so in the
-report. Runs are non-deterministic — a second pass may find different things, which is what
-`references/cross-run.md` reconciles across runs.
+Findings are **triage candidates for human review, not confirmed vulnerabilities** — say so in the
+report. Runs are non-deterministic; `references/cross-run.md` reconciles a second pass's
+differences across runs.
 
 ## 0. Before you start
 
@@ -39,8 +39,8 @@ Confirm two things with the user if either is unclear from context:
 A `skills/security-scan/...`-rooted command runs from the skill's install location; others run
 against the confirmed target.
 
-Also check the repo's rough size (`git ls-files | wc -l`) — 20 files and a 20,000-file monorepo
-need different chunking, see s3.
+Also check the repo's rough size (`git ls-files | wc -l`) — 20 files vs. 20,000 need different
+chunking, see s3.
 
 Then resolve run context per `references/cross-run.md`: derive `repo-slug`, look for
 `~/.claude/security-scan/<repo-slug>/runs.json`, and set `mode` — `additive` (default) unless the
@@ -214,7 +214,9 @@ unavailable"]`.
 
 Spawn one fresh `Agent` per finding in `findings[]`, briefed **verbatim** with the s10 section of
 `references/stage-prompts.md` — it checks every citation/claim against source, independent of
-s6's verdict. Apply each `VERIFIED`/`CORRECTED`/`REJECTED` result exactly as specified,
+s6's verdict. **Never run this stage inline, regardless of finding count** — unlike s4/s6,
+s10's value is independence from whoever wrote the finding. Apply each
+`VERIFIED`/`CORRECTED`/`REJECTED` result exactly as specified,
 recomputing `id` via `assets/finding_id.py` if a correction changes an id input. Either outcome
 can break a chain: `REJECTED` removes an id `chains[].steps` may cite (drop or re-scope the
 chain); a recomputed `id` needs its `steps` entry updated. Either way, re-derive that chain's own
@@ -237,8 +239,8 @@ Report finding counts, severity breakdown, and every output path back to the use
 
 ## Reference
 
-`references/baselines.md` — baseline checklists per repo kind, plus the STRIDE walkthrough and
-per-threat fields (s2).
+`references/baselines.md` — baseline checklists per repo kind, plus STRIDE + per-threat fields
+(s2).
 `references/stage-prompts.md` — verbatim s4, s6, and s10 briefs. Read the relevant section before
 that stage.
 `references/lenses/` — one file per lens (13 total): checklist, HARD GATE (all but `crypto`).

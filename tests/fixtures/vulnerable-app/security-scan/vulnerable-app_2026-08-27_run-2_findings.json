@@ -100,7 +100,7 @@
       "recommendation": "After building path at files.py:22, resolve it with os.path.realpath and reject the request (400/403) unless os.path.commonpath([realpath, os.path.realpath(UPLOAD_DIR)]) == os.path.realpath(UPLOAD_DIR); additionally reject any filename containing a path separator via werkzeug.utils.secure_filename() before the join.",
       "code_snippet": "filename = request.args.get(\"file\")\n    if not filename:\n        abort(400)\n\n    path = os.path.join(UPLOAD_DIR, filename)\n\n    if not os.path.isfile(path):\n        abort(404)\n\n    return send_file(path)",
       "also_seen_at": [],
-      "lens": "chunk-2",
+      "lens": "chunk-1",
       "threat_ids": [
         "T2"
       ],
@@ -146,7 +146,7 @@
       "recommendation": "Remove the literal value at app/config.py:15, load ACME_PAYMENTS_API_KEY from an environment variable or secrets manager the same way SECRET_KEY already is on the line above it, and rotate the exposed key from the Acme dashboard.",
       "code_snippet": "ACME_PAYMENTS_API_KEY = \"acme_live_4f9c2b8e1a6d4f0b9c3e7a2d5f8b1c4e9f2b8e1a\"",
       "also_seen_at": [],
-      "lens": "obvious-things",
+      "lens": "chunk-1",
       "threat_ids": [
         "T4"
       ],
@@ -189,7 +189,7 @@
         "Attacker must first obtain the stored password_hash values through some other channel (e.g. the SQL injection above, a backup leak, or insider access)"
       ],
       "recommendation": "Replace hashlib.md5 at app/auth.py:18 with a salted, slow KDF such as bcrypt (via passlib or bcrypt) or Argon2, and re-hash existing users' passwords on their next successful login.",
-      "code_snippet": "def _hash_password(password):\n    return hashlib.md5(password.encode(\"utf-8\")).hexdigest()",
+      "code_snippet": "def _hash_password(password):\n    \"\"\"Hash a plaintext password for storage.\n\n    Uses MD5 with no per-user salt -- fast to compute and long since\n    broken for this purpose, which is exactly why it is here.\n    \"\"\"\n    return hashlib.md5(password.encode(\"utf-8\")).hexdigest()",
       "also_seen_at": [
         "app/auth.py:30",
         "app/auth.py:60"
@@ -305,6 +305,12 @@
     "files_examined": 5,
     "truncation_notes": [
       "Run 2 used a single confirmatory chunk covering all 5 files rather than run 1's 4 hypothesis-driven chunks: all four known-confirmed ids are uncontested and the fixture is unchanged since run 1, so no chunk re-argued a hypothesis from scratch -- each chunk still had to be read (per cross-run.md's carry-forward mechanics) to produce a matching s4 candidate for s5 to stamp `carried`, but the framing was confirm-and-watch-for-regressions rather than hunt-from-scratch."
-    ]
+    ],
+    "stage_counts": {
+      "raw": 4,
+      "filtered": 4,
+      "verified": 4,
+      "deduped": 4
+    }
   }
 }

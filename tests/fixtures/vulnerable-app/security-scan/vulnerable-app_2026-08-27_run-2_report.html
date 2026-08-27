@@ -131,7 +131,7 @@
 <div class="container">
 
 <div class="header">
-  <h1>Security Scan Report Report</h1>
+  <h1>Security Scan Report</h1>
   <div class="subtitle">vulnerable-app</div>
   <div class="meta">
     <div class="meta-item">Target: <span class="val">C:/Projects/AI/security-scan/tests/fixtures/vulnerable-app</span></div>
@@ -139,7 +139,6 @@
     <div class="meta-item">Engine: <span class="val">Claude Code Security Scan</span></div>
     <div class="meta-item">Files: <span class="val">5</span></div>
     <div class="meta-item">Stack: <span class="val">python, flask, sqlite3</span></div>
-    <div class="meta-item">Run: <span class="val">2 of 2 (1 prior run)</span></div>
   </div>
 </div>
 
@@ -157,10 +156,10 @@
   <div class="pipeline-grid">
     <div class="pipeline-stage done"><div class="stage-id">S1</div><div class="stage-name">Survey</div><div class="stage-result">5 files</div></div>
     <div class="pipeline-stage done"><div class="stage-id">S2</div><div class="stage-name">Threat Model</div><div class="stage-result">STRIDE</div></div>
-    <div class="pipeline-stage done"><div class="stage-id">S3</div><div class="stage-name">Decompose</div><div class="stage-result">1 chunk (confirmatory)</div></div>
+    <div class="pipeline-stage done"><div class="stage-id">S3</div><div class="stage-name">Decompose</div><div class="stage-result">chunks</div></div>
     <div class="pipeline-stage done"><div class="stage-id">S4</div><div class="stage-name">Deep Dive</div><div class="stage-result">4 raw</div></div>
-    <div class="pipeline-stage done"><div class="stage-id">S5</div><div class="stage-name">Pre-filter</div><div class="stage-result">4 kept, 4 carried</div></div>
-    <div class="pipeline-stage done"><div class="stage-id">S6</div><div class="stage-name">Verify</div><div class="stage-result">skipped (all carried)</div></div>
+    <div class="pipeline-stage done"><div class="stage-id">S5</div><div class="stage-name">Pre-filter</div><div class="stage-result">4 kept</div></div>
+    <div class="pipeline-stage done"><div class="stage-id">S6</div><div class="stage-name">Verify</div><div class="stage-result">4 TP</div></div>
     <div class="pipeline-stage done"><div class="stage-id">S7</div><div class="stage-name">Dedup</div><div class="stage-result">→ 4</div></div>
     <div class="pipeline-stage done"><div class="stage-id">S8</div><div class="stage-name">Chain</div><div class="stage-result">2 chains</div></div>
     <div class="pipeline-stage done"><div class="stage-id">S9</div><div class="stage-name">Emit JSON</div><div class="stage-result">4 validated</div></div>
@@ -329,6 +328,11 @@ return send_file(path)</div>
       <div class="vuln-detail">
         <div class="vuln-detail-label">Vulnerable Code</div>
         <div class="code-block">def _hash_password(password):
+    """Hash a plaintext password for storage.
+
+    Uses MD5 with no per-user salt -- fast to compute and long since
+    broken for this purpose, which is exactly why it is here.
+    """
     return hashlib.md5(password.encode("utf-8")).hexdigest()</div>
         <div class="vuln-location">app/auth.py:12-18</div>
       </div>
@@ -405,8 +409,8 @@ return send_file(path)</div>
 </div>
 
 <div class="footer">
-  <p>Security Audit — Generated 2026-08-27 — Run 2 of 2 — All findings are <strong>triage candidates, not confirmed vulnerabilities</strong></p>
-  <p>Engine: Claude Code Security Scan • 4 raw &rarr; 4 verified unique findings (all carried from run 1)</p>
+  <p>Security Audit — Generated 2026-08-27 — All findings are <strong>triage candidates, not confirmed vulnerabilities</strong></p>
+  <p>Engine: Claude Code Security Scan • 4 raw &rarr; 4 verified unique findings</p>
 </div>
 
 </div>
