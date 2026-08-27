@@ -21,3 +21,6 @@ tests/fixtures/vulnerable-app/security-scan/**/__pycache__/
 # OS
 Thumbs.db
 .DS_Store
+
+# Planning docs kept locally, not published
+docs/superpowers/
