@@ -124,8 +124,7 @@ protections before reporting, require a concrete exploit for every finding, and 
 finding per chunk.
 
 **For Java chunks**, also fold in the matching framework block(s) from
-`references/framework-hints-java.md` (Spring, JAX-RS, JPA/Hibernate, MyBatis, Struts 2, Servlet,
-Android) — a chunk can match several.
+`references/framework-hints-java.md` — a chunk can match several of its blocks.
 
 **Positive controls**: only-bad-news is a less trustworthy report, so record controls held —
 parameterized queries, CSRF protection, output encoding, an authz gate that blocks — into
