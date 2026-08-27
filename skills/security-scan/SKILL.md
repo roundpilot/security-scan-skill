@@ -15,315 +15,226 @@ description: >
 
 # Security Scan (agentic SAST)
 
-You are about to act as a 9-stage static-application-security-testing pipeline, running the
-whole thing yourself with your own tools instead of a separate scanner binary. Each stage below
-mirrors a proven agentic-SAST design: survey → threat-model → decompose → deep-dive → prefilter →
-adversarial-verify → dedup → chain → report. The stages exist in this order for a reason — each
-one narrows or hardens what the previous stage produced, and skipping one (especially s6
-adversarial-verify) is the single biggest cause of a report full of false positives that burns
-the reader's trust.
+You are about to act as an 11-stage static-application-security-testing pipeline, running the
+whole thing with your own tools instead of a separate scanner binary: survey → threat-model →
+decompose → deep-dive → prefilter → adversarial-verify → dedup → chain → emit/validate JSON →
+fact-verify → render. Each stage hardens what the last produced; skipping one — especially s6 or
+s10 — is the single biggest cause of a report full of false positives.
 
-Findings are **triage candidates for human review, not confirmed vulnerabilities.** Say so in
-the report. Runs are non-deterministic — a second pass may find different things.
+Findings are **triage candidates for human review, not confirmed vulnerabilities.** Say so in the
+report. Runs are non-deterministic — a second pass may find different things, which is what
+`references/cross-run.md` reconciles across runs.
 
 ## 0. Before you start
 
 Confirm two things with the user if either is unclear from context:
 
 1. **Target repo path.** Don't guess at a path from an ambiguous reference.
-2. **Authorization to scan it.** This is a real vulnerability hunt with exploit scenarios and
-   severity ratings — never run it against a repo without the user's confirmation that they're
-   authorized to assess it (their own project, an engagement they're on, a CTF target, etc.).
-   If they've already made this obvious (e.g. "scan my repo at ~/foo"), you don't need to
-   re-ask, but don't skip it when scope is unclear (a third-party path, a URL, a repo they
-   merely mentioned in passing).
+2. **Authorization to scan it.** Never run this against a repo without the user's confirmation
+   they're authorized to assess it. Skip re-asking only when they've already made it obvious
+   (e.g. "scan my repo at ~/foo"); don't skip it when scope is unclear (a third-party path, a
+   URL, a repo merely mentioned in passing).
 
-Also worth a quick check: roughly how big is the repo (`git ls-files | wc -l` or similar)? A
-directory of 20 files and a monorepo of 20,000 need different chunking — see s3.
+Also check roughly how big the repo is (`git ls-files | wc -l`) — 20 files and a 20,000-file
+monorepo need different chunking, see s3.
+
+Then resolve run context per `references/cross-run.md`: derive `repo-slug`, look for
+`~/.claude/security-scan/<repo-slug>/runs.json`, and set `mode` — `additive` (default) unless the
+user asked for a fresh scan ignoring history. Load prior `run-N/findings.json` files and derive
+the known-confirmed / coverage-gap / contested id sets s3 and s5 use. No `runs.json` yet: this is
+run `n = 1`, all three sets empty.
 
 ## 1. Survey (s1)
 
-Explore with Glob/Grep/Read — don't read every file cover to cover yet, this stage builds a map:
+Explore with Glob/Grep/Read — don't read every file cover to cover, this stage builds a map:
 
-- **Primary language(s)** and rough module breakdown (name, files, one-line purpose each).
-- **Entry points**: anywhere untrusted input enters — HTTP/RPC handlers, IPC, file parsers, CLI
-  arg parsers, deserializers, message-queue consumers. Tag each `network | ipc | file | cli |
-  deserialization | other`, and whether it's reachable without authentication.
-- **Unsafe sinks**: dangerous operations an entry point's data might reach — `exec`/`eval`/
-  `system`, `pickle.loads`/`yaml.load`/other deserializers, `strcpy`/`sprintf`/raw memcpy, raw
-  SQL string concatenation, file-path joins that touch the filesystem, etc. Adapt the sink list
-  to the language(s) you actually find.
-- **A rough call graph** from entry points toward sinks — good enough to reason about reachability,
-  not a compiled call graph. Note explicitly that this is a *textual* read: dynamic dispatch,
-  reflection, and framework routing (e.g. annotation-based routes) can hide real paths from you.
+- **Primary language(s)** and module breakdown (name, files, one-line purpose each).
+- **Entry points** — where untrusted input enters: HTTP/RPC handlers, IPC, file parsers, CLI arg
+  parsers, deserializers, MQ consumers. Tag each `network | ipc | file | cli | deserialization |
+  other`, and whether it's reachable without authentication.
+- **Unsafe sinks** — dangerous ops entry-point data might reach: `exec`/`eval`/`system`,
+  `pickle.loads`/`yaml.load`, `strcpy`/`sprintf`/memcpy, raw SQL concatenation, filesystem path
+  joins. Adapt the list to the language(s) you find.
+- **A rough call graph** from entry points toward sinks — good enough to reason about
+  reachability, not compiled. This is a *textual* read: dynamic dispatch, reflection, and
+  framework routing can hide real paths from you.
 
 Exclude `.git`, `node_modules`, `vendor`, `dist`, `build`, `.venv`, and test/fixture/mock
-directories from being scanned as attack surface — but do glance at them if they hold committed
-secrets (test fixtures are a very common place to find a real leaked credential; see s4/s5).
+directories as attack surface — but glance at them for committed secrets (see s4/s5).
 
-Keep this stage's output in your own working notes (you don't need a formal schema) — you'll
-reference it constantly in later stages.
+Keep this stage's output in your own working notes — you'll reference it constantly later.
 
 ## 2. Threat model (s2)
 
-From the survey — not from re-reading raw code — reason about what this system *is*:
+From the survey — not raw code — reason about what this system *is*: system context (1–3
+sentences), assets (tag sensitivity `low|medium|high|critical`), trust boundaries (where
+untrusted input enters or privilege changes), and the threats at each boundary. The STRIDE
+walkthrough and the per-threat field list now live in `references/baselines.md` — read them
+there rather than reconstructing from memory. Every boundary needs at least one threat; if none
+genuinely apply, say why rather than staying silent.
 
-- **System context**: 1–3 sentences on what it does, who runs it, where (service/CLI/library/
-  batch job).
-- **Assets**: what it protects or produces (PII, payment data, secrets, credentials, process
-  integrity, service availability, downstream consumers). Tag sensitivity `low|medium|high|critical`.
-- **Trust boundaries**: every place untrusted input enters or privilege changes. Name the
-  crossing (e.g. "unauth network → application logic", "tenant A → shared DB").
-- **Threats**: for each trust boundary, walk STRIDE (**S**poofing, **T**ampering, **R**epudiation,
-  **I**nfo-disclosure, **D**oS, **E**levation) and write down the threats that are actually
-  plausible for this boundary — don't force all six onto every boundary. Each gets an id (T1, T2,
-  …), an `actor` (`remote_unauth|remote_auth|adjacent_network|local_user|local_admin|
-  supply_chain|insider`), the `surface` (which boundary), the `asset` at risk, `impact`
-  (`low|medium|high|critical|existential`), `likelihood` (`very_rare|rare|possible|likely|
-  almost_certain`), current `controls`, and any supporting `evidence`. **Every trust boundary
-  needs at least one threat** — if a boundary genuinely has no plausible threat, that's worth a
-  sentence explaining why, not silence.
+Classify the repo's kind(s) — can be more than one — and apply the matching baseline checklist
+from `references/baselines.md` as a floor: keep an item only if a matching surface exists here.
 
-Classify the repo's kind(s) — a repo can be more than one — and apply the matching baseline
-checklist from `references/baselines.md` as a floor, not a ceiling: rank each baseline item
-against *this* codebase and only keep it as a threat if a matching surface actually exists.
-
-- `web-api` — network entry points present, or a web framework manifest (Express/Flask/Spring/…)
-- `mobile` — `AndroidManifest.xml` / `Info.plist` / `Podfile` present
-- `native` — C/C++/Rust/Objective-C is a primary language
-- `iac` — `.tf`, `Chart.yaml`, `values.yaml`, `kustomization.yaml` present
-- `library` — none of the above apply
+- `web-api` — network entry points, or a web framework manifest.
+- `mobile` — `AndroidManifest.xml` / `Info.plist` / `Podfile` present.
+- `native` — C/C++/Rust/Objective-C is a primary language.
+- `iac` — `.tf`, `Chart.yaml`, `values.yaml`, `kustomization.yaml` present.
+- `library` — none of the above apply.
 
 ## 3. Decompose (s3)
 
-Turn the survey + threat model into a **risk-ranked hunting plan** — a list of chunks, each a
-coherent set of files to deep-dive together, each citing which threat (T-id) it tests.
+Turn the survey + threat model into a **risk-ranked hunting plan**: chunks of files to deep-dive
+together, each citing the threat (T-id) it tests and a specific hypothesis, not "look for bugs
+here" — name the entry point, the suspected sink, and why. Rank chunks where an unauth-reachable
+entry point's data flow reaches a sink in the same chunk highest. If run history exists
+(`references/cross-run.md`), weight toward coverage gaps and add one chunk per contested id;
+don't re-prove known-confirmed ids that aren't contested; skip this in `fresh` mode. Keep chunks
+small enough to read every line, not skim.
 
-- **Rank by risk**: an unauth-reachable entry point whose data flow reaches an unsafe sink in the
-  same chunk ranks highest. Walk the call graph from entry points to sinks and group the files
-  on that path into one chunk (the researcher needs source *and* sink together to confirm a real
-  data-flow finding — this is the single highest-signal chunk type).
-- **Every chunk needs a specific hypothesis**, not "look for bugs here" — e.g. "unauth file-upload
-  handler at `UploadController.java:40` writes to a path built from the client-supplied filename;
-  check whether it's sanitized before reaching `Files.write` at `StorageService.java:88`."
-- **Specialist sweeps** — repo-wide passes for bug classes that a per-file read misses because
-  they're cross-cutting. Gate each on whether the repo actually has matching surface (don't run a
-  sweep with zero possible findings). Each specialist below has a full lens brief — its detailed
-  "where to look first" checklist **and** a HARD GATE that suppresses that class's characteristic
-  false positive — in `references/specialist-lenses.md`; pass the matching lens verbatim to the
-  sweep agent (see s4). The one-liners here are only the gate + focus:
-  - `crypto` — weak/missing crypto, key handling, JWT alg-confusion, IV reuse, non-CSPRNG.
-    Gate: any crypto API usage found (AES/RSA/HMAC/SHA/MD5/JWT/etc).
-  - `logic-bug` — TOCTOU races, state-machine flaws, sentinel/overflow. **Always on.**
-  - `access-control` — IDOR/BOLA, missing authz, privilege escalation, mass assignment, tenant
-    leakage. Gate: any network/IPC or unauth-reachable entry point exists.
-  - `deserialization` — unsafe `readObject`/`pickle`/`yaml.load`/`BinaryFormatter` → RCE. Gate:
-    a matching deserialization API is actually used.
-  - `batch-etl` — path traversal, COMP-3/EBCDIC parsing, CSV formula injection. Gate: file/cli
-    entry points exist, or COBOL/JCL is present.
-  - `iac` — wildcard IAM, public exposure, root containers, CI command injection. Gate: Terraform/
-    Dockerfile/k8s/Helm/GitHub-Actions/Ansible files exist.
+**Specialist sweeps** — repo-wide passes for cross-cutting bug classes a per-file read misses.
+Each lens's checklist + HARD GATE lives in its own file under `references/lenses/`; pass it
+verbatim to the sweep agent (s4). Gate on matching surface; record every gate decision, run or
+skip, in `coverage`.
 
-  Default-active specialists: `crypto, logic-bug, access-control, batch-etl, iac`.
-- **Size chunks sensibly**: small enough that you (or a delegated agent) can actually read every
-  line, not skim. For a large repo, prefer many small, sharply-hypothesized chunks over a few huge
-  ones.
+| Lens | Gate | Focus |
+|---|---|---|
+| `logic-bug` | always active | TOCTOU races, state-machine flaws, overflow |
+| `access-control` | always active | IDOR/BOLA, missing authz, tenant leakage |
+| `feature-abuse` | always active | Feature abused across a trust boundary |
+| `obvious-things` | always active | Hardcoded keys, debug flags, open admin routes |
+| `wildcard` | >50 files in scope | Whatever the other 12 lenses don't cover |
+| `crypto` | crypto/key API used | Weak crypto, JWT alg-confusion, IV reuse |
+| `deserialization` | deserializer API used | Unsafe deserialization toward RCE |
+| `batch-etl` | file/CLI entry or COBOL/JCL | Path traversal, landing-dir TOCTOU, CSV injection |
+| `iac` | IaC/CI config present | Wildcard IAM, public exposure, root containers |
+| `ai-llm` | builds prompts / LLM SDK / MCP | Prompt injection, unsafe tool dispatch |
+| `client-side` | SPA/extension/webview code | XSS, postMessage/CORS confusion, state exfil |
+| `web-protocol-auth` | own HTTP/session/token logic | Divergent parsing, defective verification |
+| `memory-safety` | native/unsafe memory code | OOB read/write, UAF, overflow |
+
+Default-active: `logic-bug`, `access-control`, `feature-abuse`, `obvious-things`, `wildcard`
+(the last gates on size, not surface).
 
 ## 4. Deep-dive (s4)
 
-This is where you actually read code and produce findings. For each chunk, read every file in
-scope fully — don't stop at the first hit — and apply the quality bar, exclusion rules, self-
-verification gate, and severity guidance from `references/stage-prompts.md` **verbatim** (they're
-the accumulated false-positive-suppression logic of this whole methodology; don't paraphrase them
-away). In short:
+This is where you read code and produce findings. For each chunk, read every file in scope fully
+— don't stop at the first hit — and apply the quality bar, exclusion rules, self-verification
+gate, exhaustiveness, and severity guidance from `references/stage-prompts.md` **verbatim**: it's
+the accumulated false-positive-suppression logic of this methodology; paraphrasing drops
+precision. In short: trace data flow concretely (no traced flow = no finding), check for upstream
+protections before reporting, require a concrete exploit for every finding, and don't stop at one
+finding per chunk.
 
-- Trace data flow concretely: where untrusted input enters, how it reaches the dangerous
-  operation. No traced flow = no finding.
-- Check for upstream protections *before* reporting — validation, sanitization, framework
-  safeguards, auth gates.
-- Every finding needs a concrete exploit: specific input, specific impact. "Could potentially" is
-  not a finding.
-- Insecure-transport directives committed to the repo (`sslVerify=false`, `curl -k`,
-  `InsecureSkipVerify`, a README that instructs disabling TLS verification) count as findings even
-  though they're not "code" in the traditional sense.
-- Output-side injection (unescaped CSV cells, HTML report generation, log lines a downstream tool
-  parses) is a sink too — don't only hunt input-side.
-- Don't stop at one finding per chunk — files in scope routinely hold several unrelated issues.
-- **For Java chunks**, also apply the matching framework block(s) from
-  `references/framework-hints-java.md` — check which of that file's markers appear in the chunk's
-  source (Spring, JAX-RS, JPA/Hibernate, MyBatis, Struts 2, raw Servlet, Android) and fold the
-  matching block's checklist into the hunt. These carry framework-specific bug classes (SpEL
-  injection, MyBatis `${}` SQLi, Struts OGNL, JPA IDOR, exported Android components) a generic Java
-  read misses. A chunk can match several — apply all that do.
+**For Java chunks**, also fold in the matching framework block(s) from
+`references/framework-hints-java.md` (Spring, JAX-RS, JPA/Hibernate, MyBatis, Struts 2, Servlet,
+Android) — a chunk can match several.
 
-**How to execute this stage**: for anything beyond a handful of chunks, delegate to the `Agent`
-tool — spawn one agent per chunk (or per specialist sweep) in parallel, in a single message so
-they run concurrently. Give each agent: the chunk's file list, its specific hypothesis, and the
-full quality-bar/exclusion-rules/self-verification/severity-guidance text from
-`references/stage-prompts.md`. **For a specialist-sweep agent, also paste the matching lens from
-`references/specialist-lenses.md` verbatim** — its checklist and HARD GATE are what make the sweep
-worth more than a generic "look for crypto bugs" prompt. Ask it to return findings using the schema
-in that same reference file. For a small repo (a handful of chunks), it's fine to just do this inline yourself instead of
-spawning agents — use judgment on scale. Only reach for the `Workflow` tool if the user has
-separately opted into multi-agent orchestration; plain parallel `Agent` calls are enough here.
+**How to execute**: beyond a handful of chunks, delegate to `Agent` — one agent per chunk or
+sweep, in parallel, in a single message. Give each agent the chunk's files/hypothesis, the s4
+brief from `references/stage-prompts.md`, and — for a sweep — the matching lens file verbatim
+from `references/lenses/`. For a small repo, inline is fine; use judgment on scale.
 
 ## 5. Pre-filter (s5)
 
-Mechanical, no extra reasoning pass needed — apply these rules while you compile the finding list
-from s4:
+Mechanical, no extra reasoning — apply these while compiling the finding list from s4:
 
 - Drop findings in test/mock/example/fixture paths **unless** they report a hardcoded credential
-  or secret — a committed secret is real risk regardless of where it lives in the tree.
-- Drop findings citing a file that doesn't actually exist in the repo (a hallucinated path).
+  or secret — a committed secret is real risk regardless of where it lives.
+- Drop findings citing a file that doesn't exist in the repo (a hallucinated path).
 - Drop findings below confidence 0.5, or missing both a `source_ref` and `sink_ref`.
-- Collapse same-file + same-vuln-class findings within roughly 10 lines of each other as trivial
-  duplicates (keep one).
+- Collapse same-file + same-vuln-class findings within ~10 lines of each other (keep one).
+- **Carry forward**: if a candidate matches a known-confirmed id from `references/cross-run.md`
+  and isn't also contested, stamp `status: carried`, restore its original `first_seen_run`, and
+  skip a fresh s6 pass. A contested id always gets a full s6 pass regardless of prior verdict.
 
 ## 6. Adversarial verify (s6)
 
-For every survivor, run a **second, independent, skeptical pass** whose only job is to try to
-prove the finding wrong. This is the stage that separates a credible report from a noisy one —
-don't skip it even under time pressure.
+For every survivor, run a **second, independent, skeptical pass** trying to prove it wrong — the
+stage that separates a credible report from a noisy one. Re-open the cited file yourself (the s4
+description is a claim, not evidence), walk the call chain to an external entry point or a dead
+end, and hunt for a defeating control (validation, framework encoding, an authz gate, a feature
+flag, dead/test-only code). `TRUE_POSITIVE` only when an external/lower-privileged entry point is
+reached AND no control fully closes the path AND impact is real; otherwise `FALSE_POSITIVE`.
+Score a CVSS 3.1 vector even on a `FALSE_POSITIVE`. Full brief, decision rule, and CVSS grammar:
+`references/stage-prompts.md`.
 
-- Re-open the cited file/line yourself — treat the s4 description as a claim, not evidence.
-- Walk the call chain outward: grep for callers, follow the data backward until you reach an
-  external entry point or run out of callers. No external entry point → not exploitable.
-- Actively hunt for a defeating control: input validation/allow-lists, framework
-  encoding/parameterization, type/length constraints, an authz gate in front of the route, a
-  feature flag that disables the path in prod, or the code simply being test-only/dead.
-- If you find a control, probe whether it covers *every* route to the sink or just the one you
-  happened to read.
-- **Verdict**: `TRUE_POSITIVE` only when you reached an external/lower-privileged entry point AND
-  no control fully closes the path AND the impact is real, not hypothetical. Otherwise
-  `FALSE_POSITIVE`. Confidence 8–10 means you actively searched for the opposite verdict and
-  couldn't support it; ≤5 means you're guessing — say so.
-- Score a CVSS 3.1 base vector against the claimed impact even on a `FALSE_POSITIVE` (it still
-  feeds severity calibration if the verdict is later revisited): `CVSS:3.1/AV:N|A|L|P/AC:L|H/
-  PR:N|L|H/UI:N|R/S:U|C/C:N|L|H/I:N|L|H/A:N|L|H`.
-- Drop everything that doesn't come back `TRUE_POSITIVE` at meaningful confidence.
+**Every finding this stage returns `TRUE_POSITIVE` for gets `"s6"` appended to its
+`verification.verified_by` array** — mirroring s10 — so that array always records this stage
+looked at the finding.
 
-**How to execute**: delegate to the `Agent` tool, one agent per surviving finding, in parallel,
-briefed with exactly this adversarial mandate (see `references/stage-prompts.md` for the full
-verifier brief) — a fresh agent with no attachment to the finding is much better at genuinely
-trying to kill it than you continuing in the same context that just found it. For a small number
-of findings it's fine to do this yourself inline instead.
+**How to execute**: delegate to `Agent`, one agent per finding, in parallel, briefed with the
+mandate above — a fresh agent is far better at trying to kill a finding than you, still in the
+context that just found it. For a handful of findings, inline is fine.
 
 ## 7. Dedup (s7)
 
-Collapse findings that describe the **same underlying defect** — the test is "would one
-engineering fix close both?":
-
-- Same defect, different label or line.
-- Both trace back to one shared helper/utility.
-- One missing global control (auth filter, CSRF token, output encoder) filed once per affected
-  route.
-- A cause/effect pair on one flow (missing validation + the injection it enables).
-- One insecure setting/default read at several call sites.
-
-Keep separate when the fixes land in genuinely different functions/files and neither fix covers
-the other, or the same CWE class recurs independently in unrelated code (two unrelated
-string-built SQL queries each need their own patch). Attach collapsed instances as "also seen at"
-locations under the canonical finding rather than dropping them silently — they're useful evidence
-of how widespread the pattern is.
+Collapse findings describing the **same underlying defect** — "would one fix close both?" Keep
+genuinely separate fixes separate; attach collapsed instances as "also seen at" rather than
+dropping them. Full rules: `references/reporting.md`.
 
 ## 8. Chain analysis (s8)
 
-Now look at the **entire surviving finding set together** — this stage explicitly needs everything
-in view at once, so do it inline rather than delegating.
+Look at the **entire surviving finding set together** — do this inline, not delegated.
 
-- Reassess true severity per finding: pre-auth or post-auth? Sandboxed? What primitive does it
-  actually grant (read, write, control-flow, leak, DoS only)? Anchor to the CVSS band when one
-  exists: Critical 9.0–10.0, High 7.0–8.9, Medium 4.0–6.9, Low 0.1–3.9.
-- Hunt for chains more dangerous than any single bug: an info leak plus a memory-corruption bug;
-  a logic flaw that bypasses auth combined with a post-auth bug (= a pre-auth exploit); a new
-  finding that combines with a known unpatched CVE in a dependency.
-- If a genuine compensating control blocks a chain, say so and downrank it rather than reporting
-  the theoretical max severity.
-- For each chain: a title, the ordered finding steps, severity, any blocking controls, and a plain
-  narrative.
+- Reassess severity: pre-auth or post-auth? Sandboxed? What primitive (read, write,
+  control-flow, leak, DoS)? Anchor to CVSS band: Critical 9.0–10.0, High 7.0–8.9, Medium
+  4.0–6.9, Low 0.1–3.9.
+- Hunt for chains worse than any single bug: an info leak plus memory corruption; an auth-bypass
+  logic flaw plus a post-auth bug; a finding plus a known unpatched CVE.
+- A genuine compensating control downranks a chain rather than reporting theoretical max
+  severity.
+- For each chain: title, ordered steps, severity, blocking controls, narrative. Derive `id` with
+  `assets/finding_id.py --chain` — never by hand.
 
-## 9. Report (s9)
+## 9. Emit + validate JSON (s9)
 
-Produce **two outputs** — a Markdown report and an interactive HTML dashboard. For any exploit
-chains with a concrete multi-step PoC, also generate a standalone PoC HTML per chain.
+Assemble `findings.json` from the s5–s8 survivors, shaped per `references/findings-schema.md`.
+Derive every `id` (findings, rejected, chains) with `assets/finding_id.py` — never by hand. Then
+validate and fix every violation before continuing:
 
-### 9a. Markdown report
+```bash
+python skills/security-scan/assets/validate_findings.py <output-dir>/findings.json
+```
 
-Write to `<target-repo>/security-scan/<name>_<date>_report.md` (create the directory if needed):
+No Python: hand-check the "Validating" cross-checks in `findings-schema.md` (unique ids,
+`chains[].steps`/`duplicate_of` resolve, chunk counts, known `schema_version`) yourself.
 
-1. **Executive summary** — a table of finding counts by severity (Critical/High/Medium/Low/Info).
-2. **Findings**, grouped by severity, each with: CWE, file:line, impact (2–3 plain-language
-   sentences), exploit scenario, preconditions, and a concrete recommendation naming the specific
-   location and change needed.
-3. **Exploit chains**, if any were found in s8.
-4. **Positive controls observed** — don't only report bad news; call out things done right
-   (parameterized queries, CSRF protection, claims-based auth, etc.) so the report reads as a
-   balanced assessment, not a hit list.
-5. **Audit trail appendix** — findings that were found and rejected, and why (`FALSE_POSITIVE`,
-   test-path exclusion, low-confidence, duplicate). This is what lets a reviewer trust the report
-   didn't just cherry-pick.
-6. A closing note, verbatim in spirit: *these are LLM-generated triage candidates requiring human
-   review, not confirmed vulnerabilities; the call-graph/reachability reasoning behind them is a
-   best-effort textual read, not a compiled one, and can miss dynamic dispatch, reflection, and
-   framework routing.*
+## 10. Fact-verification (s10)
 
-### 9b. Interactive HTML report
+Spawn one fresh `Agent` per finding in `findings[]`, briefed **verbatim** with the s10 section of
+`references/stage-prompts.md` — it checks every citation and claim against the actual source,
+independent of s6's verdict. Apply each `VERIFIED`/`CORRECTED`/`REJECTED` result exactly as
+specified (recompute `id` via `assets/finding_id.py` if a correction changes an id input), then
+re-run `assets/validate_findings.py` before treating `findings.json` as final.
 
-Read the template at `assets/report-template.html`. Copy it to
-`<target-repo>/security-scan/<name>_<date>_report.html` and replace the `{{PLACEHOLDER}}` tokens
-with actual scan data. The template comment block at the top lists every placeholder:
+## 11. Render (s11)
 
-- **Header**: `{{APP_NAME}}`, `{{APP_DESCRIPTION}}`, `{{TARGET_PATH}}`, `{{SCAN_DATE}}`,
-  `{{FILE_COUNT}}`, `{{TECH_STACK}}`
-- **Stats**: `{{TOTAL_FINDINGS}}`, `{{CRITICAL_COUNT}}`, `{{HIGH_COUNT}}`, `{{MEDIUM_COUNT}}`,
-  `{{LOW_COUNT}}`, `{{CHAIN_COUNT}}`
-- **Pipeline**: `{{RAW_FINDINGS}}`, `{{FILTERED_COUNT}}`, `{{VERIFIED_COUNT}}`, `{{DEDUPED_COUNT}}`
-- **Findings**: Replace `{{FINDINGS_HTML}}` with the actual HTML for all findings, chains, and
-  positive controls, using the card structures documented in the template's HTML comments:
-  - `vuln-card` with severity class, `vuln-header`/`vuln-body`, `callout-exploit`, `callout-recommend`
-  - `chain-card` with `chain-flow` step badges and `chain-arrow` connectors
-  - `positive-card` for observed security controls
-  - Group findings by severity tier in `section` divs with `sev-dot` indicators
+Render the Markdown report, HTML dashboard, and any PoC pages **from the verified
+`findings.json` only**, per the templates and sections in `references/reporting.md`. **No fact
+may appear in a rendered artifact that is not present in `findings.json`** — that's what stops
+the Markdown, HTML, and PoC pages from disagreeing with each other.
 
-### 9c. PoC HTML (when applicable)
+Then persist state per `references/cross-run.md`: copy `findings.json` into a new `run-N/`
+directory under `~/.claude/security-scan/<repo-slug>/` and append this run's summary to
+`runs.json`.
 
-For exploit chains that have a concrete, demonstrable multi-step attack — especially those
-involving client-side crypto, token forgery, permission manipulation, or state tampering — read
-the template at `assets/poc-template.html` and create a standalone PoC HTML at
-`<target-repo>/security-scan/poc_<chain_id>_<short_name>.html`.
-
-Replace the `{{PLACEHOLDER}}` tokens:
-- **Header**: `{{POC_TITLE}}`, `{{TARGET_APP}}`, `{{PRIMARY_VULN}}`, `{{GEN_DATE}}`
-- **Phases**: Replace `{{POC_PHASES}}` with `phase-section` divs — one per exploit step, each with
-  a numbered badge, description, `code-title`/`code-block` for source references, `form-group` for
-  interactive inputs, `btn-group` for action buttons, and `output-block` for results.
-- **Script**: Replace `{{POC_JS}}` with the actual exploit logic (encrypt/decrypt round-trips, token
-  forging, state manipulation). For crypto, inline the library code — don't use CDN links.
-- **Custom CSS**: Replace `{{CUSTOM_CSS}}` with any exploit-specific styles (highlight classes, etc.)
-
-Only generate PoC HTML when there's a real, concrete exploit to demonstrate — not for every chain.
-
-### Reporting to the user
-
-Report the finding counts, severity breakdown, and the file paths (Markdown report, HTML report,
-and any PoC files) back to the user in the chat — don't make them go find the files themselves.
+Report finding counts, severity breakdown, and every output path back to the user in chat.
 
 ## Reference
 
-`references/baselines.md` — the OWASP/CWE minimum-baseline checklists per repo kind, used in s2.
-`references/stage-prompts.md` — the verbatim quality-bar / exclusion-rules / self-verification /
-exhaustiveness / severity-guidance text for s4, the adversarial-verifier brief for s6, and the
-finding-record schema. Read these into context before running s2/s4/s6 — don't reconstruct them
-from memory once you've read them once; re-read on a fresh session.
-`references/specialist-lenses.md` — the full lens brief (detailed "where to look" checklist + HARD
-GATE) for each of the 6 specialist sweeps in s3. Read the matching lens before running a specialist
-sweep and pass it verbatim into that sweep's `Agent` call.
-`references/framework-hints-java.md` — framework-specific bug-class checklists for Java chunks
-(Spring, JAX-RS, JPA/Hibernate, MyBatis, Struts 2, Servlet, Android). In s4, apply the block(s)
-whose markers appear in a Java chunk's source.
-`assets/report-template.html` — interactive HTML report template with `{{PLACEHOLDER}}` tokens.
-Read it during s9, replace placeholders with scan data, and generate `{{FINDINGS_HTML}}` using the
-vuln-card / chain-card / positive-card patterns documented in the template's HTML comments.
-`assets/poc-template.html` — interactive PoC HTML template with `{{PLACEHOLDER}}` tokens. Read it
-during s9 for chains that have a concrete multi-step exploit. Replace `{{POC_PHASES}}` with
-phase-section HTML and `{{POC_JS}}` with the exploit logic.
+`references/baselines.md` — baseline checklists per repo kind, plus the STRIDE walkthrough and
+per-threat fields (s2).
+`references/stage-prompts.md` — verbatim s4, s6, and s10 briefs. Read the relevant section before
+that stage.
+`references/lenses/` — one file per lens (13 total): checklist + HARD GATE. Pass verbatim into
+that sweep's `Agent` call (s3/s4).
+`references/framework-hints-java.md` — Java framework bug-class checklists, applied in s4.
+`references/findings-schema.md` — the `findings.json` contract: fields, id derivations, validator
+cross-checks (s9).
+`references/cross-run.md` — run-context resolution, `repo-slug`, `runs.json`; used by s0/s3/s5/s11.
+`references/reporting.md` — s7 dedup rules and the s11 rendering contract.
+`assets/finding_id.py` — derives finding/chain `id`s; never by hand.
+`assets/validate_findings.py` — validates `findings.json`; run after s9 and after s10.
+`assets/findings.schema.json`, `assets/report-template.html`, `assets/poc-template.html` — schema
+and templates s9/s11 read.

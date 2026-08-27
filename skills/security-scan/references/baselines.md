@@ -55,3 +55,25 @@ None of the above apply.
 - Unsafe deserialization (pickle / `yaml.load` / `XMLDecoder` / `ObjectInputStream`).
 - Path traversal in file-handling APIs.
 - ReDoS / algorithmic-complexity DoS.
+
+## STRIDE walkthrough and threat-record fields (s2)
+
+For each trust boundary identified in s2, walk STRIDE (**S**poofing, **T**ampering,
+**R**epudiation, **I**nfo-disclosure, **D**oS, **E**levation) and write down the threats that are
+actually plausible for that boundary — don't force all six onto every boundary. Every trust
+boundary needs at least one threat; if a boundary genuinely has none, that's worth a sentence
+explaining why, not silence.
+
+Each threat gets:
+
+- `id` — T1, T2, …
+- `actor` — `remote_unauth | remote_auth | adjacent_network | local_user | local_admin |
+  supply_chain | insider`
+- `surface` — which trust boundary this crosses
+- `asset` — the asset at risk (from the assets list above)
+- `impact` — `low | medium | high | critical | existential`
+- `likelihood` — `very_rare | rare | possible | likely | almost_certain`
+- `controls` — current mitigations, if any
+- `evidence` — supporting citation from the s1 survey
+
+`s3` reads these threat records to rank chunks: a chunk should cite the T-id(s) it tests.
