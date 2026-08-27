@@ -2,7 +2,7 @@
 
 ## Purpose
 
-This document is the pipeline's source of truth for the shape and meaning of `findings.json` — read it before assembling the document in s9, not just when something goes wrong. Every later stage defers to what is written here rather than to any prior understanding of the format: s10 corrects fields named here, and s11 renders the Markdown/HTML report and PoC pages purely by reading the verified `findings.json` and filling template placeholders from it, so no fact may appear in a rendered artifact that is not present here. This file and `skills/security-scan/assets/findings.schema.json` are required to describe the same set of fields; `tests/check_docs_match_schema.py` enforces that mechanically, failing whenever a schema property has no matching backticked mention below.
+This document is the pipeline's source of truth for the shape and meaning of `findings.json` — read it before assembling the document in s9, not just when something goes wrong. Every later stage defers to what is written here rather than to any prior understanding of the format: s10 corrects fields named here, and s11 renders the Markdown/HTML report and PoC pages purely by reading the verified `findings.json` and filling template placeholders from it, so no fact may appear in a rendered artifact that is not present here. This file and `assets/findings.schema.json` are required to describe the same set of fields; `tests/check_docs_match_schema.py` enforces that mechanically, failing whenever a schema property has no matching backticked mention below.
 
 ## Top-level shape
 

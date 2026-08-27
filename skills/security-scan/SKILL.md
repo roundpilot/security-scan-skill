@@ -46,8 +46,8 @@ Then resolve run context per `references/cross-run.md`: derive `repo-slug`, look
 `~/.claude/security-scan/<repo-slug>/runs.json`, and set `mode` — `additive` (default) unless the
 user asked for a fresh scan ignoring history. Load prior `run-N/findings.json` files and derive
 the known-confirmed / coverage-gap / contested id sets s3 and s5 use. No `runs.json` yet: this is
-run `n = 1`, all three sets empty. `<output-dir>` below is this run's directory,
-`~/.claude/security-scan/<repo-slug>/run-N/`.
+run `n = 1`, all three sets empty. `<output-dir>` below is `<target-repo>/security-scan/` — see
+`references/cross-run.md` for how s9–s11 use it across runs.
 
 ## 1. Survey (s1)
 
@@ -78,14 +78,9 @@ walkthrough and the per-threat field list now live in `references/baselines.md` 
 there rather than reconstructing from memory. Every boundary needs at least one threat; if none
 genuinely apply, say why rather than staying silent.
 
-Classify the repo's kind(s) — can be more than one — and apply the matching baseline checklist
-from `references/baselines.md` as a floor: keep an item only if a matching surface exists here.
-
-- `web-api` — network entry points, or a web framework manifest.
-- `mobile` — `AndroidManifest.xml` / `Info.plist` / `Podfile` present.
-- `native` — C/C++/Rust/Objective-C is a primary language.
-- `iac` — `.tf`, `Chart.yaml`, `values.yaml`, `kustomization.yaml` present.
-- `library` — none of the above apply.
+Classify the repo's kind(s) — can be more than one, each defined with its gate in
+`references/baselines.md` — and apply the matching baseline checklist there as a floor: keep an
+item only if a matching surface exists here.
 
 ## 3. Decompose (s3)
 
@@ -155,8 +150,9 @@ each exclusion moves to `rejected[]` with the stated `reason_code`, `rejected_at
   `DUPLICATE_OF`, `duplicate_of` naming the survivor.
 - **Carry forward**: if a candidate matches a known-confirmed id from `references/cross-run.md`
   and isn't also contested, stamp `status: carried`, restore `first_seen_run`, `cvss_vector`, and
-  `verification` from that prior run, and skip a fresh s6 pass. A contested id always gets a full
-  s6 pass regardless of history.
+  `verification.verdict` from that prior run (leave `verified_by`/`corrections` to accumulate
+  fresh this run) and skip a fresh s6 pass. A contested id always gets a full s6 pass regardless of
+  history.
 
 ## 6. Adversarial verify (s6)
 
@@ -200,7 +196,7 @@ Look at the **entire surviving finding set together** — do this inline, not de
 ## 9. Emit + validate JSON (s9)
 
 Assemble `findings.json` per `references/findings-schema.md`: `findings[]` from the s5–s8
-survivors, `rejected[]` from what s5–s8 set aside (s10 adds more next). Derive every
+survivors, `rejected[]` from what s5–s6 set aside (s10 adds more next). Derive every
 `id` — findings, rejected, chains (`--chain`, over s8's ordered `steps`) — with
 `assets/finding_id.py`, never by hand. Then validate and fix every violation before continuing:
 
