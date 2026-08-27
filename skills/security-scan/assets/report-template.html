@@ -5,9 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Security Scan — {{APP_NAME}}</title>
 <!--
-  Security Scan Report Template v2.0
+  Security Scan Report Template v3.0
   ==================================
   Replace {{PLACEHOLDERS}} with actual scan data when generating a report.
+  Full placeholder map + source-field mapping: references/reporting.md.
 
   Required placeholders:
     {{APP_NAME}}         - Application name (e.g., "Internal Billing API")
@@ -15,6 +16,8 @@
     {{SCAN_DATE}}        - Date of scan
     {{FILE_COUNT}}       - Number of files scanned
     {{TECH_STACK}}       - Technology stack summary
+    {{COMMIT}}           - run.commit (or a null-commit message - see reporting.md)
+    {{DIRTY}}            - run.dirty rendered as clean/dirty - see reporting.md
     {{TOTAL_FINDINGS}}   - Total findings count
     {{CRITICAL_COUNT}}, {{HIGH_COUNT}}, {{MEDIUM_COUNT}}, {{LOW_COUNT}} - Severity counts
     {{CHAIN_COUNT}}      - Exploit chain count
@@ -22,14 +25,24 @@
     {{FILTERED_COUNT}}   - After S5 pre-filter
     {{VERIFIED_COUNT}}   - After S6 verify
     {{DEDUPED_COUNT}}    - After S7 dedup
+    {{FINDINGS_HTML}}    - every dynamic section below, concatenated in order
 
-  Dynamic sections (repeat per finding):
-    Use the vuln-card HTML structure below.
-    For Exploit Scenarios: use callout-exploit class
-    For Recommendations:   use callout-recommend class
+  {{FINDINGS_HTML}} carries ALL variable-length, per-item content, in this order
+  (mirror the Markdown report's section order for parity):
+    1. Findings, grouped by severity tier         -> vuln-card
+    2. Exploit chains (if any)                    -> chain-card
+    3. Positive controls observed (if any)         -> positive-card
+    4. Audit trail / rejected findings             -> rejected-card (or empty-state)
+    5. Coverage disclosure                         -> coverage stats + skip-list
+    6. Since last run                              -> cross-run summary
+  Sections 4, 5, and 6 are never omitted even when empty (4) or otherwise
+  unremarkable (5, 6) - render the explicit empty/zero state documented below
+  instead. Coverage disclosure in particular must never be silently dropped: an
+  absent Coverage section reads as "everything ran," which is false whenever
+  `coverage.lenses_skipped` is non-empty.
 
-  Dynamic sections (repeat per chain):
-    Use the chain-card HTML structure below.
+  For Exploit Scenarios: use callout-exploit class
+  For Recommendations:   use callout-recommend class
 -->
 <style>
   :root {
@@ -53,6 +66,8 @@
     --positive: #34d399;
     --chain: #e879f9;
     --chain-bg: rgba(232,121,249,.06);
+    --header-text: #e2e8f0;
+    --header-text-muted: #94a3b8;
     --radius: 12px;
   }
   * { margin:0; padding:0; box-sizing:border-box; }
@@ -62,11 +77,11 @@
   /* ── Header ── */
   .header { background:linear-gradient(135deg,#0f172a 0%,#1e1b4b 50%,#0f172a 100%); border:1px solid var(--border); border-radius:var(--radius); padding:40px; margin-bottom:24px; position:relative; overflow:hidden; }
   .header::before { content:''; position:absolute; top:-50%; left:-50%; width:200%; height:200%; background:radial-gradient(circle at 30% 50%,rgba(6,182,212,.06) 0%,transparent 50%); pointer-events:none; }
-  .header h1 { font-size:2rem; font-weight:700; color:var(--text); letter-spacing:-.01em; margin-bottom:4px; }
-  .header .subtitle { color:var(--text-muted); font-size:.95rem; }
+  .header h1 { font-size:2rem; font-weight:700; color:var(--header-text); letter-spacing:-.01em; margin-bottom:4px; }
+  .header .subtitle { color:var(--header-text-muted); font-size:.95rem; }
   .header .meta { display:flex; gap:24px; margin-top:16px; flex-wrap:wrap; }
-  .header .meta-item { display:flex; align-items:center; gap:6px; font-size:.85rem; color:var(--text-muted); }
-  .header .meta-item .val { color:var(--text); font-weight:600; }
+  .header .meta-item { display:flex; align-items:center; gap:6px; font-size:.85rem; color:var(--header-text-muted); }
+  .header .meta-item .val { color:var(--header-text); font-weight:600; }
 
   /* ── Stats Grid ── */
   .stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:16px; margin-bottom:24px; }
@@ -121,11 +136,22 @@
   .vuln-id.low { background:var(--low-bg); color:var(--low); }
   .vuln-id.info { background:var(--info-bg); color:var(--info); }
   .vuln-title { font-weight:600; font-size:.95rem; }
-  .vuln-meta { display:flex; gap:8px; align-items:center; flex-shrink:0; }
+  .vuln-meta { display:flex; gap:8px; align-items:center; flex-wrap:wrap; flex-shrink:0; }
   .badge { padding:2px 8px; border-radius:4px; font-size:.7rem; font-weight:600; text-transform:uppercase; letter-spacing:.05em; }
   .badge-cwe { background:rgba(6,182,212,.15); color:var(--accent); }
   .badge-conf { background:rgba(148,163,184,.15); color:var(--text-muted); }
   .badge-cvss { background:rgba(167,139,250,.15); color:var(--info); font-family:monospace; text-transform:none; letter-spacing:0; }
+  .badge-threat { background:rgba(148,163,184,.15); color:var(--text-muted); font-family:monospace; text-transform:none; letter-spacing:0; }
+  .badge-sev.critical { background:var(--critical-bg); color:var(--critical); }
+  .badge-sev.high { background:var(--high-bg); color:var(--high); }
+  .badge-sev.medium { background:var(--medium-bg); color:var(--medium); }
+  .badge-sev.low { background:var(--low-bg); color:var(--low); }
+  .badge-sev.info { background:var(--info-bg); color:var(--info); }
+  .badge-status.new { background:rgba(6,182,212,.15); color:var(--accent); }
+  .badge-status.carried { background:rgba(148,163,184,.15); color:var(--text-muted); }
+  .badge-status.regressed { background:var(--critical-bg); color:var(--critical); }
+  .badge-reason { background:rgba(167,139,250,.15); color:var(--info); }
+  .badge-stage { background:rgba(148,163,184,.15); color:var(--text-muted); font-family:monospace; text-transform:none; letter-spacing:0; }
   .chevron { transition:transform .3s; color:var(--text-muted); font-size:1.2rem; }
   .chevron.open { transform:rotate(180deg); }
 
@@ -172,10 +198,105 @@
   .positive-card h4 { color:var(--positive); font-size:.9rem; margin-bottom:4px; }
   .positive-card p { color:var(--text-muted); font-size:.85rem; }
 
+  /* ── Audit Trail (rejected findings) ── */
+  .rejected-card { background:var(--surface); border:1px solid var(--border); border-radius:var(--radius); padding:16px 20px; margin-bottom:12px; }
+  .rejected-header { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:12px; }
+  .vuln-id.rejected { background:var(--surface2); color:var(--text-muted); }
+  .empty-state { color:var(--text-muted); font-size:.9rem; font-style:italic; padding:8px 2px 16px; }
+
+  /* ── Mini stat tiles (Coverage counts, Since-Last-Run tallies) ── */
+  .mini-stat-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(140px,1fr)); gap:12px; margin:4px 0 16px; }
+  .mini-stat { background:var(--surface2); border-radius:8px; padding:14px; text-align:center; }
+  .mini-stat-value { font-size:1.4rem; font-weight:700; color:var(--text); }
+  .mini-stat-label { color:var(--text-muted); font-size:.75rem; text-transform:uppercase; letter-spacing:.05em; margin-top:2px; }
+  .mini-stat.new .mini-stat-value { color:var(--accent); }
+  .mini-stat.carried .mini-stat-value { color:var(--text-muted); }
+  .mini-stat.regressed .mini-stat-value { color:var(--critical); }
+
+  /* ── Coverage: skipped-lens list ── */
+  .skip-list { display:flex; flex-direction:column; gap:6px; }
+  .skip-item { display:flex; gap:8px; align-items:baseline; font-size:.85rem; flex-wrap:wrap; }
+  .skip-lens { font-family:monospace; background:var(--surface2); color:var(--text-muted); padding:2px 8px; border-radius:4px; font-size:.78rem; white-space:nowrap; }
+  .skip-reason { color:var(--text-muted); }
+
+  /* ── Toolbar / filters ── */
+  .toolbar { display:flex; align-items:center; gap:16px; flex-wrap:wrap; margin-bottom:8px; }
+  .filter-bar { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+  .filter-label { color:var(--text-muted); font-size:.8rem; text-transform:uppercase; letter-spacing:.05em; }
+  .filter-chip { background:var(--surface2); color:var(--text-muted); border:1px solid var(--border); padding:5px 12px; border-radius:16px; font-size:.8rem; cursor:pointer; font-family:inherit; }
+  .filter-chip.active[data-sev="critical"] { background:var(--critical-bg); color:var(--critical); border-color:var(--critical); }
+  .filter-chip.active[data-sev="high"] { background:var(--high-bg); color:var(--high); border-color:var(--high); }
+  .filter-chip.active[data-sev="medium"] { background:var(--medium-bg); color:var(--medium); border-color:var(--medium); }
+  .filter-chip.active[data-sev="low"] { background:var(--low-bg); color:var(--low); border-color:var(--low); }
+  .filter-chip.active[data-sev="info"] { background:var(--info-bg); color:var(--info); border-color:var(--info); }
+  .filter-search { background:var(--surface2); border:1px solid var(--border); color:var(--text); padding:5px 12px; border-radius:16px; font-size:.85rem; min-width:180px; font-family:inherit; }
+  .filter-search::placeholder { color:var(--text-muted); }
+  .filter-reset { background:transparent; color:var(--text-muted); border:1px solid var(--border); padding:5px 12px; border-radius:16px; font-size:.8rem; cursor:pointer; font-family:inherit; }
+  .filter-reset:hover { color:var(--text); border-color:var(--text-muted); }
+  .filter-status { color:var(--text-muted); font-size:.8rem; margin-bottom:16px; }
+  .print-note { display:none; }
+  @media screen { .filtered-out { display:none; } }
+
   /* ── Footer ── */
   .footer { text-align:center; padding:24px; color:var(--text-muted); font-size:.8rem; border-top:1px solid var(--border); margin-top:32px; }
   .expand-all { background:var(--surface2); color:var(--accent); border:1px solid var(--border); padding:6px 16px; border-radius:6px; cursor:pointer; font-size:.85rem; margin-bottom:16px; }
   .expand-all:hover { background:var(--accent); color:var(--bg); }
+
+  /* ── Light mode: redefine palette tokens only (no per-rule overrides) ── */
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: #f8fafc;
+      --surface: #ffffff;
+      --surface2: #f1f5f9;
+      --border: #e2e8f0;
+      --text: #0f172a;
+      --text-muted: #475569;
+      --critical: #b91c1c;
+      --high: #c2410c;
+      --medium: #854d0e;
+      --low: #1d4ed8;
+      --info: #7c3aed;
+      --accent: #0e7490;
+      --positive: #047857;
+      --chain: #a21caf;
+    }
+  }
+
+  /* ── Print: dark-on-white, flattened, everything expanded ── */
+  @media print {
+    :root {
+      --bg: #ffffff;
+      --surface: #ffffff;
+      --surface2: #f3f4f6;
+      --border: #cbd5e1;
+      --text: #0f172a;
+      --text-muted: #334155;
+      --critical: #b91c1c;
+      --high: #c2410c;
+      --medium: #854d0e;
+      --low: #1d4ed8;
+      --info: #7c3aed;
+      --accent: #0e7490;
+      --positive: #047857;
+      --chain: #a21caf;
+      --header-text: #0f172a;
+      --header-text-muted: #334155;
+    }
+    *, *::before, *::after { box-shadow:none !important; text-shadow:none !important; transition:none !important; animation:none !important; }
+    body { background:#fff; }
+    .header { background:#eef2f7 !important; }
+    .header::before { display:none; }
+    .callout-exploit { background:#fef2f2 !important; border-color:#fca5a5 !important; }
+    .callout-recommend { background:#f0fdf4 !important; border-color:#86efac !important; }
+    .code-block { background:#f8fafc !important; color:#0f172a !important; border-color:var(--border) !important; }
+    .stat-card:hover, .vuln-card:hover, .vuln-header:hover { transform:none !important; background:none !important; }
+    .toolbar, .filter-status, .chevron { display:none !important; }
+    .print-note { display:block; color:#334155; font-size:.8rem; margin:8px 0 16px; font-style:italic; }
+    .filtered-out { display:block !important; }
+    .vuln-body { display:block !important; padding:0 20px 20px; }
+    .vuln-header { cursor:default; }
+    .vuln-card, .chain-card, .positive-card, .rejected-card { break-inside:avoid; }
+  }
 </style>
 </head>
 <body>
@@ -191,16 +312,18 @@
     <div class="meta-item">Engine: <span class="val">Claude Code Security Scan</span></div>
     <div class="meta-item">Files: <span class="val">{{FILE_COUNT}}</span></div>
     <div class="meta-item">Stack: <span class="val">{{TECH_STACK}}</span></div>
+    <div class="meta-item">Commit: <span class="val">{{COMMIT}}</span></div>
+    <div class="meta-item">Working tree: <span class="val">{{DIRTY}}</span></div>
   </div>
 </div>
 
 <!-- ══════════════════ STATS ══════════════════ -->
 <div class="stats">
-  <div class="stat-card total"><div class="stat-value">{{TOTAL_FINDINGS}}</div><div class="stat-label">Total Findings</div></div>
-  <div class="stat-card critical"><div class="stat-value">{{CRITICAL_COUNT}}</div><div class="stat-label">Critical</div></div>
-  <div class="stat-card high"><div class="stat-value">{{HIGH_COUNT}}</div><div class="stat-label">High</div></div>
-  <div class="stat-card medium"><div class="stat-value">{{MEDIUM_COUNT}}</div><div class="stat-label">Medium</div></div>
-  <div class="stat-card low"><div class="stat-value">{{LOW_COUNT}}</div><div class="stat-label">Low</div></div>
+  <div class="stat-card total"><div class="stat-value" id="stat-total">{{TOTAL_FINDINGS}}</div><div class="stat-label">Total Findings</div></div>
+  <div class="stat-card critical"><div class="stat-value" id="stat-critical">{{CRITICAL_COUNT}}</div><div class="stat-label">Critical</div></div>
+  <div class="stat-card high"><div class="stat-value" id="stat-high">{{HIGH_COUNT}}</div><div class="stat-label">High</div></div>
+  <div class="stat-card medium"><div class="stat-value" id="stat-medium">{{MEDIUM_COUNT}}</div><div class="stat-label">Medium</div></div>
+  <div class="stat-card low"><div class="stat-value" id="stat-low">{{LOW_COUNT}}</div><div class="stat-label">Low</div></div>
   <div class="stat-card chains"><div class="stat-value">{{CHAIN_COUNT}}</div><div class="stat-label">Exploit Chains</div></div>
 </div>
 
@@ -222,24 +345,54 @@
   </div>
 </div>
 
-<button class="expand-all" onclick="toggleAll()">Expand / Collapse All</button>
+<!-- ══════════════════ TOOLBAR (expand/collapse + client-side filters) ══════════════════
+
+  Filters are plain inline JS with no external dependencies (see the <script> block
+  at the end of this document); they degrade to showing every finding when JS is
+  disabled (nothing here is hidden by default in CSS - the .filtered-out class only
+  ever gets applied by that inline script, and only under @media screen so print
+  always shows everything regardless of the active filter - see .print-note, which
+  states that explicitly to the reader).
+-->
+<div class="toolbar">
+  <button class="expand-all" onclick="toggleAll()">Expand / Collapse All</button>
+  <div class="filter-bar" role="group" aria-label="Filter findings by severity or text">
+    <span class="filter-label">Filter:</span>
+    <button type="button" class="filter-chip active" data-sev="critical" onclick="toggleSevFilter(this)">Critical</button>
+    <button type="button" class="filter-chip active" data-sev="high" onclick="toggleSevFilter(this)">High</button>
+    <button type="button" class="filter-chip active" data-sev="medium" onclick="toggleSevFilter(this)">Medium</button>
+    <button type="button" class="filter-chip active" data-sev="low" onclick="toggleSevFilter(this)">Low</button>
+    <button type="button" class="filter-chip active" data-sev="info" onclick="toggleSevFilter(this)">Info</button>
+    <input type="text" class="filter-search" id="findingSearch" placeholder="Search findings…" oninput="applyFindingFilters()" aria-label="Search findings by text">
+    <button type="button" class="filter-reset" onclick="resetFindingFilters()">Reset</button>
+  </div>
+</div>
+<div class="filter-status" id="filterStatus">Showing {{TOTAL_FINDINGS}} of {{TOTAL_FINDINGS}} findings</div>
+<div class="print-note">Printed/exported copies show every finding regardless of any on-screen filter that was active when this page was printed.</div>
 
 <!-- ══════════════════ FINDINGS ══════════════════
 
   For each severity tier, create a section like:
 
-  <div class="section">
-    <div class="section-title"><span class="sev-dot critical"></span> Critical Findings (N)</div>
+  <div class="section" data-tier="critical">
+    <div class="section-title"><span class="sev-dot critical"></span> Critical Findings (<span class="tier-count">N</span>)</div>
 
-    Then for each finding, use a vuln-card:
+    Then for each finding, use a vuln-card. data-tier on the wrapping .section and the
+    .vuln-card's own severity class are both required - the inline filter script keys off them:
 
     <div class="vuln-card critical">
       <div class="vuln-header" onclick="toggle(this)">
         <div class="vuln-header-left">
           <span class="vuln-id critical">VULN-001</span>
           <span class="vuln-title">Finding Title</span>
+          STATUS BADGE - only when status is not "new" (a first-run finding gains nothing
+          from being told it is new-as-of-the-run-it-was-found-in); omit entirely rather
+          than render a redundant "NEW" badge on every card of a first/fresh run:
+          <span class="badge badge-status carried">CARRIED &middot; first seen run 1</span>
+          <span class="badge badge-status regressed">REGRESSED &middot; first seen run 1</span>
         </div>
         <div class="vuln-meta">
+          <span class="badge badge-sev critical">CRITICAL</span>
           <span class="badge badge-cwe">CWE-XXX</span>
           <span class="badge badge-conf">CONF 0.XX</span>
           <span class="badge badge-cvss">CVSS:3.1/AV:X/AC:X/PR:X/UI:X/S:X/C:X/I:X/A:X</span>
@@ -249,7 +402,8 @@
       <div class="vuln-body">
         <div class="vuln-detail">
           <div class="vuln-detail-label">Description</div>
-          <div class="vuln-detail-content">Detailed description...</div>
+          <div class="vuln-detail-content">Detailed description... (findings[].description, verbatim and in full - do not
+          truncate or paraphrase; do not append facts, e.g. "also seen at", that are not literally in this field)</div>
         </div>
         <div class="vuln-detail">
           <div class="vuln-detail-label">Vulnerable Code</div>
@@ -271,7 +425,29 @@
 
         <div class="vuln-detail">
           <div class="vuln-detail-label">Data Flow</div>
-          <div class="vuln-detail-content"><strong>Source:</strong> ...<br><strong>Sink:</strong> ...</div>
+          <div class="vuln-detail-content"><strong>Source:</strong> source_ref, verbatim<br><strong>Sink:</strong> sink_ref, verbatim -
+          no parenthetical annotations invented beyond the path:line string itself</div>
+        </div>
+
+        ALSO SEEN AT - only when findings[].also_seen_at is non-empty; omit the block
+        entirely for the (common) empty-array case rather than print "none":
+        <div class="vuln-detail">
+          <div class="vuln-detail-label">Also Seen At</div>
+          <div class="vuln-detail-content">
+            <span class="vuln-location">path:line</span>
+            <span class="vuln-location">path:line</span>
+          </div>
+        </div>
+
+        <div class="vuln-detail">
+          <div class="vuln-detail-label">Confidence</div>
+          <div class="vuln-detail-content"><strong>0.XX</strong> &mdash; confidence.reason, verbatim</div>
+        </div>
+
+        THREAT IDS - only when findings[].threat_ids is non-empty:
+        <div class="vuln-detail" style="margin-bottom:0;">
+          <div class="vuln-detail-label">Threat Model</div>
+          <div class="vuln-detail-content"><span class="badge badge-threat">T1</span> <span class="badge badge-threat">T4</span></div>
         </div>
       </div>
     </div>
@@ -311,6 +487,102 @@
     </div>
   </div>
 
+  ══════════════════ AUDIT TRAIL (rejected[]) ══════════════════
+
+  One rejected-card per rejected[] entry. Always render this section, even when
+  rejected[] is empty - use the empty-state markup, never omit the section outright
+  (an absent section reads the same as "nothing to report" and "nobody looked", and
+  those are different facts):
+
+  <div class="section">
+    <div class="section-title" style="color:var(--text-muted);">Audit Trail — Rejected (N)</div>
+
+    <div class="rejected-card">
+      <div class="rejected-header">
+        <span class="vuln-id rejected">HASH-ID</span>
+        <span class="vuln-title">Rejected finding title</span>
+        <span class="badge badge-reason">DUPLICATE_OF</span>
+        <span class="badge badge-stage">s5</span>
+      </div>
+      <div class="vuln-detail">
+        <div class="vuln-detail-label">Reason</div>
+        <div class="vuln-detail-content"><p>reason, verbatim</p></div>
+      </div>
+      <div class="vuln-detail" style="margin-bottom:0;">
+        <div class="vuln-detail-label">Location</div>
+        <div class="vuln-detail-content">file:line-start
+          &middot; duplicate of <code>duplicate_of id</code>   (only when reason_code is DUPLICATE_OF)
+          &middot; scored <code>cvss_vector</code>              (only when cvss_vector is non-null)
+        </div>
+      </div>
+    </div>
+  </div>
+
+  EMPTY STATE (rejected[] == []) - replace the rejected-card(s) above with:
+
+  <div class="section">
+    <div class="section-title" style="color:var(--text-muted);">Audit Trail — Rejected (0)</div>
+    <div class="empty-state">No candidates were rejected this run (<code>rejected</code> is empty).</div>
+  </div>
+
+  ══════════════════ COVERAGE ══════════════════
+
+  Always render this section. coverage.lenses_skipped and coverage.truncation_notes
+  must never be silently dropped - see references/reporting.md's "Coverage disclosure"
+  note. mini-stat-grid covers the two count pairs; lenses run is a plain comma-joined
+  list (same convention as the header's {{TECH_STACK}}); lenses skipped is a skip-list
+  row per entry, each with its own reason - never just the lens names on their own.
+
+  <div class="section">
+    <div class="section-title" style="color:var(--accent);">Coverage</div>
+    <div class="mini-stat-grid">
+      <div class="mini-stat"><div class="mini-stat-value">4/4</div><div class="mini-stat-label">Chunks Completed</div></div>
+      <div class="mini-stat"><div class="mini-stat-value">5/5</div><div class="mini-stat-label">Files Examined</div></div>
+    </div>
+    <div class="vuln-detail">
+      <div class="vuln-detail-label">Lenses Run</div>
+      <div class="vuln-detail-content">logic-bug, access-control, feature-abuse, ...</div>
+    </div>
+    <div class="vuln-detail">
+      <div class="vuln-detail-label">Lenses Skipped (N)</div>
+      <div class="skip-list">
+        <div class="skip-item"><span class="skip-lens">wildcard</span><span class="skip-reason">reason, verbatim</span></div>
+        ... one skip-item per coverage.lenses_skipped entry ...
+      </div>
+    </div>
+    <div class="vuln-detail" style="margin-bottom:0;">
+      <div class="vuln-detail-label">Truncation Notes</div>
+      <div class="vuln-detail-content">
+        EITHER a &lt;p&gt; per coverage.truncation_notes entry, verbatim,
+        OR, when the array is empty: <p>No truncation this run.</p>
+      </div>
+    </div>
+  </div>
+
+  ══════════════════ SINCE LAST RUN ══════════════════
+
+  Always render this section. Restates only what findings.json states directly
+  (run.mode, run.prior_runs, and this run's own findings[].status/first_seen_run) -
+  it deliberately does not compute an "apparently fixed" list, which would require
+  diffing against prior runs' finding ids that are not present in this run's
+  findings.json (see cross-run.md; that computation belongs to the Markdown report,
+  which is rendered with access to the full run history, not to this template).
+
+  <div class="section">
+    <div class="section-title" style="color:var(--accent);">Since Last Run</div>
+    <div class="vuln-detail">
+      <div class="vuln-detail-label">Run Info</div>
+      <div class="vuln-detail-content">Mode: <strong>additive</strong> &middot; Prior runs:
+        EITHER "none (first recorded run)" when run.prior_runs is empty,
+        OR one "run N — date — findings_count confirmed" clause per run.prior_runs entry.</div>
+    </div>
+    <div class="mini-stat-grid">
+      <div class="mini-stat new"><div class="mini-stat-value">N</div><div class="mini-stat-label">New</div></div>
+      <div class="mini-stat carried"><div class="mini-stat-value">N</div><div class="mini-stat-label">Carried</div></div>
+      <div class="mini-stat regressed"><div class="mini-stat-value">N</div><div class="mini-stat-label">Regressed</div></div>
+    </div>
+  </div>
+
 -->
 
 {{FINDINGS_HTML}}
@@ -342,6 +614,82 @@ function toggleAll() {
     if (anyOpen) c.classList.remove('open');
     else c.classList.add('open');
   });
+}
+
+// ── Severity + text filters over the findings list ──
+// Plain inline JS, no external dependencies, works from file://. Nothing is
+// hidden by default in CSS - .filtered-out is only ever added here, so a page
+// with JS disabled simply shows every finding, unfiltered.
+var activeSeverities = new Set(['critical', 'high', 'medium', 'low', 'info']);
+var SEV_TIERS = ['critical', 'high', 'medium', 'low', 'info'];
+
+function findingSeverity(card) {
+  for (var i = 0; i < SEV_TIERS.length; i++) {
+    if (card.classList.contains(SEV_TIERS[i])) return SEV_TIERS[i];
+  }
+  return null;
+}
+
+function toggleSevFilter(btn) {
+  var sev = btn.getAttribute('data-sev');
+  if (activeSeverities.has(sev)) {
+    activeSeverities.delete(sev);
+    btn.classList.remove('active');
+  } else {
+    activeSeverities.add(sev);
+    btn.classList.add('active');
+  }
+  applyFindingFilters();
+}
+
+function resetFindingFilters() {
+  activeSeverities = new Set(SEV_TIERS);
+  document.querySelectorAll('.filter-chip').forEach(function (c) { c.classList.add('active'); });
+  var search = document.getElementById('findingSearch');
+  if (search) search.value = '';
+  applyFindingFilters();
+}
+
+function setCount(id, value) {
+  var el = document.getElementById(id);
+  if (el) el.textContent = value;
+}
+
+function applyFindingFilters() {
+  var searchEl = document.getElementById('findingSearch');
+  var query = searchEl ? searchEl.value.trim().toLowerCase() : '';
+  var cards = document.querySelectorAll('.vuln-card');
+  var visible = 0;
+  var tierVisible = {};
+
+  cards.forEach(function (card) {
+    var sev = findingSeverity(card);
+    var matchesSev = !!sev && activeSeverities.has(sev);
+    var matchesQuery = !query || card.textContent.toLowerCase().indexOf(query) !== -1;
+    var show = matchesSev && matchesQuery;
+    card.classList.toggle('filtered-out', !show);
+    if (show) {
+      visible++;
+      tierVisible[sev] = (tierVisible[sev] || 0) + 1;
+    }
+  });
+
+  // Keep every on-page "N findings" count in sync with what's actually shown -
+  // both the per-tier section headings and the top summary stat cards - so a
+  // filter that hides a card never leaves a stale count elsewhere on the page.
+  document.querySelectorAll('.section[data-tier]').forEach(function (section) {
+    var tier = section.getAttribute('data-tier');
+    var count = tierVisible[tier] || 0;
+    var countEl = section.querySelector('.tier-count');
+    if (countEl) countEl.textContent = count;
+    section.classList.toggle('filtered-out', count === 0);
+  });
+
+  setCount('stat-total', visible);
+  SEV_TIERS.forEach(function (sev) { setCount('stat-' + sev, tierVisible[sev] || 0); });
+
+  var statusEl = document.getElementById('filterStatus');
+  if (statusEl) statusEl.textContent = 'Showing ' + visible + ' of ' + cards.length + ' findings';
 }
 </script>
 </body>
