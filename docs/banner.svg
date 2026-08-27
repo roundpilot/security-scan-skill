@@ -30,7 +30,7 @@
   </g>
 
   <!-- eyebrow -->
-  <text x="600" y="68" text-anchor="middle" font-family="Consolas, 'Courier New', monospace" font-size="15" letter-spacing="4" fill="#5eead4" opacity="0.9">AGENTIC SAST · ZERO INSTALL</text>
+  <text x="600" y="68" text-anchor="middle" font-family="Consolas, 'Courier New', monospace" font-size="15" letter-spacing="4" fill="#5eead4" opacity="0.9">AGENTIC SAST · NO PIP · NO NPM</text>
 
   <!-- title -->
   <text x="600" y="152" text-anchor="middle" font-family="Georgia, 'Times New Roman', serif" font-weight="700" font-size="68" fill="#f8fafc">security-scan</text>

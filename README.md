@@ -4,13 +4,13 @@
 
 <p align="center">
   <strong>An 11-stage agentic SAST pipeline that runs entirely inside Claude Code.</strong><br>
-  Zero install — your agent's own Read, Glob, Grep, Bash, and Agent tools, doing the work of a dedicated scanner.
+  No pip install, no npm install, no scanner binary, no second API key — just your agent's own Read, Glob, Grep, Bash, and Agent tools, plus a Python 3 interpreter (standard library only) for deriving finding ids.
 </p>
 
 <p align="center">
   <a href="#-installation"><img src="https://img.shields.io/badge/Install-Guide-blue?style=for-the-badge" alt="Install Guide"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow?style=for-the-badge" alt="MIT License"></a>
-  <a href="#-installation"><img src="https://img.shields.io/badge/Dependencies-Zero-brightgreen?style=for-the-badge" alt="Zero dependencies"></a>
+  <a href="#-installation"><img src="https://img.shields.io/badge/Dependencies-No_pip_or_npm-brightgreen?style=for-the-badge" alt="No pip or npm required"></a>
   <a href="#-the-pipeline"><img src="https://img.shields.io/badge/Stages-11-orange?style=for-the-badge" alt="11 stages"></a>
 </p>
 
@@ -56,11 +56,21 @@ Whatever survives both passes gets written to exactly one document, `findings.js
 
 ### Recommended: `skills` CLI
 
+**Global — available in every project (recommended):**
+
+```bash
+npx skills add https://github.com/roundpilot/security-scan-skill --skill security-scan --global
+```
+
+Installs once into `~/.claude/skills/security-scan`, available in every project you open in Claude Code. "Verify Installation" below assumes this form.
+
+**Project-local — this repository only:**
+
 ```bash
 npx skills add https://github.com/roundpilot/security-scan-skill --skill security-scan
 ```
 
-One command — it fetches this repository and installs the skill into `~/.claude/skills/security-scan`.
+Installs into the current project's own `.claude/skills/security-scan`, usable only while Claude Code is running inside that project.
 
 ### Manual install
 
@@ -71,6 +81,7 @@ The skill is one self-contained directory, `skills/security-scan`, with no build
 ```bash
 git clone https://github.com/roundpilot/security-scan-skill /tmp/security-scan-skill
 mkdir -p ~/.claude/skills
+rm -rf ~/.claude/skills/security-scan
 cp -R /tmp/security-scan-skill/skills/security-scan ~/.claude/skills/security-scan
 rm -rf /tmp/security-scan-skill
 ```
@@ -80,11 +91,12 @@ rm -rf /tmp/security-scan-skill
 ```powershell
 git clone https://github.com/roundpilot/security-scan-skill "$env:TEMP\security-scan-skill"
 New-Item -ItemType Directory -Force -Path "$env:USERPROFILE\.claude\skills" | Out-Null
+Remove-Item -Recurse -Force -ErrorAction SilentlyContinue "$env:USERPROFILE\.claude\skills\security-scan"
 Copy-Item -Recurse -Force "$env:TEMP\security-scan-skill\skills\security-scan" "$env:USERPROFILE\.claude\skills\security-scan"
 Remove-Item -Recurse -Force "$env:TEMP\security-scan-skill"
 ```
 
-**Update later:** repeat either set of commands above — they overwrite the installed copy in place.
+**Update later:** `cp -R` / `Copy-Item -Recurse` only overwrite in place when the destination is *absent* — run against an existing install, both instead copy the source folder *into* it, leaving a stale nested `security-scan/security-scan/` while the old copy stays in charge at the path Claude Code actually reads. The `rm -rf` / `Remove-Item` line already in each block above exists precisely to prevent that, so **the same commands are safe to rerun verbatim** for every update: they clear the destination before every copy, first install or tenth.
 
 <details>
 <summary>No git? Download the ZIP instead (click to expand)</summary>
@@ -94,6 +106,7 @@ Remove-Item -Recurse -Force "$env:TEMP\security-scan-skill"
 curl -L https://github.com/roundpilot/security-scan-skill/archive/refs/heads/main.zip -o security-scan-skill.zip
 unzip security-scan-skill.zip
 mkdir -p ~/.claude/skills
+rm -rf ~/.claude/skills/security-scan
 cp -R security-scan-skill-main/skills/security-scan ~/.claude/skills/security-scan
 rm -rf security-scan-skill.zip security-scan-skill-main
 ```
@@ -103,11 +116,12 @@ rm -rf security-scan-skill.zip security-scan-skill-main
 Invoke-WebRequest -Uri "https://github.com/roundpilot/security-scan-skill/archive/refs/heads/main.zip" -OutFile security-scan-skill.zip
 Expand-Archive security-scan-skill.zip -DestinationPath .
 New-Item -ItemType Directory -Force -Path "$env:USERPROFILE\.claude\skills" | Out-Null
+Remove-Item -Recurse -Force -ErrorAction SilentlyContinue "$env:USERPROFILE\.claude\skills\security-scan"
 Copy-Item -Recurse -Force "security-scan-skill-main\skills\security-scan" "$env:USERPROFILE\.claude\skills\security-scan"
 Remove-Item -Recurse -Force security-scan-skill.zip, security-scan-skill-main
 ```
 
-To update later, delete the installed `security-scan` folder and repeat the steps above.
+To update later, run the same commands again — the `rm -rf` / `Remove-Item` line clears the previous install first, so it's always safe to repeat verbatim.
 
 </details>
 
@@ -129,7 +143,7 @@ To update later, delete the installed `security-scan` folder and repeat the step
 
 ## 🔬 Attack Coverage
 
-Beyond the per-chunk deep-dive, stages 3 and 4 also run repo-wide specialist sweeps — one per bug class, each gated on whether matching surface actually exists in this repo (no Terraform or CI config, no `iac` sweep; every gate decision, run or skip, gets recorded). Twelve of the thirteen lenses carry their own HARD GATE: a specific citation the lens must produce before it's allowed to file anything, tuned to suppress that bug class's single most common false positive. `crypto` is the one lens with no such gate — there's no one characteristic false-positive shape to suppress there, so every candidate it produces still has to clear the same baseline self-verification gate every other finding in the review does.
+Beyond the per-chunk deep-dive, stages 3 and 4 also run repo-wide specialist sweeps — one per bug class, each gated on whether matching surface actually exists in this repo (no Terraform or CI config, no `iac` sweep; every gate decision, run or skip, gets recorded). Eleven of the thirteen lenses carry a HARD GATE — a specific citation the lens must produce before it's allowed to file anything — tuned to suppress that bug class's single most common false positive. The remaining two skip that tuning for different reasons: `wildcard`'s HARD GATE deliberately adds no narrowing, since an open mandate has no single characteristic false positive to gate on, while `crypto` has no HARD GATE at all — both fall back to the same baseline five-point self-verification gate every other finding in the review has to clear.
 
 | Lens | When it runs | What it hunts |
 |---|---|---|
