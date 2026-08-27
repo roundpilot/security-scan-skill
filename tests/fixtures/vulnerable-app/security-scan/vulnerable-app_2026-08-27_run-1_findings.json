@@ -1,10 +1,10 @@
 {
   "schema_version": "1.0",
   "run": {
-    "id": "vulnerable-app-1d2898bd-run-1",
+    "id": "vulnerable-app-c318ad40-run-1",
     "n": 1,
-    "target_path": "C:/Projects/AI/security-scan/tests/fixtures/vulnerable-app",
-    "repo_slug": "vulnerable-app-1d2898bd",
+    "target_path": "/home/dev/security-scan-skill/tests/fixtures/vulnerable-app",
+    "repo_slug": "vulnerable-app-c318ad40",
     "commit": "8c8085a6c7b50b75c2c944ebf960f7d62e2ba1b5",
     "dirty": true,
     "date": "2026-08-27T08:57:19Z",

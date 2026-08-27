@@ -1,6 +1,6 @@
 # Security Scan Report — vulnerable-app
 
-**Target:** `C:/Projects/AI/security-scan/tests/fixtures/vulnerable-app`
+**Target:** `/home/dev/security-scan-skill/tests/fixtures/vulnerable-app`
 **Date:** 2026-08-27
 **Files scanned:** 5 (Python / Flask / sqlite3)
 **Run:** 1 (mode: additive; 0 prior runs)
