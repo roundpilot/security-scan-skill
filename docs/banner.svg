@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 300" width="1200" height="300" role="img" aria-label="security-scan: 11-stage agentic SAST for your coding agent">
+  <title>security-scan</title>
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0a0f1e"/>
+      <stop offset="55%" stop-color="#111b32"/>
+      <stop offset="100%" stop-color="#182544"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="50%" cy="40%" r="55%">
+      <stop offset="0%" stop-color="#2dd4bf" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#2dd4bf" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="scanLine" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#2dd4bf" stop-opacity="0"/>
+      <stop offset="50%" stop-color="#2dd4bf" stop-opacity="0.4"/>
+      <stop offset="100%" stop-color="#2dd4bf" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+
+  <rect x="0" y="0" width="1200" height="300" fill="url(#bgGrad)"/>
+  <rect x="0" y="0" width="1200" height="300" fill="url(#glow)"/>
+
+  <!-- corner reticle marks: a scan target, not decoration -->
+  <g stroke="#2dd4bf" stroke-width="2.5" stroke-linecap="round" opacity="0.55" fill="none">
+    <path d="M28,64 L28,28 L64,28"/>
+    <path d="M1136,28 L1172,28 L1172,64"/>
+    <path d="M1172,236 L1172,272 L1136,272"/>
+    <path d="M64,272 L28,272 L28,236"/>
+  </g>
+
+  <!-- eyebrow -->
+  <text x="600" y="68" text-anchor="middle" font-family="Consolas, 'Courier New', monospace" font-size="15" letter-spacing="4" fill="#5eead4" opacity="0.9">AGENTIC SAST · ZERO INSTALL</text>
+
+  <!-- title -->
+  <text x="600" y="152" text-anchor="middle" font-family="Georgia, 'Times New Roman', serif" font-weight="700" font-size="68" fill="#f8fafc">security-scan</text>
+
+  <!-- subtitle -->
+  <text x="600" y="190" text-anchor="middle" font-family="Consolas, 'Courier New', monospace" font-size="19" letter-spacing="0.5" fill="#94a3b8">11-stage agentic SAST for your coding agent</text>
+
+  <!-- scan line -->
+  <rect x="0" y="217" width="1200" height="1" fill="url(#scanLine)"/>
+
+  <!-- pipeline dots: 11 stages; the two amber nodes are the two independent adversarial passes (stage 6, stage 10) -->
+  <g>
+    <line x1="435" y1="241" x2="765" y2="241" stroke="#334155" stroke-width="2"/>
+    <circle cx="435" cy="241" r="5" fill="#2dd4bf"/>
+    <circle cx="468" cy="241" r="5" fill="#2dd4bf"/>
+    <circle cx="501" cy="241" r="5" fill="#2dd4bf"/>
+    <circle cx="534" cy="241" r="5" fill="#2dd4bf"/>
+    <circle cx="567" cy="241" r="5" fill="#2dd4bf"/>
+    <circle cx="600" cy="241" r="7" fill="#f59e0b"/>
+    <circle cx="633" cy="241" r="5" fill="#2dd4bf"/>
+    <circle cx="666" cy="241" r="5" fill="#2dd4bf"/>
+    <circle cx="699" cy="241" r="5" fill="#2dd4bf"/>
+    <circle cx="732" cy="241" r="7" fill="#f59e0b"/>
+    <circle cx="765" cy="241" r="5" fill="#2dd4bf"/>
+  </g>
+
+  <text x="600" y="270" text-anchor="middle" font-family="Consolas, 'Courier New', monospace" font-size="12" letter-spacing="2.5" fill="#64748b">11 STAGES · 2 INDEPENDENT ADVERSARIAL PASSES</text>
+</svg>
