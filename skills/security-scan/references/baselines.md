@@ -1,5 +1,7 @@
 # Repo-kind minimum-baseline checklists (s2 threat model)
 
+*Modified from [visa/visa-vulnerability-agentic-harness](https://github.com/visa/visa-vulnerability-agentic-harness) (Apache License 2.0, Copyright 2026 Visa, Inc.). See NOTICE for details.*
+
 Used as a floor, not a ceiling: rank each item against the actual codebase and only keep it as a
 threat if a matching surface genuinely exists in this repo. A repo can match more than one kind —
 union the checklists.

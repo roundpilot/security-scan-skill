@@ -9,10 +9,15 @@
 
 <p align="center">
   <a href="#-installation"><img src="https://img.shields.io/badge/Install-Guide-blue?style=for-the-badge" alt="Install Guide"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow?style=for-the-badge" alt="MIT License"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache_2.0-blue?style=for-the-badge" alt="Apache 2.0 License"></a>
   <a href="#-installation"><img src="https://img.shields.io/badge/Dependencies-No_pip_or_npm-brightgreen?style=for-the-badge" alt="No pip or npm required"></a>
   <a href="#-the-pipeline"><img src="https://img.shields.io/badge/Stages-11-orange?style=for-the-badge" alt="11 stages"></a>
 </p>
+
+> **Built on Visa's agentic SAST harness.** This project is a derivative work of
+> [visa/visa-vulnerability-agentic-harness](https://github.com/visa/visa-vulnerability-agentic-harness),
+> licensed Apache License 2.0, Copyright 2026 Visa, Inc. See [NOTICE](NOTICE) for the full
+> attribution and a summary of what this fork changed.
 
 ---
 
@@ -188,7 +193,9 @@ To ignore history and start clean, ask for a **fresh scan**. Every finding goes 
 
 ## 🙏 Acknowledgements
 
-This project's methodology was informed by prior art from:
+**This project is built from [visa/visa-vulnerability-agentic-harness](https://github.com/visa/visa-vulnerability-agentic-harness)** (Apache License 2.0, Copyright 2026 Visa, Inc.). The 11-stage pipeline and specialist-lens architecture started as a fork of Visa's harness; see [NOTICE](NOTICE) for the full attribution and a summary of what this fork changed.
+
+This project's methodology was further informed by prior art from:
 
 - [cloudflare/security-audit-skill](https://github.com/cloudflare/security-audit-skill)
 - [google/mantis](https://github.com/google/mantis)
@@ -196,4 +203,7 @@ This project's methodology was informed by prior art from:
 
 ## 📜 License
 
-MIT License — see [LICENSE](LICENSE) for details.
+Apache License 2.0 — see [LICENSE](LICENSE) for details. This project is a derivative work of
+[visa/visa-vulnerability-agentic-harness](https://github.com/visa/visa-vulnerability-agentic-harness)
+(Apache License 2.0, Copyright 2026 Visa, Inc.); see [NOTICE](NOTICE) for the retained upstream
+copyright and a summary of this fork's modifications.

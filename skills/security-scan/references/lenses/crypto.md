@@ -1,5 +1,7 @@
 # crypto lens
 
+*Modified from [visa/visa-vulnerability-agentic-harness](https://github.com/visa/visa-vulnerability-agentic-harness) (Apache License 2.0, Copyright 2026 Visa, Inc.). See NOTICE for details.*
+
 You are reviewing the cryptography, key-handling, and security-protocol surfaces of this codebase.
 Target weaknesses an attacker can exploit mathematically or by abusing protocol negotiation — not
 generic "uses MD5 somewhere" hygiene items.

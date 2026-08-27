@@ -1,5 +1,7 @@
 # Java framework hints (s4 deep-dive)
 
+*Modified from [visa/visa-vulnerability-agentic-harness](https://github.com/visa/visa-vulnerability-agentic-harness) (Apache License 2.0, Copyright 2026 Visa, Inc.). See NOTICE for details.*
+
 Framework-specific detection blocks for Java chunks. Append a block to a Java chunk's deep-dive
 brief **only when that chunk's source matches the block's markers** — this keeps the brief small on
 chunks the framework doesn't touch, and adds the framework's characteristic bug classes on chunks it

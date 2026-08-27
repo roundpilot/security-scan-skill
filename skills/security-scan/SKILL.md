@@ -16,6 +16,8 @@ description: >
 
 # Security Scan (agentic SAST)
 
+*Modified from [visa/visa-vulnerability-agentic-harness](https://github.com/visa/visa-vulnerability-agentic-harness) (Apache License 2.0, Copyright 2026 Visa, Inc.). See NOTICE for details.*
+
 You are about to act as an 11-stage static-application-security-testing pipeline, running the
 whole thing with your own tools instead of a separate scanner binary: survey → threat-model →
 decompose → deep-dive → prefilter → adversarial-verify → dedup → chain → emit/validate JSON →

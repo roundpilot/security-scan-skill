@@ -1,5 +1,7 @@
 # Stage prompts — s4 deep-dive brief, s6 verifier brief, finding schema
 
+*Modified from [visa/visa-vulnerability-agentic-harness](https://github.com/visa/visa-vulnerability-agentic-harness) (Apache License 2.0, Copyright 2026 Visa, Inc.). See NOTICE for details.*
+
 Every `skills/security-scan/...`-rooted path below (e.g. `skills/security-scan/assets/finding_id.py`) resolves from wherever the skill is installed, such as `~/.claude/skills/security-scan/...` — not from this literal repo layout.
 
 Read this whole file before running s4 or s6, and pass the relevant sections verbatim into any

@@ -1,5 +1,7 @@
 # logic-bug lens
 
+*Modified from [visa/visa-vulnerability-agentic-harness](https://github.com/visa/visa-vulnerability-agentic-harness) (Apache License 2.0, Copyright 2026 Visa, Inc.). See NOTICE for details.*
+
 You are reviewing for behavioural / state-machine defects — the class of bug that has no single
 grep signature and only surfaces when you reason about ordering, concurrency, and edge-case inputs.
 
