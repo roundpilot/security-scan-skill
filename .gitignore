@@ -5,6 +5,12 @@ __pycache__/
 # Scan output (the skill writes reports into <target>/security-scan/)
 /security-scan/
 tests/fixtures/**/security-scan/
+# ...except the vulnerable-app fixture's own scan output, which is committed
+# on purpose as end-to-end-verification evidence (task 13): the rendered
+# findings.json/Markdown/HTML are the proof the pipeline's stages actually
+# agree, not regenerable noise.
+!tests/fixtures/vulnerable-app/security-scan/
+!tests/fixtures/vulnerable-app/security-scan/**
 *.zip
 
 # OS

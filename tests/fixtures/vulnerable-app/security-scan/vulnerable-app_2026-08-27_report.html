@@ -1,0 +1,429 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Security Scan Report — vulnerable-app</title>
+<style>
+  :root {
+    --bg: #0a0e1a;
+    --surface: #111827;
+    --surface2: #1a2236;
+    --border: #1e293b;
+    --text: #e2e8f0;
+    --text-muted: #94a3b8;
+    --critical: #ff3b5c;
+    --critical-bg: rgba(255,59,92,.08);
+    --high: #ff8c42;
+    --high-bg: rgba(255,140,66,.08);
+    --medium: #fbbf24;
+    --medium-bg: rgba(251,191,36,.08);
+    --low: #60a5fa;
+    --low-bg: rgba(96,165,250,.08);
+    --info: #a78bfa;
+    --info-bg: rgba(167,139,250,.08);
+    --accent: #06b6d4;
+    --positive: #34d399;
+    --chain: #e879f9;
+    --chain-bg: rgba(232,121,249,.06);
+    --radius: 12px;
+  }
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body { font-family:'Segoe UI',system-ui,-apple-system,sans-serif; background:var(--bg); color:var(--text); line-height:1.6; }
+  .container { max-width:1200px; margin:0 auto; padding:20px; }
+  .header { background:linear-gradient(135deg,#0f172a 0%,#1e1b4b 50%,#0f172a 100%); border:1px solid var(--border); border-radius:var(--radius); padding:40px; margin-bottom:24px; position:relative; overflow:hidden; }
+  .header::before { content:''; position:absolute; top:-50%; left:-50%; width:200%; height:200%; background:radial-gradient(circle at 30% 50%,rgba(6,182,212,.06) 0%,transparent 50%); pointer-events:none; }
+  .header h1 { font-size:2rem; font-weight:700; background:linear-gradient(135deg,#06b6d4,#a78bfa); -webkit-background-clip:text; -webkit-text-fill-color:transparent; margin-bottom:4px; }
+  .header .subtitle { color:var(--text-muted); font-size:.95rem; }
+  .header .meta { display:flex; gap:24px; margin-top:16px; flex-wrap:wrap; }
+  .header .meta-item { display:flex; align-items:center; gap:6px; font-size:.85rem; color:var(--text-muted); }
+  .header .meta-item .val { color:var(--text); font-weight:600; }
+  .stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:16px; margin-bottom:24px; }
+  .stat-card { background:var(--surface); border:1px solid var(--border); border-radius:var(--radius); padding:20px; text-align:center; transition:transform .2s,border-color .2s; }
+  .stat-card:hover { transform:translateY(-2px); border-color:var(--accent); }
+  .stat-card .stat-value { font-size:2rem; font-weight:700; }
+  .stat-card .stat-label { color:var(--text-muted); font-size:.8rem; text-transform:uppercase; letter-spacing:.05em; }
+  .stat-card.critical .stat-value { color:var(--critical); }
+  .stat-card.high .stat-value { color:var(--high); }
+  .stat-card.medium .stat-value { color:var(--medium); }
+  .stat-card.low .stat-value { color:var(--low); }
+  .stat-card.info .stat-value { color:var(--info); }
+  .stat-card.total .stat-value { color:var(--accent); }
+  .stat-card.chains .stat-value { color:var(--chain); }
+  .pipeline { background:var(--surface); border:1px solid var(--border); border-radius:var(--radius); padding:24px; margin-bottom:24px; }
+  .pipeline h2 { font-size:1.1rem; color:var(--accent); margin-bottom:16px; }
+  .pipeline-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(120px,1fr)); gap:8px; }
+  .pipeline-stage { background:var(--surface2); border-radius:8px; padding:12px; text-align:center; border:1px solid transparent; }
+  .pipeline-stage.done { border-color:var(--positive); }
+  .pipeline-stage .stage-id { font-size:.7rem; color:var(--text-muted); text-transform:uppercase; letter-spacing:.1em; }
+  .pipeline-stage .stage-name { font-size:.85rem; font-weight:600; margin:4px 0; }
+  .pipeline-stage .stage-result { font-size:.75rem; color:var(--positive); }
+  .section { margin-bottom:24px; }
+  .section-title { font-size:1.3rem; font-weight:700; margin-bottom:16px; padding-bottom:8px; border-bottom:2px solid var(--border); display:flex; align-items:center; gap:8px; }
+  .section-title .sev-dot { width:12px; height:12px; border-radius:50%; display:inline-block; }
+  .section-title .sev-dot.critical { background:var(--critical); }
+  .section-title .sev-dot.high { background:var(--high); }
+  .section-title .sev-dot.medium { background:var(--medium); }
+  .section-title .sev-dot.low { background:var(--low); }
+  .section-title .sev-dot.info { background:var(--info); }
+  .vuln-card { background:var(--surface); border:1px solid var(--border); border-radius:var(--radius); margin-bottom:12px; overflow:hidden; transition:border-color .2s; }
+  .vuln-card:hover { border-color:var(--accent); }
+  .vuln-card.critical { border-left:4px solid var(--critical); }
+  .vuln-card.high { border-left:4px solid var(--high); }
+  .vuln-card.medium { border-left:4px solid var(--medium); }
+  .vuln-card.low { border-left:4px solid var(--low); }
+  .vuln-card.info { border-left:4px solid var(--info); }
+  .vuln-header { padding:16px 20px; cursor:pointer; display:flex; justify-content:space-between; align-items:center; }
+  .vuln-header:hover { background:var(--surface2); }
+  .vuln-header-left { display:flex; align-items:center; gap:12px; flex:1; min-width:0; }
+  .vuln-id { font-weight:700; font-size:.85rem; white-space:nowrap; padding:2px 8px; border-radius:4px; }
+  .vuln-id.critical { background:var(--critical-bg); color:var(--critical); }
+  .vuln-id.high { background:var(--high-bg); color:var(--high); }
+  .vuln-id.medium { background:var(--medium-bg); color:var(--medium); }
+  .vuln-id.low { background:var(--low-bg); color:var(--low); }
+  .vuln-id.info { background:var(--info-bg); color:var(--info); }
+  .vuln-title { font-weight:600; font-size:.95rem; }
+  .vuln-meta { display:flex; gap:8px; align-items:center; flex-shrink:0; }
+  .badge { padding:2px 8px; border-radius:4px; font-size:.7rem; font-weight:600; text-transform:uppercase; letter-spacing:.05em; }
+  .badge-cwe { background:rgba(6,182,212,.15); color:var(--accent); }
+  .badge-conf { background:rgba(148,163,184,.15); color:var(--text-muted); }
+  .chevron { transition:transform .3s; color:var(--text-muted); font-size:1.2rem; }
+  .chevron.open { transform:rotate(180deg); }
+  .vuln-body { display:none; padding:0 20px 20px; }
+  .vuln-body.open { display:block; }
+  .vuln-detail { margin-bottom:16px; }
+  .vuln-detail-label { font-size:.75rem; text-transform:uppercase; letter-spacing:.08em; color:var(--text-muted); margin-bottom:4px; font-weight:600; }
+  .vuln-detail-content { font-size:.9rem; color:var(--text); }
+  .vuln-detail-content p { margin-bottom:8px; }
+  .callout-exploit { background:linear-gradient(135deg,rgba(255,59,92,.06) 0%,rgba(255,140,66,.04) 100%); border:1px solid rgba(255,59,92,.18); border-left:4px solid var(--critical); border-radius:var(--radius); padding:16px 20px; margin-bottom:16px; }
+  .callout-exploit .callout-header { display:flex; align-items:center; gap:8px; margin-bottom:8px; }
+  .callout-exploit .callout-icon { font-size:1rem; }
+  .callout-exploit .callout-title { font-size:.75rem; text-transform:uppercase; letter-spacing:.08em; color:var(--critical); font-weight:700; }
+  .callout-exploit .callout-body { font-size:.9rem; color:var(--text); line-height:1.7; }
+  .callout-recommend { background:linear-gradient(135deg,rgba(52,211,153,.06) 0%,rgba(6,182,212,.04) 100%); border:1px solid rgba(52,211,153,.18); border-left:4px solid var(--positive); border-radius:var(--radius); padding:16px 20px; margin-bottom:16px; }
+  .callout-recommend .callout-header { display:flex; align-items:center; gap:8px; margin-bottom:8px; }
+  .callout-recommend .callout-icon { font-size:1rem; }
+  .callout-recommend .callout-title { font-size:.75rem; text-transform:uppercase; letter-spacing:.08em; color:var(--positive); font-weight:700; }
+  .callout-recommend .callout-body { font-size:.9rem; color:var(--text); line-height:1.7; }
+  .code-block { background:#0d1117; border:1px solid #21262d; border-radius:8px; padding:16px; font-family:'Cascadia Code','Fira Code',monospace; font-size:.82rem; line-height:1.7; overflow-x:auto; white-space:pre-wrap; word-break:break-all; color:#c9d1d9; }
+  .vuln-location { display:inline-flex; align-items:center; gap:4px; background:var(--surface2); padding:2px 8px; border-radius:4px; font-size:.8rem; color:var(--accent); font-family:monospace; margin-top:4px; word-break:break-all; }
+  .vuln-grid { display:grid; grid-template-columns:1fr 1fr; gap:16px; }
+  @media (max-width:768px) { .vuln-grid { grid-template-columns:1fr; } }
+  .chain-card { background:var(--chain-bg); border:1px solid rgba(232,121,249,.2); border-radius:var(--radius); padding:20px; margin-bottom:12px; }
+  .chain-card h3 { color:var(--chain); font-size:1rem; margin-bottom:8px; display:flex; align-items:center; gap:8px; }
+  .chain-sev { padding:2px 8px; border-radius:4px; font-size:.7rem; font-weight:700; }
+  .chain-sev.critical { background:var(--critical-bg); color:var(--critical); }
+  .chain-sev.high { background:var(--high-bg); color:var(--high); }
+  .chain-flow { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin:12px 0; padding:12px; background:rgba(0,0,0,.2); border-radius:8px; }
+  .chain-step { background:var(--surface2); padding:4px 10px; border-radius:6px; font-size:.82rem; font-weight:600; color:var(--text); border:1px solid var(--border); }
+  .chain-arrow { color:var(--chain); font-weight:700; }
+  .chain-desc { font-size:.88rem; color:var(--text-muted); }
+  .positive-card { background:rgba(52,211,153,.05); border:1px solid rgba(52,211,153,.2); border-radius:var(--radius); padding:16px; margin-bottom:8px; }
+  .positive-card h4 { color:var(--positive); font-size:.9rem; margin-bottom:4px; }
+  .positive-card p { color:var(--text-muted); font-size:.85rem; }
+  .footer { text-align:center; padding:24px; color:var(--text-muted); font-size:.8rem; border-top:1px solid var(--border); margin-top:32px; }
+  .expand-all { background:var(--surface2); color:var(--accent); border:1px solid var(--border); padding:6px 16px; border-radius:6px; cursor:pointer; font-size:.85rem; margin-bottom:16px; }
+  .expand-all:hover { background:var(--accent); color:var(--bg); }
+</style>
+</head>
+<body>
+<div class="container">
+
+<div class="header">
+  <h1>Security Scan Report</h1>
+  <div class="subtitle">vulnerable-app — Fixture Flask service with four planted defects, used to exercise the security-scan pipeline end-to-end</div>
+  <div class="meta">
+    <div class="meta-item">Target: <span class="val">C:/Projects/AI/security-scan/tests/fixtures/vulnerable-app</span></div>
+    <div class="meta-item">Date: <span class="val">2026-08-27</span></div>
+    <div class="meta-item">Engine: <span class="val">Claude Code Security Scan</span></div>
+    <div class="meta-item">Files: <span class="val">5</span></div>
+    <div class="meta-item">Stack: <span class="val">python, flask, sqlite3</span></div>
+    <div class="meta-item">Run: <span class="val">2 of 2 (1 prior run)</span></div>
+  </div>
+</div>
+
+<div class="stats">
+  <div class="stat-card total"><div class="stat-value">4</div><div class="stat-label">Total Findings</div></div>
+  <div class="stat-card critical"><div class="stat-value">0</div><div class="stat-label">Critical</div></div>
+  <div class="stat-card high"><div class="stat-value">2</div><div class="stat-label">High</div></div>
+  <div class="stat-card medium"><div class="stat-value">2</div><div class="stat-label">Medium</div></div>
+  <div class="stat-card low"><div class="stat-value">0</div><div class="stat-label">Low</div></div>
+  <div class="stat-card chains"><div class="stat-value">2</div><div class="stat-label">Exploit Chains</div></div>
+</div>
+
+<div class="pipeline">
+  <h2>Pipeline Execution</h2>
+  <div class="pipeline-grid">
+    <div class="pipeline-stage done"><div class="stage-id">S1</div><div class="stage-name">Survey</div><div class="stage-result">5 files</div></div>
+    <div class="pipeline-stage done"><div class="stage-id">S2</div><div class="stage-name">Threat Model</div><div class="stage-result">STRIDE</div></div>
+    <div class="pipeline-stage done"><div class="stage-id">S3</div><div class="stage-name">Decompose</div><div class="stage-result">1 chunk (confirmatory)</div></div>
+    <div class="pipeline-stage done"><div class="stage-id">S4</div><div class="stage-name">Deep Dive</div><div class="stage-result">4 raw</div></div>
+    <div class="pipeline-stage done"><div class="stage-id">S5</div><div class="stage-name">Pre-filter</div><div class="stage-result">4 kept, 4 carried</div></div>
+    <div class="pipeline-stage done"><div class="stage-id">S6</div><div class="stage-name">Verify</div><div class="stage-result">skipped (all carried)</div></div>
+    <div class="pipeline-stage done"><div class="stage-id">S7</div><div class="stage-name">Dedup</div><div class="stage-result">→ 4</div></div>
+    <div class="pipeline-stage done"><div class="stage-id">S8</div><div class="stage-name">Chain</div><div class="stage-result">2 chains</div></div>
+    <div class="pipeline-stage done"><div class="stage-id">S9</div><div class="stage-name">Report</div><div class="stage-result">HTML</div></div>
+  </div>
+</div>
+
+<button class="expand-all" onclick="toggleAll()">Expand / Collapse All</button>
+
+<div class="section">
+  <div class="section-title"><span class="sev-dot high"></span> High Findings (2)</div>
+
+  <div class="vuln-card high">
+    <div class="vuln-header" onclick="toggle(this)">
+      <div class="vuln-header-left">
+        <span class="vuln-id high">bf10d8ad508e62ba</span>
+        <span class="vuln-title">Unauthenticated SQL injection in username search <em>(carried, first seen run 1)</em></span>
+      </div>
+      <div class="vuln-meta">
+        <span class="badge badge-cwe">CWE-89</span>
+        <span class="badge badge-conf">CVSS 7.5</span>
+        <span class="chevron">&#9660;</span>
+      </div>
+    </div>
+    <div class="vuln-body">
+      <div class="vuln-detail">
+        <div class="vuln-detail-label">Description</div>
+        <div class="vuln-detail-content"><p>GET /search reads request.args.get('q') at routes.py:27 with no validation, then at routes.py:31 builds a SQL string with an f-string embedding that value verbatim inside a LIKE '%...%' clause, executed unmodified via conn.execute(sql) at routes.py:32. Nothing between the read and the execute call validates, escapes, or parameterises the value.</p></div>
+      </div>
+      <div class="vuln-detail">
+        <div class="vuln-detail-label">Vulnerable Code</div>
+        <div class="code-block">sql = f"SELECT id, username, email FROM users WHERE username LIKE '%{query}%'"
+rows = conn.execute(sql).fetchall()</div>
+        <div class="vuln-location">app/routes.py:27-32</div>
+      </div>
+      <div class="vuln-grid">
+        <div class="callout-exploit">
+          <div class="callout-header"><span class="callout-icon">!</span><span class="callout-title">Exploit Scenario</span></div>
+          <div class="callout-body">Send GET /search?q=x' UNION SELECT username, password_hash, NULL FROM users-- to close the LIKE clause and append a UNION SELECT that returns every username and password_hash in place of the intended id/username/email columns.</div>
+        </div>
+        <div class="callout-recommend">
+          <div class="callout-header"><span class="callout-icon">+</span><span class="callout-title">Recommendation</span></div>
+          <div class="callout-body">Replace the f-string at app/routes.py:31 with a parameterised query, mirroring the binding already used correctly in get_account() at routes.py:52-54.</div>
+        </div>
+      </div>
+      <div class="vuln-detail">
+        <div class="vuln-detail-label">Data Flow</div>
+        <div class="vuln-detail-content"><strong>Source:</strong> app/routes.py:27<br><strong>Sink:</strong> app/routes.py:31</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="vuln-card high">
+    <div class="vuln-header" onclick="toggle(this)">
+      <div class="vuln-header-left">
+        <span class="vuln-id high">6ad6b64dcdc0379a</span>
+        <span class="vuln-title">Unauthenticated path traversal in file download <em>(carried, first seen run 1)</em></span>
+      </div>
+      <div class="vuln-meta">
+        <span class="badge badge-cwe">CWE-22</span>
+        <span class="badge badge-conf">CVSS 7.5</span>
+        <span class="chevron">&#9660;</span>
+      </div>
+    </div>
+    <div class="vuln-body">
+      <div class="vuln-detail">
+        <div class="vuln-detail-label">Description</div>
+        <div class="vuln-detail-content"><p>GET /download reads request.args.get('file') at files.py:18 with only an empty-value check, joins it onto UPLOAD_DIR at files.py:22 with os.path.join (which discards UPLOAD_DIR outright if filename is itself an absolute/rooted path), and passes the result straight to send_file() at files.py:27. No containment check ever confirms the resolved path is still inside UPLOAD_DIR.</p></div>
+      </div>
+      <div class="vuln-detail">
+        <div class="vuln-detail-label">Vulnerable Code</div>
+        <div class="code-block">filename = request.args.get("file")
+if not filename:
+    abort(400)
+
+path = os.path.join(UPLOAD_DIR, filename)
+
+if not os.path.isfile(path):
+    abort(404)
+
+return send_file(path)</div>
+        <div class="vuln-location">app/files.py:18-27</div>
+      </div>
+      <div class="vuln-grid">
+        <div class="callout-exploit">
+          <div class="callout-header"><span class="callout-icon">!</span><span class="callout-title">Exploit Scenario</span></div>
+          <div class="callout-body">Send GET /download?file=../../app/config.py so os.path.join(UPLOAD_DIR, '../../app/config.py') resolves back to the application's own app/config.py, returning its full source -- including the hardcoded ACME_PAYMENTS_API_KEY -- in the HTTP response body.</div>
+        </div>
+        <div class="callout-recommend">
+          <div class="callout-header"><span class="callout-icon">+</span><span class="callout-title">Recommendation</span></div>
+          <div class="callout-body">Resolve path with os.path.realpath and reject the request unless it stays under os.path.realpath(UPLOAD_DIR); additionally reject filenames containing a path separator via werkzeug.utils.secure_filename().</div>
+        </div>
+      </div>
+      <div class="vuln-detail">
+        <div class="vuln-detail-label">Data Flow</div>
+        <div class="vuln-detail-content"><strong>Source:</strong> app/files.py:18<br><strong>Sink:</strong> app/files.py:22</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="section">
+  <div class="section-title"><span class="sev-dot medium"></span> Medium Findings (2)</div>
+
+  <div class="vuln-card medium">
+    <div class="vuln-header" onclick="toggle(this)">
+      <div class="vuln-header-left">
+        <span class="vuln-id medium">9c121d305522f217</span>
+        <span class="vuln-title">Hardcoded third-party API key in source <em>(carried, first seen run 1)</em></span>
+      </div>
+      <div class="vuln-meta">
+        <span class="badge badge-cwe">CWE-798</span>
+        <span class="badge badge-conf">CVSS 6.4</span>
+        <span class="chevron">&#9660;</span>
+      </div>
+    </div>
+    <div class="vuln-body">
+      <div class="vuln-detail">
+        <div class="vuln-detail-label">Description</div>
+        <div class="vuln-detail-content"><p>config.py:15 assigns ACME_PAYMENTS_API_KEY a live-looking literal value directly in source. app/routes.py imports it and uses it verbatim to build a Bearer Authorization header at routes.py:19, so anyone with read access to this repository can extract and reuse this credential against Acme's API without needing to compromise the running application at all.</p></div>
+      </div>
+      <div class="vuln-detail">
+        <div class="vuln-detail-label">Vulnerable Code</div>
+        <div class="code-block">ACME_PAYMENTS_API_KEY = "acme_live_4f9c2b8e1a6d4f0b9c3e7a2d5f8b1c4e9f2b8e1a"</div>
+        <div class="vuln-location">app/config.py:15</div>
+      </div>
+      <div class="vuln-grid">
+        <div class="callout-exploit">
+          <div class="callout-header"><span class="callout-icon">!</span><span class="callout-title">Exploit Scenario</span></div>
+          <div class="callout-body">Clone the repository (or inspect a leaked build artifact) and read the literal string at app/config.py:15; use it directly as a Bearer token against Acme's API.</div>
+        </div>
+        <div class="callout-recommend">
+          <div class="callout-header"><span class="callout-icon">+</span><span class="callout-title">Recommendation</span></div>
+          <div class="callout-body">Load ACME_PAYMENTS_API_KEY from an environment variable or secrets manager the same way SECRET_KEY already is, and rotate the exposed key from the Acme dashboard.</div>
+        </div>
+      </div>
+      <div class="vuln-detail">
+        <div class="vuln-detail-label">Data Flow</div>
+        <div class="vuln-detail-content"><strong>Source:</strong> app/config.py:15<br><strong>Sink:</strong> app/config.py:15 (context-free)</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="vuln-card medium">
+    <div class="vuln-header" onclick="toggle(this)">
+      <div class="vuln-header-left">
+        <span class="vuln-id medium">2f50aa3ed56c9000</span>
+        <span class="vuln-title">Passwords stored with unsalted MD5 <em>(carried, first seen run 1)</em></span>
+      </div>
+      <div class="vuln-meta">
+        <span class="badge badge-cwe">CWE-327</span>
+        <span class="badge badge-conf">CVSS 5.9</span>
+        <span class="chevron">&#9660;</span>
+      </div>
+    </div>
+    <div class="vuln-body">
+      <div class="vuln-detail">
+        <div class="vuln-detail-label">Description</div>
+        <div class="vuln-detail-content"><p>Every password submitted to POST /register (auth.py:26) or POST /login (auth.py:50) is hashed by _hash_password at auth.py:18, which computes hashlib.md5(password.encode('utf-8')).hexdigest() with no per-user salt and no iteration/work factor. Also seen at app/auth.py:30 and app/auth.py:60.</p></div>
+      </div>
+      <div class="vuln-detail">
+        <div class="vuln-detail-label">Vulnerable Code</div>
+        <div class="code-block">def _hash_password(password):
+    return hashlib.md5(password.encode("utf-8")).hexdigest()</div>
+        <div class="vuln-location">app/auth.py:12-18</div>
+      </div>
+      <div class="vuln-grid">
+        <div class="callout-exploit">
+          <div class="callout-header"><span class="callout-icon">!</span><span class="callout-title">Exploit Scenario</span></div>
+          <div class="callout-body">Obtain the users table contents (e.g. via the /search SQL injection above), then run the dumped password_hash values through an off-the-shelf MD5 rainbow-table lookup or GPU cracker (hashcat -m 0) to recover the original plaintext passwords in bulk.</div>
+        </div>
+        <div class="callout-recommend">
+          <div class="callout-header"><span class="callout-icon">+</span><span class="callout-title">Recommendation</span></div>
+          <div class="callout-body">Replace hashlib.md5 at app/auth.py:18 with a salted, slow KDF such as bcrypt or Argon2, and re-hash existing users' passwords on their next successful login.</div>
+        </div>
+      </div>
+      <div class="vuln-detail">
+        <div class="vuln-detail-label">Data Flow</div>
+        <div class="vuln-detail-content"><strong>Source:</strong> app/auth.py:26<br><strong>Sink:</strong> app/auth.py:18</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="section">
+  <div class="section-title" style="color:var(--chain);">Exploit Chains (2)</div>
+
+  <div class="chain-card">
+    <h3><span class="chain-sev critical">CRITICAL</span> Chain a8354f591c6202cb: Unauthenticated SQLi dumps password hashes crackable via weak MD5</h3>
+    <div class="chain-flow">
+      <span class="chain-step">bf10d8ad508e62ba SQL injection in /search</span>
+      <span class="chain-arrow">&rarr;</span>
+      <span class="chain-step">2f50aa3ed56c9000 Weak MD5 hashing</span>
+    </div>
+    <div class="chain-desc">An unauthenticated attacker dumps every username and MD5 password hash via the /search injection, then cracks them in bulk with a commodity GPU or rainbow table because they were never salted, recovering plaintext passwords for every account and logging in as any of them via POST /login.</div>
+  </div>
+
+  <div class="chain-card">
+    <h3><span class="chain-sev high">HIGH</span> Chain 32b2ed53566cc009: Path traversal discloses hardcoded third-party API key</h3>
+    <div class="chain-flow">
+      <span class="chain-step">6ad6b64dcdc0379a Path traversal in /download</span>
+      <span class="chain-arrow">&rarr;</span>
+      <span class="chain-step">9c121d305522f217 Hardcoded API key</span>
+    </div>
+    <div class="chain-desc">An unauthenticated attacker reads the application's own app/config.py via the /download traversal, disclosing the hardcoded ACME_PAYMENTS_API_KEY in one request instead of needing separate repository access.</div>
+  </div>
+</div>
+
+<div class="section">
+  <div class="section-title" style="color:var(--positive);">Positive Security Controls (2)</div>
+
+  <div class="positive-card">
+    <h4>Parameterised account lookup</h4>
+    <p>GET /account (app/routes.py:52) binds the username query parameter as a genuine SQL parameter rather than interpolating it, correctly resisting the same injection technique that succeeds against the adjacent /search route.</p>
+  </div>
+
+  <div class="positive-card">
+    <h4>Parameterised writes and lookups in auth.py</h4>
+    <p>Both the INSERT in register() (app/auth.py:34-37) and the SELECT in login() (app/auth.py:54-56) bind parameters rather than building SQL strings by hand, so the weak-hashing defect in this file is not compounded by a second, independent injection point.</p>
+  </div>
+</div>
+
+<div class="section">
+  <div class="section-title" style="color:var(--accent);">Since Last Run</div>
+  <div class="positive-card" style="border-color:rgba(6,182,212,.3); background:rgba(6,182,212,.05);">
+    <h4 style="color:var(--accent);">New this run: none</h4>
+    <p>No new findings were drafted this run.</p>
+  </div>
+  <div class="positive-card" style="border-color:rgba(6,182,212,.3); background:rgba(6,182,212,.05);">
+    <h4 style="color:var(--accent);">Carried from a prior run: 4</h4>
+    <p>bf10d8ad508e62ba, 6ad6b64dcdc0379a, 9c121d305522f217, 2f50aa3ed56c9000 — all first seen in run 1, all still present and unchanged.</p>
+  </div>
+  <div class="positive-card" style="border-color:rgba(6,182,212,.3); background:rgba(6,182,212,.05);">
+    <h4 style="color:var(--accent);">Apparently fixed (no longer detected): none</h4>
+    <p>Every id known-confirmed going into this run is still present, and coverage shows 5/5 files examined with nothing dropped for time/budget — so this "none" reflects an actual clean comparison, not a run that didn't look.</p>
+  </div>
+</div>
+
+<div class="footer">
+  <p>Security Audit — Generated 2026-08-27 — Run 2 of 2 — All findings are <strong>triage candidates, not confirmed vulnerabilities</strong></p>
+  <p>Engine: Claude Code Security Scan • 4 raw &rarr; 4 verified unique findings (all carried from run 1)</p>
+</div>
+
+</div>
+
+<script>
+function toggle(header) {
+  const body = header.nextElementSibling;
+  const chevron = header.querySelector('.chevron');
+  body.classList.toggle('open');
+  chevron.classList.toggle('open');
+}
+
+function toggleAll() {
+  const bodies = document.querySelectorAll('.vuln-body');
+  const anyOpen = Array.from(bodies).some(b => b.classList.contains('open'));
+  bodies.forEach(b => {
+    if (anyOpen) b.classList.remove('open');
+    else b.classList.add('open');
+  });
+  document.querySelectorAll('.chevron').forEach(c => {
+    if (anyOpen) c.classList.remove('open');
+    else c.classList.add('open');
+  });
+}
+</script>
+</body>
+</html>
