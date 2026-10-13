@@ -316,43 +316,66 @@ class TestSchema11(unittest.TestCase):
         doc = load_valid()
         doc["schema_version"] = "1.0"
         code, out = validate_doc(doc)
-        self.assertEqual(code, 1)
+        self.assertEqual(code, 1, out)
         self.assertIn("unknown schema_version", out)
 
     def test_missing_apparently_fixed_rejected(self):
         doc = load_valid()
         del doc["run"]["apparently_fixed"]
         code, out = validate_doc(doc)
-        self.assertEqual(code, 1)
+        self.assertEqual(code, 1, out)
         self.assertIn("apparently_fixed", out)
 
     def test_bad_sha_in_cited_file_hashes_rejected(self):
         doc = load_valid()
         doc["findings"][0]["cited_file_hashes"][0]["sha256"] = "nothex"
         code, out = validate_doc(doc)
-        self.assertEqual(code, 1)
+        self.assertEqual(code, 1, out)
         self.assertIn("does not match pattern", out)
 
     def test_cited_file_hashes_must_include_file(self):
         doc = load_valid()
         doc["findings"][0]["cited_file_hashes"] = [{"path": "other.py", "sha256": "0" * 64}]
         code, out = validate_doc(doc)
-        self.assertEqual(code, 1)
+        self.assertEqual(code, 1, out)
         self.assertIn("does not include file", out)
 
     def test_empty_cited_file_hashes_rejected(self):
         doc = load_valid()
         doc["findings"][0]["cited_file_hashes"] = []
         code, out = validate_doc(doc)
-        self.assertEqual(code, 1)
+        self.assertEqual(code, 1, out)
         self.assertIn("does not include file", out)
 
     def test_missing_s10_skipped_rejected(self):
         doc = load_valid()
         del doc["coverage"]["stage_counts"]["s10_skipped_unchanged"]
         code, out = validate_doc(doc)
-        self.assertEqual(code, 1)
+        self.assertEqual(code, 1, out)
         self.assertIn("s10_skipped_unchanged", out)
+
+    def test_cited_file_hashes_malformed_never_raises(self):
+        # Pins each isinstance guard in the cited_file_hashes cross-check: none may raise.
+        mutations = {
+            "cited_null": lambda doc: doc["findings"][0].__setitem__("cited_file_hashes", None),
+            "cited_str": lambda doc: doc["findings"][0].__setitem__("cited_file_hashes", "s"),
+            "cited_int": lambda doc: doc["findings"][0].__setitem__("cited_file_hashes", 5),
+            "cited_dict": lambda doc: doc["findings"][0].__setitem__("cited_file_hashes", {}),
+            "entry_int": lambda doc: doc["findings"][0].__setitem__("cited_file_hashes", [5]),
+            "entry_null": lambda doc: doc["findings"][0].__setitem__("cited_file_hashes", [None]),
+            "entry_without_path": lambda doc: doc["findings"][0].__setitem__(
+                "cited_file_hashes", [{"sha256": "0" * 64}]
+            ),
+            "file_deleted": lambda doc: doc["findings"][0].__delitem__("file"),
+            "finding_is_str": lambda doc: doc["findings"].__setitem__(0, "str"),
+        }
+        for name, mutate in mutations.items():
+            with self.subTest(mutation=name):
+                doc = load_valid()
+                mutate(doc)
+                code, out = validate_doc(doc)
+                self.assertEqual(code, 1, out)
+                self.assertNotIn("Traceback", out)
 
 
 if __name__ == "__main__":
