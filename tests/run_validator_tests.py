@@ -311,5 +311,49 @@ class TestCrossChecks(unittest.TestCase):
         self.assertIn("own id", out)
 
 
+class TestSchema11(unittest.TestCase):
+    def test_schema_version_1_0_rejected(self):
+        doc = load_valid()
+        doc["schema_version"] = "1.0"
+        code, out = validate_doc(doc)
+        self.assertEqual(code, 1)
+        self.assertIn("unknown schema_version", out)
+
+    def test_missing_apparently_fixed_rejected(self):
+        doc = load_valid()
+        del doc["run"]["apparently_fixed"]
+        code, out = validate_doc(doc)
+        self.assertEqual(code, 1)
+        self.assertIn("apparently_fixed", out)
+
+    def test_bad_sha_in_cited_file_hashes_rejected(self):
+        doc = load_valid()
+        doc["findings"][0]["cited_file_hashes"][0]["sha256"] = "nothex"
+        code, out = validate_doc(doc)
+        self.assertEqual(code, 1)
+        self.assertIn("does not match pattern", out)
+
+    def test_cited_file_hashes_must_include_file(self):
+        doc = load_valid()
+        doc["findings"][0]["cited_file_hashes"] = [{"path": "other.py", "sha256": "0" * 64}]
+        code, out = validate_doc(doc)
+        self.assertEqual(code, 1)
+        self.assertIn("does not include file", out)
+
+    def test_empty_cited_file_hashes_rejected(self):
+        doc = load_valid()
+        doc["findings"][0]["cited_file_hashes"] = []
+        code, out = validate_doc(doc)
+        self.assertEqual(code, 1)
+        self.assertIn("does not include file", out)
+
+    def test_missing_s10_skipped_rejected(self):
+        doc = load_valid()
+        del doc["coverage"]["stage_counts"]["s10_skipped_unchanged"]
+        code, out = validate_doc(doc)
+        self.assertEqual(code, 1)
+        self.assertIn("s10_skipped_unchanged", out)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,5 +1,5 @@
 {
-  "schema_version": "1.0",
+  "schema_version": "1.1",
   "run": {
     "id": "demo-a1b2c3d4-run-1",
     "n": 1,
@@ -11,7 +11,8 @@
     "file_count": 42,
     "tech_stack": ["python", "flask"],
     "mode": "additive",
-    "prior_runs": []
+    "prior_runs": [],
+    "apparently_fixed": []
   },
   "findings": [
     {
@@ -23,6 +24,7 @@
       "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",
       "confidence": {"score": 0.9, "reason": "Traced request param to raw cursor.execute with no intervening validation."},
       "file": "app/routes.py",
+      "cited_file_hashes": [{"path": "app/routes.py", "sha256": "f67826701212aab477be0634a23fdcd7ffdfe748b8ce35eb27b8f690d334c732"}],
       "line_start": 40,
       "line_end": 42,
       "source_ref": "app/routes.py:38",
@@ -84,6 +86,6 @@
     "files_in_scope": 42,
     "files_examined": 42,
     "truncation_notes": [],
-    "stage_counts": {"raw": 2, "filtered": 1, "verified": 1, "deduped": 1}
+    "stage_counts": {"raw": 2, "filtered": 1, "verified": 1, "deduped": 1, "s10_skipped_unchanged": 0}
   }
 }

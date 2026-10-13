@@ -138,6 +138,15 @@ def cross_checks(doc, errs):
             errs.append(("/rejected/%d/duplicate_of" % index,
                          "must reference an existing finding id, got %r" % target))
 
+    for index, item in enumerate(findings):
+        if not isinstance(item, dict) or not isinstance(item.get("file"), str):
+            continue
+        hashes = item.get("cited_file_hashes")
+        if not isinstance(hashes, list) or not any(
+                isinstance(h, dict) and h.get("path") == item["file"] for h in hashes):
+            errs.append(("/findings/%d/cited_file_hashes" % index,
+                         "cited_file_hashes does not include file %r" % item["file"]))
+
     coverage = doc.get("coverage")
     if isinstance(coverage, dict):
         planned = coverage.get("chunks_planned")
