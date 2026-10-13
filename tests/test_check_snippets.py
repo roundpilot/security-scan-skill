@@ -59,6 +59,10 @@ def _numbers(text):
     return [int(m.group(1)) for m in map(NUMBERED.match, text.splitlines()) if m]
 
 
+def _headings(text):
+    return [l for l in text.splitlines() if l.startswith("### ")]
+
+
 class TestCheckSnippets(unittest.TestCase):
     def test_existing_checks_still_pass_on_fixture(self):
         for findings in RUNS:
@@ -71,7 +75,7 @@ class TestCheckSnippets(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             _write(d, "app.py", _lines(10))
             out = mod.windows_for_finding({"source_ref": "app.py:5"}, d)
-        self.assertEqual(out.splitlines()[0], "### app.py:5")
+        self.assertEqual(out.splitlines()[0], "### app.py:1-10")
         self.assertIn("    5| line 5", out.splitlines())
 
     def test_window_clamps_at_file_bounds(self):
@@ -79,17 +83,23 @@ class TestCheckSnippets(unittest.TestCase):
             _write(d, "app.py", _lines(10))
             out = mod.windows_for_finding({"source_ref": "app.py:1", "sink_ref": "app.py:10"}, d, radius=3)
         first, last = out.split("\n\n")
-        self.assertEqual(first, "### app.py:1\n    1| line 1\n    2| line 2\n    3| line 3\n    4| line 4")
-        self.assertEqual(last, "### app.py:10\n    7| line 7\n    8| line 8\n    9| line 9\n   10| line 10")
+        self.assertEqual(first, "### app.py:1-4\n    1| line 1\n    2| line 2\n    3| line 3\n    4| line 4")
+        self.assertEqual(last, "### app.py:7-10\n    7| line 7\n    8| line 8\n    9| line 9\n   10| line 10")
 
     def test_windows_dedupes_identical_refs(self):
         same = {"file": "app.py", "line_start": 5, "source_ref": "app.py:5", "sink_ref": "app.py:5"}
-        distinct = {"file": "app.py", "line_start": 2, "source_ref": "app.py:5", "sink_ref": "app.py:8"}
+        # far apart at radius 2, so nothing merges and each of the three sources must add its own block
+        apart = {"file": "app.py", "line_start": 50, "source_ref": "app.py:10", "sink_ref": "app.py:30"}
+        # the same line number in two files is two refs, not one
+        cross = {"source_ref": "a.py:5", "sink_ref": "b.py:5"}
         with tempfile.TemporaryDirectory() as d:
-            _write(d, "app.py", _lines(10))
-            headings = [[l for l in mod.windows_for_finding(f, d).splitlines() if l.startswith("### ")]
-                        for f in (same, distinct)]
-        self.assertEqual(headings, [["### app.py:5"], ["### app.py:5", "### app.py:8", "### app.py:2"]])
+            _write(d, "app.py", _lines(100))
+            _write(d, "a.py", _lines(10))
+            _write(d, "b.py", _lines(10))
+            found = [_headings(mod.windows_for_finding(f, d, radius=2)) for f in (same, apart, cross)]
+        self.assertEqual(found, [["### app.py:3-7"],
+                                 ["### app.py:8-12", "### app.py:28-32", "### app.py:48-52"],
+                                 ["### a.py:3-7", "### b.py:3-7"]])
 
     def test_windows_flag_does_not_change_exit_code(self):
         with tempfile.TemporaryDirectory() as d:
@@ -107,18 +117,50 @@ class TestCheckSnippets(unittest.TestCase):
         self.assertEqual(clean.returncode, 0, clean.stderr)
 
 
+class TestMergedWindows(unittest.TestCase):
+    """Windows in one file that overlap or touch print once, as a single range."""
+
+    def test_overlapping_refs_merge_into_one_window(self):
+        with tempfile.TemporaryDirectory() as d:
+            _write(d, "app.py", _lines(60))
+            out = mod.windows_for_finding({"source_ref": "app.py:27", "sink_ref": "app.py:31"}, d)
+        self.assertEqual(_headings(out), ["### app.py:1-60"])
+        self.assertNotIn("\n\n", out)
+        self.assertEqual(_numbers(out), list(range(1, 61)))  # every line once, none repeated
+
+    def test_distant_refs_stay_separate(self):
+        with tempfile.TemporaryDirectory() as d:
+            _write(d, "app.py", _lines(200))
+            # the later line is cited first, so the blocks must still come out in file order
+            out = mod.windows_for_finding({"source_ref": "app.py:150", "sink_ref": "app.py:5"}, d)
+        self.assertEqual(_headings(out), ["### app.py:1-35", "### app.py:120-180"])
+        self.assertEqual(len(out.split("\n\n")), 2)
+        self.assertEqual(_numbers(out), list(range(1, 36)) + list(range(120, 181)))
+
+    def test_touching_windows_merge_but_a_gap_keeps_them_apart(self):
+        def headings(first, second):
+            finding = {"source_ref": "app.py:%d" % first, "sink_ref": "app.py:%d" % second}
+            return _headings(mod.windows_for_finding(finding, d, radius=2))
+
+        with tempfile.TemporaryDirectory() as d:
+            _write(d, "app.py", _lines(40))
+            touching = headings(10, 15)  # 8-12 then 13-17: no line between them
+            gapped = headings(10, 16)  # 8-12 then 14-18: line 13 sits between them
+        self.assertEqual(touching, ["### app.py:8-17"])
+        self.assertEqual(gapped, ["### app.py:8-12", "### app.py:14-18"])
+
+
 class TestWindowsRobustness(unittest.TestCase):
-    """Behaviour --windows adds beyond the pinned five: it prints file contents named by findings.json."""
+    """Behaviour added beyond the brief: --windows prints file contents named by findings.json, and sources need not be UTF-8."""
 
     def test_refs_that_cannot_be_read_are_skipped(self):
         with tempfile.TemporaryDirectory() as d:
             repo = os.path.join(d, "repo")
             os.mkdir(repo)
             _write(repo, "app.py", _lines(10))
-            _write(repo, "legacy.c", b"int a;\n/* caf" + bytes([0xE9]) + b" */\n")  # not UTF-8
             _write(d, "secret.txt", b"TOP-SECRET\n")  # exists, so only the containment check can reject it
             refs = ["missing.py:3", "app.py:99", "app.py:0", "app.py:x", "app.py", None, 7,
-                    "legacy.c:2", "app" + chr(0) + ".py:3",
+                    "app" + chr(0) + ".py:3",
                     "../secret.txt:1", os.path.join(d, "secret.txt") + ":1"]
             if os.name == "nt":
                 refs.append(UNC + ":1")
@@ -130,8 +172,21 @@ class TestWindowsRobustness(unittest.TestCase):
                     self.assertEqual(mod.windows_for_finding(case, repo), "")
             # a bad ref costs only its own block
             out = mod.windows_for_finding({"source_ref": "../secret.txt:1", "sink_ref": "app.py:5"}, repo)
-            self.assertEqual(out.splitlines()[0], "### app.py:5")
+            self.assertEqual(out.splitlines()[0], "### app.py:1-10")
             self.assertNotIn("TOP-SECRET", out)
+
+    def test_non_utf8_source_does_not_traceback(self):
+        with tempfile.TemporaryDirectory() as d:
+            _write(d, "legacy.c", b"int a;\n/* caf" + bytes([0xE9]) + b" */\nint b;\n")  # Latin-1, not UTF-8
+            doc = _doc(d, [_finding(file="legacy.c", line_start=3, line_end=3, code_snippet="int b;",
+                                    source_ref="legacy.c:2", sink_ref="legacy.c:3")])
+            plain = _run([doc, d])
+            windows = _run([doc, d, "--windows"])
+        for proc in (plain, windows):
+            self.assertNotIn("Traceback", proc.stdout + proc.stderr)
+            self.assertIn(proc.returncode, (0, 1))
+            self.assertTrue(proc.stdout.startswith("OK:"), proc.stdout)  # the cited lines are intact: a clean pass
+        self.assertIn("    3| int b;", windows.stdout.splitlines())
 
     def test_cli_windows_prints_id_header_and_blocks_in_utf8(self):
         text = "# %s %s %s" % (chr(0x142), chr(0x2192), chr(0x4E2D))  # l-stroke, arrow, CJK: none fit in cp1252
@@ -143,7 +198,7 @@ class TestWindowsRobustness(unittest.TestCase):
             proc = _run([doc, d, "--windows"], env=narrow)
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(proc.stdout.splitlines()[1:],
-                         ["", "## f1", "### u.py:2", "    1| x = 1", "    2| " + text])
+                         ["", "## f1", "### u.py:1-2", "    1| x = 1", "    2| " + text])
 
     def test_cli_radius_argument_default_explicit_and_invalid(self):
         with tempfile.TemporaryDirectory() as d:

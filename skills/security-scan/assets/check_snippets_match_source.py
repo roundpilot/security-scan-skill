@@ -16,7 +16,8 @@ Exit:  0 clean | 1 with one line per violation (finding id, field, and what
        was wrong) | 2 on execution error.
 
 --windows [N] changes no exit code: after the check output it prints, per
-finding, `## <id>` and N (default 30) lines either side of each distinct cited line.
+finding, `## <id>` and the lines within N (default 30) of each cited line as
+`### <path>:<first>-<last>` blocks, windows in one file that overlap or touch merged.
 
 Standard library only.
 """
@@ -26,6 +27,12 @@ import sys
 
 DEFAULT_RADIUS = 30
 USAGE = "usage: check_snippets_match_source.py <findings.json> <target-repo-root> [--windows [N]]"
+
+
+def _read_source(path):
+    """Return the text of a source file; bytes that are not UTF-8 become U+FFFD instead of raising."""
+    with open(path, "rb") as fh:
+        return fh.read().decode("utf-8", errors="replace")
 
 
 def _normalised_lines(text):
@@ -99,8 +106,7 @@ def _check_ref(fid, field, ref, target_root, problems):
     if not os.path.isfile(ref_abs):
         problems.append("%s: %s: cited file %r does not exist under target root" % (fid, field, ref_path))
         return
-    with open(ref_abs, encoding="utf-8") as fh:
-        line_count = len(fh.read().splitlines())
+    line_count = len(_read_source(ref_abs).splitlines())
     if ref_line < 1 or ref_line > line_count:
         problems.append(
             "%s: %s: line %d does not exist in %r (%d lines)"
@@ -120,8 +126,7 @@ def check_finding(finding, target_root, problems):
         problems.append("%s: file: %r does not exist under target root" % (fid, file_rel))
         return
 
-    with open(file_abs, encoding="utf-8") as fh:
-        source_text = fh.read()
+    source_text = _read_source(file_abs)
     source_line_count = len(source_text.splitlines())
     source_kept = _normalised_lines(source_text)
 
@@ -179,8 +184,7 @@ def _read_lines(target_root, rel):
         full = _real_under(target_root, rel)
         if full is None or not os.path.isfile(full):
             return None
-        with open(full, encoding="utf-8") as fh:
-            return fh.read().splitlines()
+        return _read_source(full).splitlines()
     except (OSError, ValueError):
         return None
 
@@ -196,21 +200,37 @@ def _split_ref(ref):
         return None
 
 
+def _merged(ranges):
+    """Return the (first, last) ranges in order, with any that overlap or touch joined."""
+    out = []
+    for first, last in sorted(ranges):
+        if out and first <= out[-1][1] + 1:
+            out[-1][1] = max(out[-1][1], last)
+        else:
+            out.append([first, last])
+    return out
+
+
 def windows_for_finding(finding: dict, target_root: str, radius: int = DEFAULT_RADIUS) -> str:
-    """Return a numbered source window for each distinct cited path:line, blocks split by a blank line."""
+    """Return numbered source windows around the cited lines; windows in one file that overlap or touch print once."""
     refs = [_split_ref(finding.get("source_ref")), _split_ref(finding.get("sink_ref"))]
     file_rel, line_start = finding.get("file"), finding.get("line_start")
     if isinstance(file_rel, str) and isinstance(line_start, int):
         refs.append((file_rel, line_start))
-    blocks = []
-    for path, line in dict.fromkeys(ref for ref in refs if ref):
-        lines = _read_lines(target_root, path)
+    # shortcut: files are keyed by their cited spelling, so ./a.py and a.py stay apart; key by real path if that matters
+    files = {}
+    for path, line in filter(None, refs):
+        if path not in files:
+            files[path] = (_read_lines(target_root, path), [])
+        lines, ranges = files[path]
         # a ref the checks already report (missing file, line past the end) gets no window
-        if lines is None or not 1 <= line <= len(lines):
-            continue
-        first, last = max(1, line - radius), min(len(lines), line + radius)
-        numbered = ["%5d| %s" % (n, lines[n - 1]) for n in range(first, last + 1)]
-        blocks.append("\n".join(["### %s:%d" % (path, line)] + numbered))
+        if lines is not None and 1 <= line <= len(lines):
+            ranges.append((max(1, line - radius), min(len(lines), line + radius)))
+    blocks = []
+    for path, (lines, ranges) in files.items():
+        for first, last in _merged(ranges):
+            numbered = ["%5d| %s" % (n, lines[n - 1]) for n in range(first, last + 1)]
+            blocks.append("\n".join(["### %s:%d-%d" % (path, first, last)] + numbered))
     return "\n\n".join(blocks)
 
 
