@@ -11,15 +11,21 @@ statement, skipping the body in between) describes code that does not
 exist, and must fail here even though every individual line it quotes is
 real.
 
-Usage: python check_snippets_match_source.py <findings.json> <target-repo-root>
+Usage: python check_snippets_match_source.py <findings.json> <target-repo-root> [--windows [N]]
 Exit:  0 clean | 1 with one line per violation (finding id, field, and what
        was wrong) | 2 on execution error.
+
+--windows [N] changes no exit code: after the check output it prints, per
+finding, `## <id>` and N (default 30) lines either side of each distinct cited line.
 
 Standard library only.
 """
 import json
 import os
 import sys
+
+DEFAULT_RADIUS = 30
+USAGE = "usage: check_snippets_match_source.py <findings.json> <target-repo-root> [--windows [N]]"
 
 
 def _normalised_lines(text):
@@ -153,11 +159,93 @@ def check_finding(finding, target_root, problems):
         _check_ref(fid, field, finding.get(field), target_root, problems)
 
 
+def _real_under(root, rel):
+    """Return the real path of rel if it lies under root, else None."""
+    # shortcut: copy of file_hash._real_under to stay standalone, share it if a third script needs it
+    # drive and UNC forms are refused before realpath, which can open a UNC host
+    if os.path.isabs(rel) or os.path.splitdrive(rel)[0]:
+        return None
+    root = os.path.realpath(root)
+    full = os.path.realpath(os.path.join(root, rel))
+    try:
+        return full if os.path.commonpath([root, full]) == root else None
+    except ValueError:  # different drives
+        return None
+
+
+def _read_lines(target_root, rel):
+    """Return the lines of rel under target_root, or None if it is outside the root or unreadable."""
+    try:
+        full = _real_under(target_root, rel)
+        if full is None or not os.path.isfile(full):
+            return None
+        with open(full, encoding="utf-8") as fh:
+            return fh.read().splitlines()
+    except (OSError, ValueError):
+        return None
+
+
+def _split_ref(ref):
+    """Return (path, line) for a `path:line` string, else None."""
+    if not isinstance(ref, str) or ":" not in ref:
+        return None
+    path, _, line_text = ref.rpartition(":")
+    try:
+        return path, int(line_text)
+    except ValueError:
+        return None
+
+
+def windows_for_finding(finding: dict, target_root: str, radius: int = DEFAULT_RADIUS) -> str:
+    """Return a numbered source window for each distinct cited path:line, blocks split by a blank line."""
+    refs = [_split_ref(finding.get("source_ref")), _split_ref(finding.get("sink_ref"))]
+    file_rel, line_start = finding.get("file"), finding.get("line_start")
+    if isinstance(file_rel, str) and isinstance(line_start, int):
+        refs.append((file_rel, line_start))
+    blocks = []
+    for path, line in dict.fromkeys(ref for ref in refs if ref):
+        lines = _read_lines(target_root, path)
+        # a ref the checks already report (missing file, line past the end) gets no window
+        if lines is None or not 1 <= line <= len(lines):
+            continue
+        first, last = max(1, line - radius), min(len(lines), line + radius)
+        numbered = ["%5d| %s" % (n, lines[n - 1]) for n in range(first, last + 1)]
+        blocks.append("\n".join(["### %s:%d" % (path, line)] + numbered))
+    return "\n\n".join(blocks)
+
+
+def _window_section(finding, target_root, radius):
+    """Return the `## <id>` header followed by the finding's windows."""
+    fid = finding.get("id") if isinstance(finding.get("id"), str) else "<missing id>"
+    text = windows_for_finding(finding, target_root, radius)
+    return "## %s\n%s" % (fid, text) if text else "## %s" % fid
+
+
+def _parse_args(argv):
+    """Return (findings_path, target_root, radius or None); ValueError on bad usage."""
+    if len(argv) < 3:
+        raise ValueError("missing arguments")
+    flags = argv[3:]
+    if not flags:
+        return argv[1], argv[2], None
+    if flags[0] != "--windows" or len(flags) > 2:
+        raise ValueError("unknown arguments")
+    if len(flags) == 1:
+        return argv[1], argv[2], DEFAULT_RADIUS
+    if not (flags[1].isascii() and flags[1].isdigit()):
+        raise ValueError("radius must be a non-negative integer")
+    return argv[1], argv[2], int(flags[1])
+
+
 def main(argv):
-    if len(argv) != 3:
-        print("usage: check_snippets_match_source.py <findings.json> <target-repo-root>", file=sys.stderr)
+    try:
+        findings_path, target_root, radius = _parse_args(argv)
+    except ValueError:
+        print(USAGE, file=sys.stderr)
         return 2
-    findings_path, target_root = argv[1], argv[2]
+    # a narrow stdout (cp1252 on a Windows pipe) cannot carry arbitrary source text
+    if radius is not None and hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     try:
         with open(findings_path, encoding="utf-8") as fh:
             doc = json.load(fh)
@@ -171,12 +259,15 @@ def main(argv):
     findings = doc["findings"]
 
     problems = []
+    sections = []
     try:
         for finding in findings:
             if not isinstance(finding, dict):
                 problems.append("<unknown>: finding entry is not an object")
                 continue
             check_finding(finding, target_root, problems)
+            if radius is not None:
+                sections.append(_window_section(finding, target_root, radius))
     except OSError as exc:
         print("error: %s" % exc, file=sys.stderr)
         return 2
@@ -185,9 +276,13 @@ def main(argv):
         for line in problems:
             print(line)
         print("\n%d violation(s)" % len(problems))
-        return 1
-    print("OK: %d finding(s) checked against source under %s" % (len(findings), target_root))
-    return 0
+        status = 1
+    else:
+        print("OK: %d finding(s) checked against source under %s" % (len(findings), target_root))
+        status = 0
+    if sections:
+        print("\n" + "\n\n".join(sections))
+    return status
 
 
 if __name__ == "__main__":
