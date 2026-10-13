@@ -81,6 +81,13 @@ class TestCli(unittest.TestCase):
         self.assertEqual(proc.returncode, 2, proc.stderr)
         self.assertIn("nope.py", proc.stderr)
 
+    def test_compare_missing_prior_exits_2(self):
+        with tempfile.TemporaryDirectory() as d:
+            proc = subprocess.run([sys.executable, CLI, "--compare", os.path.join(d, "nope.json"), d],
+                                  capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 2, proc.stderr)
+        self.assertEqual(proc.stdout, "")
+
 
 class TestChangedFindings(unittest.TestCase):
     def test_compare_lists_changed_only(self):
@@ -103,6 +110,15 @@ class TestChangedFindings(unittest.TestCase):
             _write(d, "a.py", b"x = 1\n")
             prior = {"findings": [_finding("aaaa1111bbbb2222", "a.py", b"x = 1\n")]}
             os.remove(os.path.join(d, "a.py"))
+            self.assertEqual(mod.changed_findings(prior, d), ["aaaa1111bbbb2222"])
+
+    def test_compare_duplicate_path_any_mismatch_is_changed(self):
+        with tempfile.TemporaryDirectory() as d:
+            _write(d, "a.py", b"x = 1\n")
+            prior = {"findings": [{"id": "aaaa1111bbbb2222", "cited_file_hashes": [
+                {"path": "a.py", "sha256": mod.normalised_sha256(b"x = 1\n")},  # current
+                {"path": "a.py", "sha256": mod.normalised_sha256(b"x = 0\n")},  # stale
+            ]}]}
             self.assertEqual(mod.changed_findings(prior, d), ["aaaa1111bbbb2222"])
 
 

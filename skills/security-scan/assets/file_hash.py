@@ -9,6 +9,7 @@ Usage:
 
     file_hash.py --compare <prior-findings.json> <repo-root>
         Print the id of each prior finding whose cited files changed or lack hashes.
+        Exit 2 on an unreadable or invalid prior document, or a missing repo root.
 """
 import hashlib
 import json
@@ -55,6 +56,17 @@ def changed_findings(prior_doc: dict, repo_root: str) -> list[str]:
     return [f["id"] for f in prior_doc["findings"] if not _unchanged(f, repo_root)]
 
 
+def _load_prior(path: str) -> dict:
+    with open(path, encoding="utf-8") as fh:
+        doc = json.load(fh)
+    findings = doc.get("findings") if isinstance(doc, dict) else None
+    ok = isinstance(findings, list) and all(
+        isinstance(f, dict) and isinstance(f.get("id"), str) for f in findings)
+    if not ok:
+        raise ValueError("no findings list of objects with string ids")
+    return doc
+
+
 def _print_usage():
     print("usage: file_hash.py <repo-root> <path> [<path>...]", file=sys.stderr)
     print("       file_hash.py --compare <prior-findings.json> <repo-root>", file=sys.stderr)
@@ -65,8 +77,15 @@ def main(argv):
         if len(argv) != 4:
             _print_usage()
             return 2
-        with open(argv[2], encoding="utf-8") as fh:
-            prior = json.load(fh)
+        if not os.path.isdir(argv[3]):
+            print("file_hash: no such repo root: %s" % argv[3], file=sys.stderr)
+            return 2
+        # deeply nested JSON raises RecursionError, so it is caught with the rest
+        try:
+            prior = _load_prior(argv[2])
+        except (OSError, ValueError, RecursionError) as exc:
+            print("file_hash: bad prior document %s: %s" % (argv[2], exc), file=sys.stderr)
+            return 2
         for changed_id in changed_findings(prior, argv[3]):
             print(changed_id)
         return 0
