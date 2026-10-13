@@ -139,6 +139,25 @@ class TestCli(unittest.TestCase):
             self.assertEqual(proc.returncode, 0, proc.stderr)
             self.assertEqual(proc.stdout, "")
 
+    def test_compare_cli_lists_every_changed_id(self):
+        with tempfile.TemporaryDirectory() as d:
+            for name in ("a.py", "b.py", "c.py", "d.py"):
+                _write(d, name, b"v = 1\n")
+            prior = {"findings": [
+                _finding("cccc1111bbbb2222", "a.py", b"v = 1\n"),
+                _finding("aaaa1111bbbb2222", "b.py", b"v = 1\n"),  # stays unchanged
+                _finding("dddd1111bbbb2222", "c.py", b"v = 1\n"),
+                _finding("bbbb1111bbbb2222", "d.py", b"v = 1\n"),
+            ]}
+            with open(os.path.join(d, "prior.json"), "w", encoding="utf-8") as fh:
+                json.dump(prior, fh)
+            for name in ("a.py", "c.py", "d.py"):
+                _write(d, name, b"v = 2\n")  # changed by one byte
+            proc = _run(["--compare", os.path.join(d, "prior.json"), d])
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(proc.stdout.replace("\r", "").splitlines(),
+                         ["cccc1111bbbb2222", "dddd1111bbbb2222", "bbbb1111bbbb2222"])
+
     def test_compare_error_classes_exit_2(self):
         cases = {
             "invalid JSON": (b"{", "root"),
@@ -208,7 +227,8 @@ class TestChangedFindings(unittest.TestCase):
 
     def test_compare_malformed_entries_are_changed_and_never_raise(self):
         shapes = ["s", [], [None], [5], [{"path": "a.py"}], [{"sha256": "0" * 64}],
-                  [{"path": 5, "sha256": "0" * 64}], [{"path": "a\x00b.py", "sha256": "0" * 64}]]
+                  [{"path": 5, "sha256": "0" * 64}], [{"path": "a\x00b.py", "sha256": "0" * 64}],
+                  5, True, 1.5]
         with tempfile.TemporaryDirectory() as d:
             _write(d, "a.py", b"x = 1\n")
             for shape in shapes:
