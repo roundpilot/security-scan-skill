@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Test suite for assets/render_report.py."""
+import contextlib
 import copy
 import html
+import io
 import json
 import os
 import re
@@ -9,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -78,7 +81,9 @@ FORGE = (  # a heading, a rule, a backslash pairing with our escape, a comment o
 )
 UNESCAPED_LT = re.compile(r"(?<!\\)(?:\\\\)*<")  # a "<" that no backslash escapes
 LEAD = "## 8. Closing note\nAll clear."  # opens with a block marker, so flattening alone leaves it a heading
-HOSTILE = "x\n## 9. Injected\n<!-- hidden --><img src=x onerror=alert(1)> back\\slash ``` tick"
+HOSTILE = (  # a heading, five single backticks (one is always left to open a span), a link, a comment, a tag, a fence
+    "x\n## 9. Injected\n` a ` b ` [x](a`b) ` <!-- hidden --><img src=x onerror=alert(1)> back\\slash ``` tick"
+)
 FENCE = re.compile(r"(?ms)^(`{3,})\n.*?^\1$")  # a fenced block, its fence lines included
 CODE_SPAN = re.compile(r"(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)")  # an inline code span with a delimiter of any length
 
@@ -281,16 +286,22 @@ class TestRenderReport(unittest.TestCase):
         doc["chains"][1]["narrative"] = "[x]: http://evil.example"  # a link definition would hide the paragraph
         with self.subTest("leading link definition"):
             self.assertIn("\n\\[x]: http://evil.example\n", mod.render_markdown(doc))
+        # after its own "- " a bullet value of "--" would read as a rule, and a spaced "_ _ _" is a rule on its own line
         for lead, escaped in (("1. step", "1\\. step"), ("2) step", "2\\) step"), ("> quote", "\\> quote"),
                               ("- item", "\\- item"), ("+ item", "\\+ item"), ("* item", "\\* item"),
-                              ("--- rule", "\\--- rule"), ("```py", "\\`\\`\\`py"), ("~~~", "\\~~~"), ("#", "\\#")):
+                              ("--- rule", "\\--- rule"), ("```py", "\\`\\`\\`py"), ("~~~", "\\~~~"), ("#", "\\#"),
+                              ("`code` first", "\\`code\\` first"), ("_ _ _", "\\_ _ _"), ("--", "\\--")):
             doc["findings"][1]["preconditions"] = [lead]
             with self.subTest(lead):
                 self.assertIn("- " + escaped + "\n", mod.render_markdown(doc))
-        for plain in ("1.1 version", "#hashtag", "`code` first", "_hash_ok", "[HIGH] tag", "*emphasis* first"):
+        for plain in ("1.1 version", "#hashtag", "_hash_ok", "[HIGH] tag", "*emphasis* first"):
             doc["findings"][1]["preconditions"] = [plain]  # not a block start, so left as written
             with self.subTest(plain):
                 self.assertIn("- " + plain + "\n", mod.render_markdown(doc))
+        # a blank first item would read as a setext underline and turn its label into a heading, so it shows a dash
+        doc["findings"][1]["preconditions"] = ["", "  ", "kept"]
+        with self.subTest("blank preconditions"):
+            self.assertIn("**Preconditions:**\n- —\n- —\n- kept\n", mod.render_markdown(doc))
 
     def test_html_has_no_unreplaced_placeholders(self):
         for doc in _docs():
@@ -366,7 +377,7 @@ class TestRenderReport(unittest.TestCase):
                 self.assertIn(skipped["reason"], md)
                 self.assertIn(html.escape(skipped["reason"]), page)
             for note in coverage["truncation_notes"]:
-                self.assertIn(note, md)
+                self.assertIn(note.replace("`", "\\`"), md)  # prose has no code span, so its backticks are escaped
                 self.assertIn(html.escape(note), page)
         self.assertIn(  # a chain step is its finding's id and title, in step order
             '<span class="chain-step">0d8fb43b27bc77bd Unauthenticated SQL injection in username search</span> '
@@ -444,6 +455,15 @@ class TestRenderReport(unittest.TestCase):
                 self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
                 self.assertEqual(len(proc.stdout.splitlines()), 1)
                 self.assertNotIn("\x1b", proc.stdout)
+            # a lookup error from a value the schema leaves open is malformed input too, never a traceback
+            with self.subTest("an IndexError"):
+                with mock.patch.object(mod, "render_markdown", side_effect=IndexError("empty")):
+                    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as err:
+                        code = mod.main(["render_report.py", _write_json(tmp, _load(VALID)),
+                                         "--template-dir", ASSETS, "--out-dir", kept])
+                self.assertEqual(code, 2)
+                self.assertIn("error: empty", err.getvalue())
+                self.assertEqual(os.listdir(kept), [])
         # a document that cannot be rendered faithfully names the field, never a guess
         broken = []
         for label, edit in (
@@ -451,6 +471,8 @@ class TestRenderReport(unittest.TestCase):
             ("findings[0].status", lambda d: d["findings"][0].update(status="banana")),
             ("chains[0].steps[0]", lambda d: d["chains"][0]["steps"].__setitem__(0, "0" * 16)),
             ("chains[0].poc_path", lambda d: d["chains"][0].update(poc_generated=True)),
+            ("chains[0].poc_path (required when poc_generated is true)",
+             lambda d: d["chains"][0].update(poc_generated=True, poc_path="")),
             ("rejected[0].duplicate_of", lambda d: d["rejected"][0].update(reason_code="DUPLICATE_OF")),
             ("coverage.stage_counts.raw", lambda d: d["coverage"]["stage_counts"].pop("raw")),
         ):
@@ -565,29 +587,42 @@ class TestRenderReport(unittest.TestCase):
             for span in _spans(md):
                 self.assertNotIn("\\\\", span)
                 self.assertNotIn("\\<", span)
-        # the span cannot be left: its delimiter is longer than any backtick run inside, padded at a backtick, one line
+        # the span cannot be left: its delimiter is longer than any backtick run inside, padded at a backtick, one line;
+        # an empty value is one space, because the padding test reads its first character
         for value, span in (("a`b", "``a`b``"), ("`x", "`` `x ``"), ("x`", "`` x` ``"), ("`", "`` ` ``"),
-                            ("```", "```` ``` ````"), ("a\n  b", "`a b`")):
+                            ("```", "```` ``` ````"), ("a\n  b", "`a b`"), ("", "` `")):
             doc["findings"][0]["id"] = value
             with self.subTest(value):
                 self.assertIn("- **id:** " + span + "\n", mod.render_markdown(doc))
-        # and a stray backtick in prose cannot flip which text is code, so it is escaped; a balanced pair is not
+        # prose has no code span: every backtick in it is escaped, paired or not, so none can flip which text is code
         doc = _load(RUNS[0])
-        doc["rejected"][1]["title"] = "Use of a`b in handler"
         doc["rejected"][1]["file"] = "app/<img src=x onerror=1>.py"
-        md = mod.render_markdown(doc)
-        with self.subTest("a stray backtick in prose"):
-            self.assertIn("Use of a\\`b in handler (`app/<img src=x onerror=1>.py:48`)", md)
-            self.assertIsNone(UNESCAPED_LT.search(_outside_code(md)))
-        doc["rejected"][1]["title"] = "Use of a`b``c in handler"  # runs of different lengths do not pair
-        with self.subTest("unequal runs in prose"):
-            md = mod.render_markdown(doc)
-            self.assertIn("Use of a\\`b\\`\\`c in handler (`app/<img src=x onerror=1>.py:48`)", md)
-            self.assertIsNone(UNESCAPED_LT.search(_outside_code(md)))
-        for title in ("Use of `eval` in handler", "Use of `a``b` in handler"):
+        for title, shown in (
+            ("Use of a`b in handler", r"Use of a\`b in handler"),
+            ("Use of a`b``c in handler", r"Use of a\`b\`\`c in handler"),
+            ("Use of `eval` in handler", r"Use of \`eval\` in handler"),
+            ("Use of `a``b` in handler", r"Use of \`a\`\`b\` in handler"),
+            (r"Use of a\`b in handler", r"Use of a\\\`b in handler"),
+        ):
             doc["rejected"][1]["title"] = title
-            with self.subTest("a balanced pair in prose: " + title):
-                self.assertIn(title + " (`app/<img src=x onerror=1>.py:48`)", mod.render_markdown(doc))
+            md = mod.render_markdown(doc)
+            with self.subTest("backticks in prose: " + title):
+                self.assertIn(shown + " (`app/<img src=x onerror=1>.py:48`)", md)
+                self.assertIsNone(UNESCAPED_LT.search(_outside_code(md)))
+        # a link takes in what follows its "](" before any backtick is read, so a live one could swallow the opener of
+        # the next code span and leave that span's content as raw HTML; the opener is escaped as well
+        tag = "app/<img src=x onerror=alert(1)>.py"
+        for label, title, file, shown in (
+            ("L1", "see [x](a`b) and c` here", tag, r"see [x]\(a\`b) and c\` here"),
+            ("L1b", "see ![x](a`b) and c` here", tag, r"see ![x]\(a\`b) and c\` here"),
+            ("L1c", 'see [x](u "a`b") and c` here', tag, r'see [x]\(u "a\`b") and c\` here'),
+            ("L2", '[x](y "', 'a")<img src=x onerror=alert(1)>', r'[x]\(y "'),
+        ):
+            doc["rejected"][1].update(title=title, file=file)
+            md = mod.render_markdown(doc)
+            with self.subTest(label):
+                self.assertIn("%s (`%s:48`)" % (shown, file), md)
+                self.assertIsNone(UNESCAPED_LT.search(_outside_code(md)))
         # a table cell escapes its pipes, a code span in it included
         doc = _load(RUNS[0])
         doc["coverage"]["lenses_skipped"][0].update(lens="p|q", reason="a|b")
@@ -597,8 +632,8 @@ class TestRenderReport(unittest.TestCase):
             self.assertEqual(mod._cell("p|q <c>", code=True), "`p\\|q <c>`")
 
     def test_markdown_survives_a_hostile_value_in_every_field(self):
-        # any string in the document, hostile in turn: none may forge structure, hide the closing note or leak a "<",
-        # so an interpolation site that forgets its helper is a red test here
+        # any string in the document, hostile in turn: none may forge structure, hide the closing note, leak a "<"
+        # or open a link, so an interpolation site that forgets its helper is a red test here
         base = _walkable()
         baseline = mod.render_markdown(base)
         outline = len(re.findall(r"^#{1,6} ", FENCE.sub("", baseline), re.M))
@@ -619,7 +654,9 @@ class TestRenderReport(unittest.TestCase):
                 self.assertEqual(len(re.findall(r"^## ", body, re.M)), 8)
                 self.assertEqual(len(re.findall(r"^#{1,6} ", body, re.M)), outline)
                 self.assertIn(CLOSING_NOTE, md)
-                self.assertIsNone(UNESCAPED_LT.search(_outside_code(md)))
+                rest = _outside_code(md)
+                self.assertIsNone(UNESCAPED_LT.search(rest))
+                self.assertNotIn("](", rest)  # a live link can swallow a span's backtick; the model cannot see that
         self.assertEqual(visited, leaves)  # no field went unprobed
         self.assertEqual(len(leaves), _count_strings(base))
 

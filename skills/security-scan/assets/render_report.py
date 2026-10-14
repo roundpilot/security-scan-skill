@@ -157,32 +157,15 @@ def _basename(d):
 
 
 # ── Markdown ──
-# shortcut: inline emphasis, links and images in values are not escaped, escape them if a report goes where they can harm
-
-
-def _ticks(text):
-    # escape the backtick runs with no partner of equal length in the value: one could pair with a span outside it
-    runs = [match.span() for match in re.finditer(r"`+", text)]
-    loose, i = [], 0
-    while i < len(runs):
-        size = runs[i][1] - runs[i][0]
-        partner = next((j for j in range(i + 1, len(runs)) if runs[j][1] - runs[j][0] == size), None)
-        if partner is None:
-            loose.append(runs[i])
-            i += 1
-        else:
-            i = partner + 1
-    for start, end in reversed(loose):
-        text = text[:start] + "\\`" * (end - start) + text[end:]
-    return text
+# shortcut: * and _ in values only restyle text (inline links, images and code are inert), escape them for plain text
 
 
 def _line(text):
-    # prose on one line; \ and < escaped, a stray backtick escaped, and a block marker at its head, so a value cannot
-    # open a block or raw HTML or flip a code span
-    text = _ticks(" ".join(str(text).split()).replace("\\", "\\\\").replace("<", "\\<"))
+    # prose on one line; \ < ` and "](" escaped, and a block marker at its head: no value opens HTML, code or a link
+    text = " ".join(str(text).split()).replace("\\", "\\\\").replace("<", "\\<")
+    text = text.replace("`", "\\`").replace("](", "]\\(")
     text = re.sub(r"^(\d{1,9})([.)])(?= |$)", r"\1\\\2", text)
-    return re.sub(r"^(?=#{1,6}(?: |$)|[-+*](?: |$)|>|[-*_]{3,}|~{3,}|\[[^\]]*\]:)", r"\\", text)
+    return re.sub(r"^(?=#{1,6}(?: |$)|[-+*](?: |$)|>|-{2,}|(?:[*_] *){3,}|~{3,}|\[[^\]]*\]:)", r"\\", text)
 
 
 def _code(text):
@@ -232,8 +215,8 @@ def _md_finding(finding):
         lines.append("- **Also seen at:** " + ", ".join(_code(ref) for ref in finding["also_seen_at"]))
     lines += ["", "**Impact.** " + _line(finding["impact"]),
               "", "**Exploit scenario.** " + _line(finding["exploit_scenario"])]
-    if finding["preconditions"]:
-        lines += ["", "**Preconditions:**"] + ["- " + _line(item) for item in finding["preconditions"]]
+    if finding["preconditions"]:  # a blank item would read as a setext underline, so it shows a dash
+        lines += ["", "**Preconditions:**"] + ["- " + (_line(item) or "—") for item in finding["preconditions"]]
     lines += ["", "**Recommendation.** " + _line(finding["recommendation"]), "", _fence(finding["code_snippet"])]
     return "\n".join(lines)
 
@@ -594,7 +577,7 @@ def main(argv):
     except MissingField as exc:
         print(exc)
         return 1
-    except (OSError, ValueError, TypeError, AttributeError, RecursionError, OverflowError) as exc:
+    except (OSError, ValueError, LookupError, TypeError, AttributeError, RecursionError, OverflowError) as exc:
         print("error: %s" % exc, file=sys.stderr)
         return 2
     try:

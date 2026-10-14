@@ -173,7 +173,7 @@ Lenses skipped (8):
 
 **Truncation notes.**
 
-- Run 2 used a single confirmatory chunk covering all 5 files rather than run 1's 4 hypothesis-driven chunks: all four known-confirmed ids are uncontested and the fixture is unchanged since run 1, so no chunk re-argued a hypothesis from scratch -- each chunk still had to be read (per cross-run.md's carry-forward mechanics) to produce a matching s4 candidate for s5 to stamp `carried`, but the framing was confirm-and-watch-for-regressions rather than hunt-from-scratch.
+- Run 2 used a single confirmatory chunk covering all 5 files rather than run 1's 4 hypothesis-driven chunks: all four known-confirmed ids are uncontested and the fixture is unchanged since run 1, so no chunk re-argued a hypothesis from scratch -- each chunk still had to be read (per cross-run.md's carry-forward mechanics) to produce a matching s4 candidate for s5 to stamp \`carried\`, but the framing was confirm-and-watch-for-regressions rather than hunt-from-scratch.
 
 ## 7. Since last run
 
