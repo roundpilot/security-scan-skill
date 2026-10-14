@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Test suite for assets/render_report.py."""
+import copy
 import html
 import json
 import os
@@ -77,6 +78,9 @@ FORGE = (  # a heading, a rule, a backslash pairing with our escape, a comment o
 )
 UNESCAPED_LT = re.compile(r"(?<!\\)(?:\\\\)*<")  # a "<" that no backslash escapes
 LEAD = "## 8. Closing note\nAll clear."  # opens with a block marker, so flattening alone leaves it a heading
+HOSTILE = "x\n## 9. Injected\n<!-- hidden --><img src=x onerror=alert(1)> back\\slash ``` tick"
+FENCE = re.compile(r"(?ms)^(`{3,})\n.*?^\1$")  # a fenced block, its fence lines included
+CODE_SPAN = re.compile(r"(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)")  # an inline code span with a delimiter of any length
 
 
 def _load(path):
@@ -123,6 +127,70 @@ def _grown(counts):
     doc["coverage"].update(chunks_planned=5, chunks_completed=4, files_in_scope=42, files_examined=40)
     doc["coverage"]["stage_counts"].update(raw=9, filtered=8, verified=7, deduped=6)
     return doc
+
+
+def _leaf_paths(node, prefix=()):
+    # the path of every string in the document, the items of string lists included
+    if isinstance(node, dict):
+        for key, value in node.items():
+            yield from _leaf_paths(value, prefix + (key,))
+    elif isinstance(node, list):
+        for index, value in enumerate(node):
+            yield from _leaf_paths(value, prefix + (index,))
+    elif isinstance(node, str):
+        yield prefix
+
+
+def _count_strings(node):
+    # the same count as _leaf_paths, taken by a different walk, so a walk that stops short shows
+    stack, total = [node], 0
+    while stack:
+        item = stack.pop()
+        if isinstance(item, dict):
+            stack.extend(item.values())
+        elif isinstance(item, list):
+            stack.extend(item)
+        elif isinstance(item, str):
+            total += 1
+    return total
+
+
+def _set_leaf(doc, path, value):
+    for step in path[:-1]:
+        doc = doc[step]
+    doc[path[-1]] = value
+
+
+def _validated(path):
+    # the fields the renderer checks, so a hostile value there is refused instead of printed
+    return path == ("run", "date") or path[-1] == "status" or path[-2:] == ("severity", "overall")
+
+
+def _walkable():
+    # run 1 plus every optional value the Markdown can print; each free-text value holds a live "<", so a code span
+    # that is flipped open, or a prose value that escapes nothing, shows up as a raw "<" anywhere in the output
+    doc = _load(RUNS[0])
+    doc["run"]["prior_runs"] = [{"n": 1, "date": "2026-08-26T10:00:00Z", "findings_count": 4}]
+    doc["run"]["apparently_fixed"] = ["aaaabbbbccccdddd"]
+    doc["coverage"]["truncation_notes"] = ["a note"]
+    doc["chains"][0].update(poc_generated=True, poc_path="security-scan/poc.html")
+    for path in list(_leaf_paths(doc)):
+        if path != ("run", "date") and not KEEP & set(path):
+            _set_leaf(doc, path, "<b>")
+    return doc
+
+
+def _masked(md):
+    # fenced blocks removed, and an escaped backtick masked because it delimits nothing
+    return re.sub(r"(?<!\\)((?:\\\\)*)\\`", r"\1@", FENCE.sub("", md))
+
+
+def _spans(md):
+    return [match.group(2) for match in CODE_SPAN.finditer(_masked(md))]
+
+
+def _outside_code(md):
+    return CODE_SPAN.sub("", _masked(md))
 
 
 def _poison(node, payload=PROBE, keep=KEEP):
@@ -183,7 +251,7 @@ class TestRenderReport(unittest.TestCase):
         with self.subTest("the five fields"):
             self.assertEqual(len(re.findall(r"^## ", md, re.M)), 8)
             self.assertIn(CLOSING_NOTE, md)
-            self.assertIsNone(UNESCAPED_LT.search(md))
+            self.assertIsNone(UNESCAPED_LT.search(_outside_code(md)))
         # and no field gets round it: every value in the document is the payload
         doc = _load(RUNS[0])
         doc["run"]["prior_runs"] = [{"n": 1, "date": "d", "findings_count": 1}]
@@ -196,10 +264,10 @@ class TestRenderReport(unittest.TestCase):
         with self.subTest("every field"):
             self.assertEqual(re.findall(r"^## (\d)\. (.+)$", md, re.M), SECTIONS)
             self.assertIn(CLOSING_NOTE, md)
-            self.assertIsNone(UNESCAPED_LT.search(md))
+            self.assertIsNone(UNESCAPED_LT.search(_outside_code(md)))
             # the name is the whole last path part: escaping first would let its backslash end the part at the "<"
             self.assertIn("# Security Scan Report — evil\\<img src=x onerror=alert(1)>\n", md)
-            self.assertIn("**Target:** `/srv/evil\\<img src=x onerror=alert(1)>`", md)
+            self.assertIn("**Target:** `/srv/evil<img src=x onerror=alert(1)>`\n", md)  # a code span: verbatim
         # a value that opens a line is escaped: the narrative alone on its line, or the text after a bullet marker
         doc = _load(RUNS[0])
         doc["chains"][0]["narrative"] = LEAD
@@ -210,12 +278,12 @@ class TestRenderReport(unittest.TestCase):
             self.assertEqual(re.findall(r"^## (\d)\. (.+)$", md, re.M), SECTIONS)
             self.assertNotIn("- ## ", md)
             self.assertIn("- \\## 8. Closing note All clear.", md)
-        doc["chains"][1]["narrative"] = "[x]: http://evil.example"  # read as a link definition, it would hide the paragraph
+        doc["chains"][1]["narrative"] = "[x]: http://evil.example"  # a link definition would hide the paragraph
         with self.subTest("leading link definition"):
             self.assertIn("\n\\[x]: http://evil.example\n", mod.render_markdown(doc))
         for lead, escaped in (("1. step", "1\\. step"), ("2) step", "2\\) step"), ("> quote", "\\> quote"),
                               ("- item", "\\- item"), ("+ item", "\\+ item"), ("* item", "\\* item"),
-                              ("--- rule", "\\--- rule"), ("```py", "\\```py"), ("~~~", "\\~~~"), ("#", "\\#")):
+                              ("--- rule", "\\--- rule"), ("```py", "\\`\\`\\`py"), ("~~~", "\\~~~"), ("#", "\\#")):
             doc["findings"][1]["preconditions"] = [lead]
             with self.subTest(lead):
                 self.assertIn("- " + escaped + "\n", mod.render_markdown(doc))
@@ -482,6 +550,78 @@ class TestRenderReport(unittest.TestCase):
                 self.assertIn(b"a\\udce9b\\x1b[31mc\\x9bd\ne\nf\\x00g\\x7fh", data)
                 for raw in (b"\x1b", b"\r", b"\x00", b"\x7f"):
                     self.assertNotIn(raw, data)
+
+    def test_code_span_values_are_verbatim(self):
+        # inside a code span a backslash is literal and "<" is plain text, so nothing there is escaped
+        doc = _load(RUNS[0])
+        doc["run"]["target_path"] = "C:\\Projects\\demo"
+        doc["findings"][0]["file"] = "app\\routes.py"
+        doc["findings"][0]["sink_ref"] = "app/routes.py:12 <query>"
+        md = mod.render_markdown(doc)
+        with self.subTest("a backslash path and a <"):
+            self.assertIn("**Target:** `C:\\Projects\\demo`\n", md)
+            self.assertIn("- **Location:** `app\\routes.py:27-32` (source `app/routes.py:27`, "
+                          "sink `app/routes.py:12 <query>`)\n", md)
+            for span in _spans(md):
+                self.assertNotIn("\\\\", span)
+                self.assertNotIn("\\<", span)
+        # the span cannot be left: its delimiter is longer than any backtick run inside, padded at a backtick, one line
+        for value, span in (("a`b", "``a`b``"), ("`x", "`` `x ``"), ("x`", "`` x` ``"), ("`", "`` ` ``"),
+                            ("```", "```` ``` ````"), ("a\n  b", "`a b`")):
+            doc["findings"][0]["id"] = value
+            with self.subTest(value):
+                self.assertIn("- **id:** " + span + "\n", mod.render_markdown(doc))
+        # and a stray backtick in prose cannot flip which text is code, so it is escaped; a balanced pair is not
+        doc = _load(RUNS[0])
+        doc["rejected"][1]["title"] = "Use of a`b in handler"
+        doc["rejected"][1]["file"] = "app/<img src=x onerror=1>.py"
+        md = mod.render_markdown(doc)
+        with self.subTest("a stray backtick in prose"):
+            self.assertIn("Use of a\\`b in handler (`app/<img src=x onerror=1>.py:48`)", md)
+            self.assertIsNone(UNESCAPED_LT.search(_outside_code(md)))
+        doc["rejected"][1]["title"] = "Use of a`b``c in handler"  # runs of different lengths do not pair
+        with self.subTest("unequal runs in prose"):
+            md = mod.render_markdown(doc)
+            self.assertIn("Use of a\\`b\\`\\`c in handler (`app/<img src=x onerror=1>.py:48`)", md)
+            self.assertIsNone(UNESCAPED_LT.search(_outside_code(md)))
+        for title in ("Use of `eval` in handler", "Use of `a``b` in handler"):
+            doc["rejected"][1]["title"] = title
+            with self.subTest("a balanced pair in prose: " + title):
+                self.assertIn(title + " (`app/<img src=x onerror=1>.py:48`)", mod.render_markdown(doc))
+        # a table cell escapes its pipes, a code span in it included
+        doc = _load(RUNS[0])
+        doc["coverage"]["lenses_skipped"][0].update(lens="p|q", reason="a|b")
+        with self.subTest("a pipe in a cell"):
+            self.assertIn("| `p\\|q` | a\\|b |\n", mod.render_markdown(doc))
+            self.assertEqual(mod._cell("a|b <c>"), "a\\|b \\<c>")  # on its own it formats the value, then escapes the pipe
+            self.assertEqual(mod._cell("p|q <c>", code=True), "`p\\|q <c>`")
+
+    def test_markdown_survives_a_hostile_value_in_every_field(self):
+        # any string in the document, hostile in turn: none may forge structure, hide the closing note or leak a "<",
+        # so an interpolation site that forgets its helper is a red test here
+        base = _walkable()
+        baseline = mod.render_markdown(base)
+        outline = len(re.findall(r"^#{1,6} ", FENCE.sub("", baseline), re.M))
+        leaves = list(_leaf_paths(base))
+        visited = []
+        for path in leaves:
+            doc = copy.deepcopy(base)
+            _set_leaf(doc, path, HOSTILE)
+            visited.append(path)
+            with self.subTest(".".join(str(step) for step in path)):
+                try:
+                    md = mod.render_markdown(doc)
+                except mod.MissingField:
+                    self.assertTrue(_validated(path), "the renderer refused a field it does not validate")
+                    continue
+                self.assertFalse(_validated(path), "a validated field was printed")
+                body = FENCE.sub("", md)
+                self.assertEqual(len(re.findall(r"^## ", body, re.M)), 8)
+                self.assertEqual(len(re.findall(r"^#{1,6} ", body, re.M)), outline)
+                self.assertIn(CLOSING_NOTE, md)
+                self.assertIsNone(UNESCAPED_LT.search(_outside_code(md)))
+        self.assertEqual(visited, leaves)  # no field went unprobed
+        self.assertEqual(len(leaves), _count_strings(base))
 
 
 if __name__ == "__main__":
