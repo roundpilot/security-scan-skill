@@ -2,7 +2,9 @@
 """Render a findings.json into the Markdown and HTML reports (s11).
 
 Usage: python render_report.py <findings.json> --template-dir <dir> --out-dir <dir>
-Exit:  0 written | 1 a required field is missing, nothing written | 2 usage, I/O or malformed input
+Exit:  0 written
+       1 a field is missing or unusable: prints `missing field for {{SLOT}}: <path>`, writes nothing
+       2 usage, I/O or malformed input
 """
 import argparse
 import html
@@ -101,6 +103,16 @@ def _by_tier(findings):
     return groups
 
 
+def _by_status(findings):
+    groups = {status: [] for status in STATUSES}
+    for index, finding in enumerate(findings):
+        status = finding["status"]
+        if status not in groups:
+            raise MissingField(None, "findings[%d].status (unknown status %r)" % (index, status))
+        groups[status].append(finding)
+    return groups
+
+
 def _loc(finding):
     start, end = finding["line_start"], finding["line_end"]
     return "%s:%s" % (finding["file"], start if start == end else "%s-%s" % (start, end))
@@ -119,11 +131,12 @@ def _prior_runs(run):
 
 def _s10_text(d):
     skipped = d["coverage"]["stage_counts"]["s10_skipped_unchanged"]
-    checked = len(d["findings"]) - skipped
-    if checked < 0:
+    kept = len(d["findings"]) - skipped
+    if kept < 0:
         raise MissingField(None, "coverage.stage_counts.s10_skipped_unchanged (%d skipped, %d findings)"
                            % (skipped, len(d["findings"])))
-    return "%d checked · %d skipped (unchanged)" % (checked, skipped)
+    removed = sum(1 for item in d["rejected"] if item["rejected_at_stage"] == "s10")  # looked at, then rejected
+    return "%d checked · %d skipped (unchanged)" % (kept + removed, skipped)
 
 
 def _fixed_note(d):
@@ -144,15 +157,30 @@ def _basename(d):
 
 
 # ── Markdown ──
-# shortcut: inline Markdown in values is not escaped, escape it if a permissive viewer renders these
+# shortcut: inline emphasis, links and images in values are not escaped, escape them if a report goes where they can harm
 
 
 def _line(text):
-    return " ".join(str(text).split())
+    # one line; \ and < escaped, and a block marker at its head, so a value cannot open a block or raw HTML
+    text = " ".join(str(text).split()).replace("\\", "\\\\").replace("<", "\\<")
+    text = re.sub(r"^(\d{1,9})([.)])(?= |$)", r"\1\\\2", text)
+    return re.sub(r"^(?=#{1,6}(?: |$)|[-+*](?: |$)|>|[-*_]{3,}|[`~]{3,}|\[[^\]]*\]:)", r"\\", text)
+
+
+RAW = ("code_snippet", "target_path")  # code keeps its lines; a path is parsed before it is escaped
+
+
+def _tidy(node):
+    # every other value becomes one escaped line, so no field can reach the report raw
+    if isinstance(node, dict):
+        return {key: value if key in RAW else _tidy(value) for key, value in node.items()}
+    if isinstance(node, list):
+        return [_tidy(item) for item in node]
+    return _line(node) if isinstance(node, str) else node
 
 
 def _cell(text):
-    return _line(text).replace("|", "\\|")
+    return text.replace("|", "\\|")
 
 
 def _fence(code):
@@ -177,19 +205,19 @@ def _md_finding(finding):
     status = finding["status"]
     carried = status != "new"
     lines = [
-        "#### [%s] %s%s" % (finding["severity"]["overall"].upper(), _line(finding["title"]),
+        "#### [%s] %s%s" % (finding["severity"]["overall"].upper(), finding["title"],
                             " — " + status if carried else ""),
         "- **id:** `%s`%s" % (finding["id"], " (first seen run %s)" % finding["first_seen_run"] if carried else ""),
         "- **CWE:** %s" % (finding["cwe"] or "—"),
         "- **Location:** `%s` (source `%s`, sink `%s`)" % (_loc(finding), finding["source_ref"], finding["sink_ref"]),
         "- **CVSS:** `%s`" % finding["cvss_vector"],
-        "- **Confidence:** %s — %s" % (finding["confidence"]["score"], _line(finding["confidence"]["reason"])),
+        "- **Confidence:** %s — %s" % (finding["confidence"]["score"], finding["confidence"]["reason"]),
     ]
     if finding["also_seen_at"]:
         lines.append("- **Also seen at:** " + ", ".join("`%s`" % ref for ref in finding["also_seen_at"]))
     lines += ["", "**Impact.** " + finding["impact"], "", "**Exploit scenario.** " + finding["exploit_scenario"]]
     if finding["preconditions"]:
-        lines += ["", "**Preconditions:**"] + ["- " + _line(item) for item in finding["preconditions"]]
+        lines += ["", "**Preconditions:**"] + ["- " + item for item in finding["preconditions"]]
     lines += ["", "**Recommendation.** " + finding["recommendation"], "", _fence(finding["code_snippet"])]
     return "\n".join(lines)
 
@@ -201,13 +229,20 @@ def _md_findings(d):
     return "\n\n".join(parts) or "No findings this run."
 
 
+def _poc(chain):
+    if not chain["poc_generated"]:
+        return "none generated"
+    if not chain["poc_path"]:
+        raise MissingField(None, _join(chain._path, "poc_path") + " (required when poc_generated is true)")
+    return "`%s`" % chain["poc_path"]
+
+
 def _md_chain(chain):
-    poc = "`%s`" % chain["poc_path"] if chain["poc_generated"] and chain["poc_path"] else "none generated"
     return "\n".join([
-        "### Chain `%s` — %s" % (chain["id"], _line(chain["title"])),
+        "### Chain `%s` — %s" % (chain["id"], chain["title"]),
         "- **Severity:** %s — `%s`" % (chain["severity"].upper(), chain["cvss_vector"]),
         "- **Steps:** " + " → ".join("`%s`" % step for step in chain["steps"]),
-        "- **PoC page:** " + poc,
+        "- **PoC page:** " + _poc(chain),
         "",
         chain["narrative"],
     ])
@@ -215,15 +250,15 @@ def _md_chain(chain):
 
 def _md_positive(control):
     refs = " (%s)" % ", ".join("`%s`" % ref for ref in control["file_refs"]) if control["file_refs"] else ""
-    return "- **%s** — %s%s" % (_line(control["title"]), _line(control["description"]), refs)
+    return "- **%s** — %s%s" % (control["title"], control["description"], refs)
 
 
 def _md_rejected(item):
     dup = " of `%s`" % _duplicate_of(item) if item["reason_code"] == "DUPLICATE_OF" else ""
     scored = " (scored `%s`)" % item["cvss_vector"] if item["cvss_vector"] else ""
     return "- **`%s`** — %s (`%s:%s`) — rejected at %s, `reason_code: %s`%s%s. %s" % (
-        item["id"], _line(item["title"]), item["file"], item["line_start"], item["rejected_at_stage"],
-        item["reason_code"], dup, scored, _line(item["reason"]))
+        item["id"], item["title"], item["file"], item["line_start"], item["rejected_at_stage"],
+        item["reason_code"], dup, scored, item["reason"])
 
 
 def _md_coverage(d):
@@ -244,16 +279,16 @@ def _md_coverage(d):
     notes = cov["truncation_notes"]
     lines += ["", "**Truncation notes.**" + ("" if notes else " No truncation this run.")]
     if notes:
-        lines += [""] + ["- " + _line(note) for note in notes]
+        lines += [""] + ["- " + note for note in notes]
     return "\n".join(lines)
 
 
 def _md_since(d):
     run = d["run"]
     lines = ["Mode: %s. Prior runs: %s." % (run["mode"], _prior_runs(run)), ""]
+    groups = _by_status(d["findings"])
     for status in STATUSES:
-        seen = ["`%s` (first seen run %s)" % (f["id"], f["first_seen_run"])
-                for f in d["findings"] if f["status"] == status]
+        seen = ["`%s` (first seen run %s)" % (f["id"], f["first_seen_run"]) for f in groups[status]]
         lines.append("- **%s:** %s" % (status.capitalize(), ", ".join(seen) or "none"))
     fixed = run["apparently_fixed"]
     detail = "%s. %s" % (", ".join("`%s`" % i for i in fixed), _fixed_note(d)) if fixed else NOTHING_FIXED
@@ -264,9 +299,9 @@ def _markdown(d):
     run = d["run"]
     stack = ", ".join(run["tech_stack"])
     header = "\n".join([
-        "# Security Scan Report — " + _app_name(run),
+        "# Security Scan Report — " + _line(_app_name(run)),
         "",
-        "**Target:** `%s`" % run["target_path"],
+        "**Target:** `%s`" % _line(run["target_path"]),
         "**Date:** " + _scan_date(run),
         "**Files scanned:** %s%s" % (run["file_count"], " (%s)" % stack if stack else ""),
         "**Run:** %s (mode: %s; %d prior run(s))" % (run["n"], run["mode"], len(run["prior_runs"])),
@@ -288,7 +323,7 @@ def _markdown(d):
 
 
 def render_markdown(doc):
-    return _safe(_in_slot("MARKDOWN", _markdown, _wrap(doc)))
+    return _safe(_in_slot("MARKDOWN", _markdown, _wrap(_tidy(doc))))
 
 
 # ── HTML ──
@@ -382,7 +417,7 @@ def _chain_card(chain, titles, where):
     steps = []
     for position, step in enumerate(chain["steps"]):
         if step not in titles:
-            raise MissingField(None, "%s.steps[%d] (no finding has id %s)" % (where, position, step))
+            raise MissingField(None, "%s.steps[%d] (no finding has id %r)" % (where, position, step))
         steps.append('<span class="chain-step">%s %s</span>' % (_e(step), _e(titles[step])))
     return "\n".join([
         '<div class="chain-card">',
@@ -438,8 +473,8 @@ def _coverage_section(d):
 
 def _since_section(d):
     run = d["run"]
-    tiles = "".join(_stat(sum(1 for f in d["findings"] if f["status"] == status), status.capitalize(), status)
-                    for status in STATUSES)
+    groups = _by_status(d["findings"])
+    tiles = "".join(_stat(len(groups[status]), status.capitalize(), status) for status in STATUSES)
     fixed = run["apparently_fixed"]
     detail = "".join(_pill(i) for i in fixed) + "<p>%s</p>" % _e(_fixed_note(d)) if fixed else _e(NOTHING_FIXED)
     info = "Mode: <strong>%s</strong> &middot; Prior runs: %s" % (_e(run["mode"]), _e(_prior_runs(run)))
@@ -542,7 +577,7 @@ def main(argv):
     except MissingField as exc:
         print(exc)
         return 1
-    except (OSError, ValueError, TypeError, AttributeError, RecursionError) as exc:
+    except (OSError, ValueError, TypeError, AttributeError, RecursionError, OverflowError) as exc:
         print("error: %s" % exc, file=sys.stderr)
         return 2
     try:

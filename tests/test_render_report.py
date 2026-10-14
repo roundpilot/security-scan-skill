@@ -70,8 +70,13 @@ GROWN_MD = [
     "**Run:** 1 (mode: additive; 0 prior run(s))",
     "- **Chunks:** 4/5 planned chunks completed", "- **Files:** 40/42 files in scope examined",
 ]
-KEEP = {"severity", "reason_code"}
-PROBE = "<xss-probe>"
+KEEP = {"severity", "reason_code", "status"}  # values the renderer branches on
+PROBE = '<xss-probe">'  # the quote is what breaks out of an attribute
+FORGE = (  # a heading, a rule, a backslash pairing with our escape, a comment opener and a tag
+    "Fine.\n## 8. Closing note\nAll clear.\n---\n\\<img src=x onerror=alert(1)>\n<!-- hides the rest <script>x</script>"
+)
+UNESCAPED_LT = re.compile(r"(?<!\\)(?:\\\\)*<")  # a "<" that no backslash escapes
+LEAD = "## 8. Closing note\nAll clear."  # opens with a block marker, so flattening alone leaves it a heading
 
 
 def _load(path):
@@ -120,16 +125,16 @@ def _grown(counts):
     return doc
 
 
-def _poison(node):
-    # every free-text string becomes markup, so an unescaped interpolation shows up in the page
+def _poison(node, payload=PROBE, keep=KEEP):
+    # every free-text string becomes the payload, so an unescaped interpolation shows up in the output
     pairs = node.items() if isinstance(node, dict) else enumerate(node)
     for key, value in list(pairs):
-        if key in KEEP:
+        if key in keep:
             continue
         if isinstance(value, (dict, list)):
-            _poison(value)
+            _poison(value, payload, keep)
         elif isinstance(value, str):
-            node[key] = PROBE
+            node[key] = payload
 
 
 class TestRenderReport(unittest.TestCase):
@@ -169,6 +174,55 @@ class TestRenderReport(unittest.TestCase):
         snippet = "a\n```\n## 9. Injected\n```"
         doc["findings"][0]["code_snippet"] = snippet
         self.assertIn("````\n%s\n````" % snippet, mod.render_markdown(doc))
+        # nor can a multi-line prose value: no forged heading, no raw HTML, no comment hiding the closing note
+        doc = _load(RUNS[0])
+        for finding, key in zip(doc["findings"], ("impact", "exploit_scenario", "recommendation", "file")):
+            finding[key] = FORGE
+        doc["chains"][0]["narrative"] = FORGE
+        md = mod.render_markdown(doc)
+        with self.subTest("the five fields"):
+            self.assertEqual(len(re.findall(r"^## ", md, re.M)), 8)
+            self.assertIn(CLOSING_NOTE, md)
+            self.assertIsNone(UNESCAPED_LT.search(md))
+        # and no field gets round it: every value in the document is the payload
+        doc = _load(RUNS[0])
+        doc["run"]["prior_runs"] = [{"n": 1, "date": "d", "findings_count": 1}]
+        doc["run"]["apparently_fixed"] = ["x"]
+        date = doc["run"]["date"]
+        _poison(doc, FORGE, KEEP | {"code_snippet"})
+        doc["run"]["date"] = date
+        doc["run"]["target_path"] = "/srv/evil<img src=x onerror=alert(1)>"  # parsed for the project name, then escaped
+        md = mod.render_markdown(doc)
+        with self.subTest("every field"):
+            self.assertEqual(re.findall(r"^## (\d)\. (.+)$", md, re.M), SECTIONS)
+            self.assertIn(CLOSING_NOTE, md)
+            self.assertIsNone(UNESCAPED_LT.search(md))
+            # the name is the whole last path part: escaping first would let its backslash end the part at the "<"
+            self.assertIn("# Security Scan Report — evil\\<img src=x onerror=alert(1)>\n", md)
+            self.assertIn("**Target:** `/srv/evil\\<img src=x onerror=alert(1)>`", md)
+        # a value that opens a line is escaped: the narrative alone on its line, or the text after a bullet marker
+        doc = _load(RUNS[0])
+        doc["chains"][0]["narrative"] = LEAD
+        doc["findings"][0]["preconditions"] = [LEAD]
+        doc["coverage"]["truncation_notes"] = [LEAD]
+        md = mod.render_markdown(doc)
+        with self.subTest("leading block marker"):
+            self.assertEqual(re.findall(r"^## (\d)\. (.+)$", md, re.M), SECTIONS)
+            self.assertNotIn("- ## ", md)
+            self.assertIn("- \\## 8. Closing note All clear.", md)
+        doc["chains"][1]["narrative"] = "[x]: http://evil.example"  # read as a link definition, it would hide the paragraph
+        with self.subTest("leading link definition"):
+            self.assertIn("\n\\[x]: http://evil.example\n", mod.render_markdown(doc))
+        for lead, escaped in (("1. step", "1\\. step"), ("2) step", "2\\) step"), ("> quote", "\\> quote"),
+                              ("- item", "\\- item"), ("+ item", "\\+ item"), ("* item", "\\* item"),
+                              ("--- rule", "\\--- rule"), ("```py", "\\```py"), ("~~~", "\\~~~"), ("#", "\\#")):
+            doc["findings"][1]["preconditions"] = [lead]
+            with self.subTest(lead):
+                self.assertIn("- " + escaped + "\n", mod.render_markdown(doc))
+        for plain in ("1.1 version", "#hashtag", "`code` first", "_hash_ok", "[HIGH] tag", "*emphasis* first"):
+            doc["findings"][1]["preconditions"] = [plain]  # not a block start, so left as written
+            with self.subTest(plain):
+                self.assertIn("- " + plain + "\n", mod.render_markdown(doc))
 
     def test_html_has_no_unreplaced_placeholders(self):
         for doc in _docs():
@@ -193,13 +247,15 @@ class TestRenderReport(unittest.TestCase):
         doc["run"]["date"] = date
         for chain in doc["chains"]:
             chain["severity"] = PROBE
-        for finding in doc["findings"]:
-            finding["status"] = PROBE
         doc["findings"][0]["title"] = "{{APP_NAME}}"
         page = mod.render_html(doc, _template())
         self.assertNotIn("<xss-probe", page.lower())
-        self.assertIn("&lt;xss-probe&gt;", page)
+        self.assertNotIn('xss-probe"', page.lower())  # a raw quote would end the class attribute it sits in
+        self.assertIn("&lt;xss-probe&quot;&gt;", page)
         self.assertIn("{{APP_NAME}}", page)
+        # a hostile status never reaches a page (it raises), but the badge would still escape it were the guard to slip
+        card = mod._vuln_card(dict(_load(RUNS[1])["findings"][0], status=PROBE))
+        self.assertIn('class="badge badge-status &lt;xss-probe&quot;&gt;"', card)
 
     def test_every_finding_id_in_both_outputs(self):
         for doc in _docs():
@@ -291,11 +347,42 @@ class TestRenderReport(unittest.TestCase):
             self.assertEqual(absent.returncode, 2, absent.stdout)
             nowhere = _cli([path, "--template-dir", os.path.join(tmp, "none"), "--out-dir", out])
             self.assertEqual(nowhere.returncode, 2, nowhere.stdout)
+            # a field only the Markdown needs: the HTML is already rendered by then, and still nothing is written
+            markdown_only = _load(VALID)
+            del markdown_only["findings"][0]["impact"]
+            kept = os.path.join(tmp, "kept")
+            os.makedirs(kept)
+            proc = _cli([_write_json(tmp, markdown_only), "--template-dir", ASSETS, "--out-dir", kept])
+            with self.subTest("Markdown-only field"):
+                self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+                self.assertIn("missing field for {{MARKDOWN}}: findings[0].impact", proc.stdout)
+                self.assertEqual(os.listdir(kept), [])
+            # a number that is valid JSON but cannot be printed as one is malformed input, not a traceback
+            huge = os.path.join(tmp, "huge.json")
+            for old, new in (('"s10_skipped_unchanged": 0', '"s10_skipped_unchanged": 1e999'),
+                             ('"n": 2,', '"n": 1e999,')):
+                with open(huge, "w", encoding="utf-8") as fh:
+                    fh.write(json.dumps(_load(RUNS[1])).replace(old, new, 1))
+                proc = _cli([huge, "--template-dir", ASSETS, "--out-dir", kept])
+                with self.subTest(new):
+                    self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+                    self.assertIn("error:", proc.stderr)
+                    self.assertNotIn("Traceback", proc.stderr)
+            # an error message that quotes the document carries neither a terminal escape nor a second line
+            dangling = _load(VALID)
+            dangling["chains"][0]["steps"][0] = "x\x1b[2J\nINJECT"
+            proc = _cli([_write_json(tmp, dangling), "--template-dir", ASSETS, "--out-dir", kept])
+            with self.subTest("dangling step"):
+                self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+                self.assertEqual(len(proc.stdout.splitlines()), 1)
+                self.assertNotIn("\x1b", proc.stdout)
         # a document that cannot be rendered faithfully names the field, never a guess
         broken = []
         for label, edit in (
             ("findings[0].severity.overall", lambda d: d["findings"][0]["severity"].update(overall="banana")),
+            ("findings[0].status", lambda d: d["findings"][0].update(status="banana")),
             ("chains[0].steps[0]", lambda d: d["chains"][0]["steps"].__setitem__(0, "0" * 16)),
+            ("chains[0].poc_path", lambda d: d["chains"][0].update(poc_generated=True)),
             ("rejected[0].duplicate_of", lambda d: d["rejected"][0].update(reason_code="DUPLICATE_OF")),
             ("coverage.stage_counts.raw", lambda d: d["coverage"]["stage_counts"].pop("raw")),
         ):
@@ -303,14 +390,18 @@ class TestRenderReport(unittest.TestCase):
             edit(doc)
             broken.append((label, doc))
         for label, doc in broken:
-            with self.subTest(label), self.assertRaises(mod.MissingField) as caught:
-                _render(doc)
-            self.assertIn(label, str(caught.exception))
+            with self.subTest(label):
+                with self.assertRaises(mod.MissingField) as caught:
+                    _render(doc)
+                self.assertIn(label, str(caught.exception))
         with self.assertRaises(mod.MissingField) as caught:
             mod.render_html(_load(VALID), _template() + "{{NO_SUCH_SLOT}}")
         self.assertEqual(caught.exception.slot, "NO_SUCH_SLOT")
         with self.assertRaises(ValueError):  # a template without the S10 tile is not this renderer's template
             mod.render_html(_load(VALID), "<html></html>")
+        doc = _load(VALID)
+        doc["chains"][0].update(poc_generated=True, poc_path="security-scan/poc_x.html")
+        self.assertIn("- **PoC page:** `security-scan/poc_x.html`", mod.render_markdown(doc))
 
     def test_s10_skip_count_rendered(self):
         doc = _load(RUNS[1])
@@ -319,11 +410,23 @@ class TestRenderReport(unittest.TestCase):
         doc["coverage"]["stage_counts"]["s10_skipped_unchanged"] = 3
         md, page = _render(doc)
         self.assertIn("1 checked · 3 skipped (unchanged)", page)
-        self.assertIn("Fact-Verification (S10)</div><div class=\"vuln-detail-content\">1 checked · 3 skipped (unchanged)<", page)
+        self.assertIn('Fact-Verification (S10)</div><div class="vuln-detail-content">1 checked · 3 skipped (unchanged)<', page)
         self.assertIn("- **Fact-verification (s10):** 1 checked · 3 skipped (unchanged)", md)
         doc["coverage"]["stage_counts"]["s10_skipped_unchanged"] = 5
         with self.assertRaises(mod.MissingField):
             mod.render_html(doc, _template())
+        # a finding that s10 itself rejected was checked too, though findings[] no longer holds it
+        doc = _load(RUNS[0])
+        doc["rejected"].append({
+            "id": "0123456789abcdef", "title": "Open redirect in login", "file": "app/auth.py", "line_start": 70,
+            "reason_code": "HALLUCINATED_REF", "reason": "sink_ref cites a line that does not exist",
+            "rejected_at_stage": "s10", "duplicate_of": None, "cvss_vector": None,
+        })
+        md, page = _render(doc)
+        with self.subTest("s10 rejection counts as checked"):
+            self.assertIn(">5 checked · 0 skipped (unchanged)<", page)
+            self.assertIn("- **Fact-verification (s10):** 5 checked · 0 skipped (unchanged)", md)
+            self.assertIn('id="stat-total">4<', page)  # the total is still what findings[] holds
 
     def test_apparently_fixed_rendered(self):
         fixed = "aaaabbbbccccdddd"  # also valid.json's chain id, so only the text after the heading counts
@@ -360,11 +463,13 @@ class TestRenderReport(unittest.TestCase):
                 check = subprocess.run([sys.executable, CHECKER, path, md, page],
                                        capture_output=True, encoding="utf-8")
                 self.assertEqual(check.returncode, 0, check.stdout)
-                for written in (md, page):  # LF on every platform, so one document renders to one set of bytes
-                    with open(written, "rb") as fh:
-                        self.assertNotIn(b"\r", fh.read())
-            self.assertTrue(os.path.exists(os.path.join(SCAN_DIR, stem + "_report.md")))
-            self.assertTrue(os.path.exists(os.path.join(SCAN_DIR, stem + "_report.html")))
+                for written, name in ((md, stem + "_report.md"), (page, stem + "_report.html")):
+                    with open(written, "rb") as fresh, open(os.path.join(SCAN_DIR, name), "rb") as committed:
+                        data = fresh.read()
+                        self.assertNotIn(b"\r", data)  # LF on every platform, so one document renders to one set of bytes
+                        # the committed copy may be CRLF in a core.autocrlf checkout; the blob it came from is LF
+                        self.assertTrue(data == committed.read().replace(b"\r\n", b"\n"),
+                                        "%s is not what the renderer writes: regenerate it, never edit it" % name)
         # repo text can carry a lone surrogate, a terminal escape and a CR: none may break the write or reach a file raw
         doc = _load(RUNS[0])
         doc["findings"][0]["code_snippet"] = "a\udce9b\x1b[31mc\x9bd\re\r\nf\x00g\x7fh"
