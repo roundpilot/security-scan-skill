@@ -16,8 +16,9 @@ Exit:  0 clean | 1 with one line per violation (finding id, field, and what
        was wrong) | 2 on execution error.
 
 --windows [N] changes no exit code: after the check output it prints, per
-finding, `## <id>` and the lines within N (default 30) of each cited line as
-`### <path>:<first>-<last>` blocks, windows in one file that overlap or touch merged.
+finding, `## <id>` and the lines within N (default 30) of source_ref, sink_ref and
+every line from line_start to line_end, as `### <path>:<first>-<last>` blocks
+(overlapping or touching windows merged, lines capped at 500 characters).
 
 Standard library only.
 """
@@ -27,12 +28,36 @@ import sys
 
 DEFAULT_RADIUS = 30
 USAGE = "usage: check_snippets_match_source.py <findings.json> <target-repo-root> [--windows [N]]"
+MAX_LINE = 500
+CONTROLS = {code: 0xFFFD for code in range(32) if code != 9}  # C0 controls other than tab
 
 
 def _read_source(path):
     """Return the text of a source file; bytes that are not UTF-8 become U+FFFD instead of raising."""
     with open(path, "rb") as fh:
         return fh.read().decode("utf-8", errors="replace")
+
+
+def _split_lines(text):
+    """Split text on LF only, dropping one trailing CR per line, so numbers match an editor (splitlines also breaks on FF, VT, NEL)."""
+    lines = text.split("\n")
+    if lines[-1] == "":
+        lines.pop()
+    return [line[:-1] if line.endswith("\r") else line for line in lines]
+
+
+def _real_under(root, rel):
+    """Return the real path of rel if it lies under root, else None."""
+    # shortcut: copy of file_hash._real_under to stay standalone, share it if a third script needs it
+    # drive and UNC forms are refused before realpath, which can open a UNC host
+    if os.path.isabs(rel) or os.path.splitdrive(rel)[0]:
+        return None
+    try:
+        root = os.path.realpath(root)
+        full = os.path.realpath(os.path.join(root, rel))
+        return full if os.path.commonpath([root, full]) == root else None
+    except ValueError:  # a NUL in the path, or paths on different drives
+        return None
 
 
 def _normalised_lines(text):
@@ -43,7 +68,7 @@ def _normalised_lines(text):
     blank-line differences are never flagged, only real content
     differences."""
     kept = []
-    for line_no, raw in enumerate(text.splitlines(), start=1):
+    for line_no, raw in enumerate(_split_lines(text), start=1):
         stripped = raw.strip()
         if stripped:
             kept.append((line_no, stripped))
@@ -102,11 +127,11 @@ def _check_ref(fid, field, ref, target_root, problems):
     except ValueError:
         problems.append("%s: %s: %r has a non-integer line number" % (fid, field, ref))
         return
-    ref_abs = os.path.join(target_root, ref_path)
-    if not os.path.isfile(ref_abs):
+    ref_abs = _real_under(target_root, ref_path)
+    if ref_abs is None or not os.path.isfile(ref_abs):
         problems.append("%s: %s: cited file %r does not exist under target root" % (fid, field, ref_path))
         return
-    line_count = len(_read_source(ref_abs).splitlines())
+    line_count = len(_split_lines(_read_source(ref_abs)))
     if ref_line < 1 or ref_line > line_count:
         problems.append(
             "%s: %s: line %d does not exist in %r (%d lines)"
@@ -121,13 +146,13 @@ def check_finding(finding, target_root, problems):
     if not isinstance(file_rel, str):
         problems.append("%s: file: missing or not a string" % fid)
         return
-    file_abs = os.path.join(target_root, file_rel)
-    if not os.path.isfile(file_abs):
+    file_abs = _real_under(target_root, file_rel)
+    if file_abs is None or not os.path.isfile(file_abs):
         problems.append("%s: file: %r does not exist under target root" % (fid, file_rel))
         return
 
     source_text = _read_source(file_abs)
-    source_line_count = len(source_text.splitlines())
+    source_line_count = len(_split_lines(source_text))
     source_kept = _normalised_lines(source_text)
 
     snippet = finding.get("code_snippet")
@@ -164,28 +189,14 @@ def check_finding(finding, target_root, problems):
         _check_ref(fid, field, finding.get(field), target_root, problems)
 
 
-def _real_under(root, rel):
-    """Return the real path of rel if it lies under root, else None."""
-    # shortcut: copy of file_hash._real_under to stay standalone, share it if a third script needs it
-    # drive and UNC forms are refused before realpath, which can open a UNC host
-    if os.path.isabs(rel) or os.path.splitdrive(rel)[0]:
-        return None
-    root = os.path.realpath(root)
-    full = os.path.realpath(os.path.join(root, rel))
-    try:
-        return full if os.path.commonpath([root, full]) == root else None
-    except ValueError:  # different drives
-        return None
-
-
 def _read_lines(target_root, rel):
     """Return the lines of rel under target_root, or None if it is outside the root or unreadable."""
     try:
         full = _real_under(target_root, rel)
         if full is None or not os.path.isfile(full):
             return None
-        return _read_source(full).splitlines()
-    except (OSError, ValueError):
+        return _split_lines(_read_source(full))
+    except OSError:
         return None
 
 
@@ -211,25 +222,40 @@ def _merged(ranges):
     return out
 
 
+def _printable(text):
+    """Return a source line fit for an agent brief: C0 controls except tab become U+FFFD, a line past MAX_LINE is cut."""
+    text = text.translate(CONTROLS)
+    if len(text) > MAX_LINE:
+        # chr(0x2026) is an ellipsis, spelled out so this file stays ASCII
+        text = "%s%s[+%d chars]" % (text[:MAX_LINE], chr(0x2026), len(text) - MAX_LINE)
+    return text
+
+
 def windows_for_finding(finding: dict, target_root: str, radius: int = DEFAULT_RADIUS) -> str:
-    """Return numbered source windows around the cited lines; windows in one file that overlap or touch print once."""
-    refs = [_split_ref(finding.get("source_ref")), _split_ref(finding.get("sink_ref"))]
-    file_rel, line_start = finding.get("file"), finding.get("line_start")
-    if isinstance(file_rel, str) and isinstance(line_start, int):
-        refs.append((file_rel, line_start))
-    # shortcut: files are keyed by their cited spelling, so ./a.py and a.py stay apart; key by real path if that matters
+    """Return numbered windows around source_ref, sink_ref and the line_start..line_end span, overlapping or touching ones merged."""
+    points = filter(None, (_split_ref(finding.get("source_ref")), _split_ref(finding.get("sink_ref"))))
+    cited = [(path, line, line) for path, line in points]
+    file_rel = finding.get("file")
+    ends = [n for n in (finding.get("line_start"), finding.get("line_end")) if isinstance(n, int)]
+    if isinstance(file_rel, str) and ends:
+        cited.append((file_rel, min(ends), max(ends)))
+    # shortcut: files are keyed by cited path with backslashes read as separators, so ./a.py and a.py stay apart; key by real path if that matters
     files = {}
-    for path, line in filter(None, refs):
-        if path not in files:
-            files[path] = (_read_lines(target_root, path), [])
-        lines, ranges = files[path]
-        # a ref the checks already report (missing file, line past the end) gets no window
-        if lines is not None and 1 <= line <= len(lines):
-            ranges.append((max(1, line - radius), min(len(lines), line + radius)))
+    for path, first, last in cited:
+        key = path.replace(chr(92), "/")
+        if key not in files:
+            files[key] = (_read_lines(target_root, key), [])
+        lines, ranges = files[key]
+        if lines is None:
+            continue
+        # the checks already report a line past the end: clip the citation to the file, or skip it if none of it is there
+        first, last = max(first, 1), min(last, len(lines))
+        if first <= last:
+            ranges.append((max(1, first - radius), min(len(lines), last + radius)))
     blocks = []
     for path, (lines, ranges) in files.items():
         for first, last in _merged(ranges):
-            numbered = ["%5d| %s" % (n, lines[n - 1]) for n in range(first, last + 1)]
+            numbered = ["%5d| %s" % (n, _printable(lines[n - 1])) for n in range(first, last + 1)]
             blocks.append("\n".join(["### %s:%d-%d" % (path, first, last)] + numbered))
     return "\n\n".join(blocks)
 
@@ -263,13 +289,13 @@ def main(argv):
     except ValueError:
         print(USAGE, file=sys.stderr)
         return 2
-    # a narrow stdout (cp1252 on a Windows pipe) cannot carry arbitrary source text
-    if radius is not None and hasattr(sys.stdout, "reconfigure"):
+    # a narrow stdout (cp1252 on a Windows pipe) cannot carry arbitrary ids, paths or source text
+    if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     try:
         with open(findings_path, encoding="utf-8") as fh:
             doc = json.load(fh)
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, RecursionError) as exc:
         print("error: %s" % exc, file=sys.stderr)
         return 2
 

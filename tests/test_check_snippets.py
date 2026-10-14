@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """Test suite for assets/check_snippets_match_source.py."""
+import contextlib
+import io
 import json
 import os
 import re
@@ -7,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -24,6 +27,7 @@ RUNS = [
 NUMBERED = re.compile(r" *(\d+)\| ")
 BS = chr(92)  # backslash, spelled out so the UNC path below is unambiguous
 UNC = BS * 2 + "localhost" + BS + "share" + BS + "x.txt"  # this PC only
+CRLF = bytes([13, 10])
 
 
 def _write(root, name, data):
@@ -61,6 +65,14 @@ def _numbers(text):
 
 def _headings(text):
     return [l for l in text.splitlines() if l.startswith("### ")]
+
+
+def _main_quiet(argv):
+    """Run main() in this process; return (exit code, stdout text)."""
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        code = mod.main(["check_snippets_match_source.py"] + argv)
+    return code, out.getvalue()
 
 
 class TestCheckSnippets(unittest.TestCase):
@@ -149,6 +161,34 @@ class TestMergedWindows(unittest.TestCase):
         self.assertEqual(touching, ["### app.py:8-17"])
         self.assertEqual(gapped, ["### app.py:8-12", "### app.py:14-18"])
 
+    def test_line_end_is_windowed(self):
+        with tempfile.TemporaryDirectory() as d:
+            _write(d, "app.py", _lines(200))
+            span = mod.windows_for_finding({"file": "app.py", "line_start": 10, "line_end": 80}, d)
+            inverted = mod.windows_for_finding({"file": "app.py", "line_start": 80, "line_end": 10}, d)
+            end_only = mod.windows_for_finding({"file": "app.py", "line_end": 80}, d)
+        # lines 41-49 are cited too but fall between the two ends own windows, so the span is one block
+        self.assertEqual(_headings(span), ["### app.py:1-110"])
+        self.assertEqual(_numbers(span), list(range(1, 111)))
+        self.assertEqual(inverted, span)
+        self.assertEqual(_headings(end_only), ["### app.py:50-110"])
+
+    def test_span_running_past_the_end_is_clipped(self):
+        with tempfile.TemporaryDirectory() as d:
+            _write(d, "app.py", _lines(10))
+            out = mod.windows_for_finding({"file": "app.py", "line_start": 5, "line_end": 99}, d)
+        self.assertEqual(_headings(out), ["### app.py:1-10"])
+
+    def test_backslash_and_slash_spellings_share_one_block(self):
+        slash, back = "sub/dir/deep.py", "sub" + BS + "dir" + BS + "deep.py"
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, "sub", "dir"))
+            _write(d, slash, _lines(100))
+            found = [mod.windows_for_finding({"source_ref": slash + ":10", "sink_ref": back + ":12"}, d),
+                     mod.windows_for_finding({"source_ref": back + ":10", "sink_ref": slash + ":12"}, d)]
+        for out in found:
+            self.assertEqual(_headings(out), ["### sub/dir/deep.py:1-42"])
+
 
 class TestWindowsRobustness(unittest.TestCase):
     """Behaviour added beyond the brief: --windows prints file contents named by findings.json, and sources need not be UTF-8."""
@@ -221,6 +261,134 @@ class TestWindowsRobustness(unittest.TestCase):
                     proc = _run([doc, d] + bad)
                     self.assertEqual(proc.returncode, 2, proc.stdout)
                     self.assertIn("usage:", proc.stderr)
+
+
+    def test_plain_form_non_ascii_path_no_traceback(self):
+        name = "%s%s.py" % (chr(0x142), chr(0x4E2D))  # l-stroke and CJK: neither fits in cp1252
+        with tempfile.TemporaryDirectory() as d:
+            doc = _doc(d, [_finding(id=chr(0x142) + "1", file=name, source_ref=name + ":1")])
+            narrow = dict(os.environ, PYTHONIOENCODING="cp1252")  # a narrow stdout, as on a Windows pipe
+            proc = _run([doc, d], env=narrow)
+        self.assertNotIn("Traceback", proc.stderr)
+        self.assertEqual(proc.returncode, 1, proc.stderr)
+        self.assertIn(chr(0x142) + "1: file: '" + name + "' does not exist", proc.stdout)
+
+    def test_deeply_nested_findings_exit_2_without_traceback(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "findings.json")
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write("[" * 200000)
+            proc = _run([path, d])
+        self.assertEqual(proc.returncode, 2, proc.stdout)
+        self.assertNotIn("Traceback", proc.stderr)
+
+
+
+class TestCheckPhaseConfinement(unittest.TestCase):
+    """The check phase, like the window phase, only touches files under the target root."""
+
+    def test_out_of_root_ref_is_a_violation(self):
+        with tempfile.TemporaryDirectory() as d:
+            repo = os.path.join(d, "repo")
+            os.mkdir(repo)
+            _write(repo, "app.py", _lines(10))
+            _write(d, "secret.txt", _lines(10))  # a snippet from it would match, if it were read
+            secret = os.path.join(d, "secret.txt")
+            doc = _doc(d, [_finding(id="f1", source_ref="../secret.txt:1"),
+                           _finding(id="f2", sink_ref=secret + ":1"),
+                           _finding(id="f3", file="../secret.txt")])
+            touched = []
+            real_open, real_isfile = open, os.path.isfile
+
+            def spy_open(path, *args, **kwargs):
+                touched.append(os.fspath(path))
+                return real_open(path, *args, **kwargs)
+
+            def spy_isfile(path):
+                touched.append(os.fspath(path))
+                return real_isfile(path)
+
+            with mock.patch("builtins.open", spy_open):
+                with mock.patch("os.path.isfile", spy_isfile):
+                    code, out = _main_quiet([doc, repo])
+            plain = _run([doc, repo])
+        self.assertEqual(code, 1, out)
+        self.assertEqual(plain.returncode, 1, plain.stdout)
+        self.assertIn("f1: source_ref: cited file '../secret.txt' does not exist under target root", out)
+        self.assertIn("f2: sink_ref: cited file", out)
+        self.assertIn("f3: file: '../secret.txt' does not exist under target root", out)
+        self.assertIn("3 violation(s)", out)
+        seen = {os.path.normcase(os.path.realpath(p)) for p in touched}
+        self.assertNotIn(os.path.normcase(os.path.realpath(secret)), seen)
+
+    @unittest.skipUnless(os.name == "nt", "UNC paths are a Windows form")
+    def test_unc_ref_never_reaches_isfile_or_realpath(self):
+        seen = []
+        real_isfile, real_realpath = os.path.isfile, os.path.realpath
+
+        def stub(real, unc_answer):
+            def call(path, *args, **kwargs):
+                seen.append(path)
+                return unc_answer if "localhost" in path else real(path, *args, **kwargs)
+            return call
+
+        with tempfile.TemporaryDirectory() as d:
+            _write(d, "app.py", _lines(10))
+            doc = _doc(d, [_finding(id="f1", file=UNC), _finding(id="f2", source_ref=UNC + ":1"),
+                           _finding(id="f3", sink_ref=UNC + ":2")])
+            for extra in ([], ["--windows"]):
+                with mock.patch("os.path.isfile", stub(real_isfile, False)):
+                    with mock.patch("os.path.realpath", stub(real_realpath, UNC)):
+                        code, out = _main_quiet([doc, d] + extra)
+                self.assertEqual(code, 1, out)
+        self.assertEqual([p for p in seen if "localhost" in p], [])
+
+
+
+class TestWindowContent(unittest.TestCase):
+    """What a window line may hold: numbered by LF alone, no control characters, a length cap."""
+
+    def test_form_feed_does_not_skew_line_numbers(self):
+        # FF, VT, NEL and U+2028 all break lines for str.splitlines() but not for an editor
+        odd = (bytes([0x0C]) + b"b" + bytes([0x0B]) + b"c" + bytes([0xC2, 0x85]) + b"d"
+               + bytes([0xE2, 0x80, 0xA8]) + b"e")
+        with tempfile.TemporaryDirectory() as d:
+            _write(d, "app.py", b"line 1\nline 2\nline 3a" + odd + b"\nline 4\nline 5\nline 6\n")
+            window = mod.windows_for_finding({"source_ref": "app.py:5"}, d, radius=0)
+            cited = _run([_doc(d, [_finding()]), d])
+            past_end = _run([_doc(d, [_finding(id="f2", line_end=8, sink_ref="app.py:8")]), d])
+        self.assertEqual(window, "### app.py:5-5\n    5| line 5")
+        self.assertEqual(cited.returncode, 0, cited.stdout)
+        self.assertEqual(past_end.returncode, 1, past_end.stdout)
+        self.assertIn("f2: line_end: 8 is out of range for app.py (6 lines)", past_end.stdout)
+        self.assertIn("f2: sink_ref: line 8 does not exist in 'app.py' (6 lines)", past_end.stdout)
+
+    def test_crlf_source_keeps_numbering_and_prints_clean_lines(self):
+        with tempfile.TemporaryDirectory() as d:
+            _write(d, "app.py", CRLF.join([b"line 1", b"line 2", b"line 3", b""]))
+            window = mod.windows_for_finding({"source_ref": "app.py:3"}, d)
+            doc = _doc(d, [_finding(line_start=3, line_end=3, code_snippet="line 3",
+                                    source_ref="app.py:3", sink_ref="app.py:3")])
+            plain = _run([doc, d])
+        self.assertEqual(window, "### app.py:1-3\n    1| line 1\n    2| line 2\n    3| line 3")
+        self.assertEqual(plain.returncode, 0, plain.stdout)
+
+    def test_long_lines_are_capped(self):
+        with tempfile.TemporaryDirectory() as d:
+            _write(d, "min.js", b"\n".join([b"x" * 500, b"y" * 501, b"z" * 2000]) + b"\n")
+            out = mod.windows_for_finding({"source_ref": "min.js:2"}, d)
+        cut = chr(0x2026)
+        self.assertEqual(out.splitlines()[1:], ["    1| " + "x" * 500,
+                                                 "    2| " + "y" * 500 + cut + "[+1 chars]",
+                                                 "    3| " + "z" * 500 + cut + "[+1500 chars]"])
+
+    def test_control_characters_are_replaced_in_windows(self):
+        raw = b"a" + bytes([0]) + b"b" + bytes([0x1B]) + b"[31mc" + bytes([9]) + b"d"  # NUL and ESC go; the tab stays
+        with tempfile.TemporaryDirectory() as d:
+            _write(d, "app.py", b"line 1\n" + raw + b"\nline 3\n")
+            out = mod.windows_for_finding({"source_ref": "app.py:2"}, d, radius=0)
+        bad = chr(0xFFFD)
+        self.assertEqual(out, "### app.py:2-2\n    2| a" + bad + "b" + bad + "[31mc" + chr(9) + "d")
 
 
 if __name__ == "__main__":
