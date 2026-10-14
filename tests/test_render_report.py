@@ -1,0 +1,383 @@
+#!/usr/bin/env python3
+"""Test suite for assets/render_report.py."""
+import html
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+ASSETS = os.path.join(ROOT, "skills", "security-scan", "assets")
+sys.path.insert(0, ASSETS)
+
+import render_report as mod  # noqa: E402
+
+CLI = os.path.join(ASSETS, "render_report.py")
+CHECKER = os.path.join(HERE, "check_report_matches_json.py")
+VALID = os.path.join(HERE, "fixtures", "valid.json")
+SCAN_DIR = os.path.join(HERE, "fixtures", "vulnerable-app", "security-scan")
+RUNS = [os.path.join(SCAN_DIR, "vulnerable-app_2026-08-27_run-%d_findings.json" % n) for n in (1, 2)]
+SECTIONS = [
+    ("1", "Executive summary"),
+    ("2", "Findings"),
+    ("3", "Exploit chains"),
+    ("4", "Positive controls observed"),
+    ("5", "Audit trail appendix — findings considered and rejected"),
+    ("6", "Coverage"),
+    ("7", "Since last run"),
+    ("8", "Closing note"),
+]
+CLOSING_NOTE = (
+    "These are LLM-generated triage candidates requiring human review, not confirmed vulnerabilities. "
+    "The call-graph and reachability reasoning behind them is a best-effort textual read, not a compiled one, "
+    "and can miss dynamic dispatch, reflection, and framework routing."
+)
+TIERS = ["critical", "high", "medium", "low", "informational"]
+GROWN_HTML = [  # _grown() gives every count a different value, so a slot wired to the wrong field shows
+    "<title>Security Scan — demo</title>",
+    '<div class="subtitle">demo</div>',
+    'Target: <span class="val">C:/Projects/demo</span>',
+    'Date: <span class="val">2026-08-26</span>',
+    'Files: <span class="val">41</span>',
+    'Stack: <span class="val">python, flask</span>',
+    'Commit: <span class="val">0f1e2d3c4b5a69788796a5b4c3d2e1f001234567</span>',
+    'Working tree: <span class="val">dirty (uncommitted changes)</span>',
+    'id="stat-total">10<', 'id="stat-critical">1<', 'id="stat-high">2<', 'id="stat-medium">3<', 'id="stat-low">4<',
+    '<div class="stat-value">3</div><div class="stat-label">Exploit Chains',
+    ">41 files<", ">9 raw<", ">8 kept<", ">7 TP<", ">→ 6<", ">3 chains<", ">6 validated<",
+    ">10 checked · 0 skipped (unchanged)<",
+    "Showing 10 of 10 findings",
+    "Generated 2026-08-26",
+    "9 raw → 6 verified unique findings",
+    'Critical Findings (<span class="tier-count">1</span>)',
+    'High Findings (<span class="tier-count">2</span>)',
+    'Medium Findings (<span class="tier-count">3</span>)',
+    'Low Findings (<span class="tier-count">4</span>)',
+    "Exploit Chains (3)", "Positive Security Controls (2)", "Audit Trail — Rejected (1)",
+    '<div class="mini-stat-value">4/5</div><div class="mini-stat-label">Chunks Completed',
+    '<div class="mini-stat-value">40/42</div><div class="mini-stat-label">Files Examined',
+]
+GROWN_MD = [
+    "| Critical | 1 |", "| High | 2 |", "| Medium | 3 |", "| Low | 4 |", "| Informational | 0 |",
+    "| **Total findings** | **10** |",
+    "10 finding(s): 1 critical, 2 high, 3 medium, 4 low; 3 exploit chain(s); "
+    "1 candidate(s) rejected and listed in the audit trail.",
+    "**Target:** `C:/Projects/demo`", "**Date:** 2026-08-26", "**Files scanned:** 41 (python, flask)",
+    "**Run:** 1 (mode: additive; 0 prior run(s))",
+    "- **Chunks:** 4/5 planned chunks completed", "- **Files:** 40/42 files in scope examined",
+]
+KEEP = {"severity", "reason_code"}
+PROBE = "<xss-probe>"
+
+
+def _load(path):
+    with open(path, encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def _template():
+    with open(os.path.join(ASSETS, "report-template.html"), encoding="utf-8") as fh:
+        return fh.read()
+
+
+def _docs():
+    return [_load(path) for path in [VALID] + RUNS]
+
+
+def _render(doc):
+    return mod.render_markdown(doc), mod.render_html(doc, _template())
+
+
+def _cli(args):
+    return subprocess.run([sys.executable, CLI] + args, capture_output=True, encoding="utf-8")
+
+
+def _write_json(directory, doc):
+    path = os.path.join(directory, "findings.json")
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump(doc, fh)
+    return path
+
+
+def _grown(counts):
+    doc = _load(VALID)
+    template, doc["findings"] = doc["findings"][0], []
+    for tier, count in zip(TIERS, counts):
+        for _ in range(count):
+            finding = json.loads(json.dumps(template))
+            finding["id"] = "%016x" % len(doc["findings"]) if doc["findings"] else template["id"]
+            finding["severity"]["overall"] = tier
+            doc["findings"].append(finding)
+    doc["chains"] = [dict(doc["chains"][0], id="%016x" % (0xAAAABBBBCCCCDD00 + n)) for n in range(3)]
+    doc["positive_controls"] *= 2
+    doc["run"].update(file_count=41, dirty=True)
+    doc["coverage"].update(chunks_planned=5, chunks_completed=4, files_in_scope=42, files_examined=40)
+    doc["coverage"]["stage_counts"].update(raw=9, filtered=8, verified=7, deduped=6)
+    return doc
+
+
+def _poison(node):
+    # every free-text string becomes markup, so an unescaped interpolation shows up in the page
+    pairs = node.items() if isinstance(node, dict) else enumerate(node)
+    for key, value in list(pairs):
+        if key in KEEP:
+            continue
+        if isinstance(value, (dict, list)):
+            _poison(value)
+        elif isinstance(value, str):
+            node[key] = PROBE
+
+
+class TestRenderReport(unittest.TestCase):
+    def test_basename_from_run(self):
+        self.assertEqual(mod.report_basename(_load(VALID)), "demo_2026-08-26_run-1")
+        self.assertEqual(
+            [mod.report_basename(_load(path)) for path in RUNS],
+            ["vulnerable-app_2026-08-27_run-1", "vulnerable-app_2026-08-27_run-2"],
+        )
+        windows = _load(VALID)
+        windows["run"]["target_path"] = "C:\\Projects\\demo\\"
+        self.assertEqual(mod.report_basename(windows), "demo_2026-08-26_run-1")
+        # nothing from the document may carry a path separator into the file name
+        for field, value in (("date", "../../etc/x"), ("date", "20260826"), ("target_path", "/")):
+            doc = _load(VALID)
+            doc["run"][field] = value
+            with self.subTest(field=field, value=value), self.assertRaises(mod.MissingField):
+                mod.report_basename(doc)
+
+    def test_markdown_has_all_eight_sections(self):
+        for doc in _docs():
+            md = mod.render_markdown(doc)
+            self.assertEqual(re.findall(r"^## (\d)\. (.+)$", md, re.M), SECTIONS)
+            self.assertIn(CLOSING_NOTE, md)
+        self.assertIn(
+            "4 finding(s): 0 critical, 2 high, 2 medium, 0 low; 2 exploit chain(s); "
+            "2 candidate(s) rejected and listed in the audit trail.",
+            mod.render_markdown(_load(RUNS[0])),
+        )
+        md = mod.render_markdown(_grown((1, 2, 3, 4, 0)))
+        for expected in GROWN_MD:
+            self.assertIn(expected, md)
+        # a value cannot forge a section or close its own code fence
+        doc = _load(VALID)
+        doc["findings"][0]["title"] = "x\n## 9. Injected"
+        self.assertEqual(re.findall(r"^## (\d)\. (.+)$", mod.render_markdown(doc), re.M), SECTIONS)
+        snippet = "a\n```\n## 9. Injected\n```"
+        doc["findings"][0]["code_snippet"] = snippet
+        self.assertIn("````\n%s\n````" % snippet, mod.render_markdown(doc))
+
+    def test_html_has_no_unreplaced_placeholders(self):
+        for doc in _docs():
+            self.assertNotIn("{{", mod.render_html(doc, _template()))
+        # each slot carries the field the placeholder map names
+        page = mod.render_html(_grown((1, 2, 3, 4, 0)), _template())
+        for expected in GROWN_HTML:
+            self.assertIn(expected, page)
+        self.assertIn("Apache License 2.0", page)  # the licence notice is the one template comment kept
+        doc = _load(VALID)
+        self.assertIn('Working tree: <span class="val">clean</span>', mod.render_html(doc, _template()))
+        doc["run"]["commit"], doc["run"]["dirty"] = None, True
+        page = mod.render_html(doc, _template())
+        self.assertIn('Commit: <span class="val">not a git repository</span>', page)
+        self.assertIn('Working tree: <span class="val">dirty (uncommitted changes)</span>', page)
+        # a value is escaped, and a value that looks like a slot is data rather than a slot
+        doc = _load(RUNS[0])
+        date = doc["run"]["date"]
+        doc["run"]["prior_runs"] = [{"n": 1, "date": "d", "findings_count": 1}]
+        doc["run"]["apparently_fixed"] = ["x"]
+        _poison(doc)
+        doc["run"]["date"] = date
+        for chain in doc["chains"]:
+            chain["severity"] = PROBE
+        for finding in doc["findings"]:
+            finding["status"] = PROBE
+        doc["findings"][0]["title"] = "{{APP_NAME}}"
+        page = mod.render_html(doc, _template())
+        self.assertNotIn("<xss-probe", page.lower())
+        self.assertIn("&lt;xss-probe&gt;", page)
+        self.assertIn("{{APP_NAME}}", page)
+
+    def test_every_finding_id_in_both_outputs(self):
+        for doc in _docs():
+            md, page = _render(doc)
+            for item in doc["findings"] + doc["rejected"] + doc["chains"]:
+                self.assertIn(item["id"], md)
+                self.assertIn(item["id"], page)
+            for finding in doc["findings"]:  # and the text the card and the section are made of
+                for key in ("impact", "exploit_scenario", "recommendation", "code_snippet"):
+                    self.assertIn(finding[key], md)
+                for precondition in finding["preconditions"]:
+                    self.assertIn(precondition, md)
+                for ref in finding["also_seen_at"]:
+                    self.assertIn(ref, md)
+                    self.assertIn(html.escape(ref), page)
+                for threat in finding["threat_ids"]:
+                    self.assertIn(">%s<" % threat, page)
+                for text in (finding["description"], finding["exploit_scenario"], finding["recommendation"],
+                             finding["code_snippet"], finding["confidence"]["reason"],
+                             finding["source_ref"], finding["sink_ref"], finding["cvss_vector"]):
+                    self.assertIn(html.escape(text), page)
+            if not doc["rejected"]:
+                self.assertIn("Nothing was rejected this run.", md)
+                self.assertIn("No candidates were rejected this run (<code>rejected</code> is empty).", page)
+            for item in doc["rejected"]:
+                self.assertIn(item["reason"], md)
+                self.assertIn(html.escape(item["reason"]), page)
+                if item["reason_code"] == "DUPLICATE_OF":
+                    self.assertIn("of `%s`" % item["duplicate_of"], md)
+                    self.assertIn("duplicate of <code>%s</code>" % item["duplicate_of"], page)
+            for chain in doc["chains"]:
+                self.assertIn(chain["narrative"], md)
+                self.assertIn(html.escape(chain["narrative"]), page)
+            for control in doc["positive_controls"]:
+                self.assertIn(control["description"], md)
+                self.assertIn(html.escape(control["description"]), page)
+            coverage = doc["coverage"]
+            for skipped in coverage["lenses_skipped"]:  # coverage disclosure: lens and reason, in both
+                self.assertIn(skipped["lens"], md)
+                self.assertIn(skipped["reason"], md)
+                self.assertIn(html.escape(skipped["reason"]), page)
+            for note in coverage["truncation_notes"]:
+                self.assertIn(note, md)
+                self.assertIn(html.escape(note), page)
+        self.assertIn(  # a chain step is its finding's id and title, in step order
+            '<span class="chain-step">0d8fb43b27bc77bd Unauthenticated SQL injection in username search</span> '
+            '<span class="chain-arrow">&rarr;</span> '
+            '<span class="chain-step">5a64e98f5aacf062 Passwords stored with unsalted MD5</span>',
+            mod.render_html(_load(RUNS[0]), _template()),
+        )
+        doc = _grown((1, 1, 1, 1, 1))
+        md, page = _render(doc)
+        for finding in doc["findings"]:
+            self.assertIn(finding["id"], md)
+            self.assertIn(finding["id"], page)
+        self.assertIn("5 finding(s): 1 critical, 1 high, 1 medium, 1 low, 1 informational; ", md)
+        self.assertIn("### Informational severity", md)
+        self.assertIn('<div class="section" data-tier="info">', page)
+
+    def test_null_cwe_renders_dash(self):
+        doc = _load(VALID)
+        doc["findings"][0]["cwe"] = None
+        md, page = _render(doc)
+        self.assertIn("- **CWE:** —", md)
+        self.assertIn('<span class="badge badge-cwe">—</span>', page)
+        self.assertNotIn("None", md)
+        self.assertNotIn("None", page)
+
+    def test_zero_findings_renders(self):
+        doc = _load(VALID)
+        doc["findings"] = []
+        doc["chains"] = []
+        md, page = _render(doc)
+        self.assertIn("No findings", md)
+        self.assertIn("No findings", page)
+        self.assertIn("0 finding(s): 0 critical, 0 high, 0 medium, 0 low; 0 exploit chain(s)", md)
+
+    def test_missing_required_field_exits_1(self):
+        doc = _load(VALID)
+        del doc["run"]["date"]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = _write_json(tmp, doc)
+            out = os.path.join(tmp, "out")
+            proc = _cli([path, "--template-dir", ASSETS, "--out-dir", out])
+            self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+            self.assertIn("missing field for {{SCAN_DATE}}: run.date", proc.stdout)
+            self.assertFalse(os.path.exists(out), "nothing may be written on a missing field")
+            absent = _cli([os.path.join(tmp, "absent.json"), "--template-dir", ASSETS, "--out-dir", out])
+            self.assertEqual(absent.returncode, 2, absent.stdout)
+            nowhere = _cli([path, "--template-dir", os.path.join(tmp, "none"), "--out-dir", out])
+            self.assertEqual(nowhere.returncode, 2, nowhere.stdout)
+        # a document that cannot be rendered faithfully names the field, never a guess
+        broken = []
+        for label, edit in (
+            ("findings[0].severity.overall", lambda d: d["findings"][0]["severity"].update(overall="banana")),
+            ("chains[0].steps[0]", lambda d: d["chains"][0]["steps"].__setitem__(0, "0" * 16)),
+            ("rejected[0].duplicate_of", lambda d: d["rejected"][0].update(reason_code="DUPLICATE_OF")),
+            ("coverage.stage_counts.raw", lambda d: d["coverage"]["stage_counts"].pop("raw")),
+        ):
+            doc = _load(VALID)
+            edit(doc)
+            broken.append((label, doc))
+        for label, doc in broken:
+            with self.subTest(label), self.assertRaises(mod.MissingField) as caught:
+                _render(doc)
+            self.assertIn(label, str(caught.exception))
+        with self.assertRaises(mod.MissingField) as caught:
+            mod.render_html(_load(VALID), _template() + "{{NO_SUCH_SLOT}}")
+        self.assertEqual(caught.exception.slot, "NO_SUCH_SLOT")
+        with self.assertRaises(ValueError):  # a template without the S10 tile is not this renderer's template
+            mod.render_html(_load(VALID), "<html></html>")
+
+    def test_s10_skip_count_rendered(self):
+        doc = _load(RUNS[1])
+        md, page = _render(doc)
+        self.assertIn("4 checked · 0 skipped (unchanged)", page)
+        doc["coverage"]["stage_counts"]["s10_skipped_unchanged"] = 3
+        md, page = _render(doc)
+        self.assertIn("1 checked · 3 skipped (unchanged)", page)
+        self.assertIn("Fact-Verification (S10)</div><div class=\"vuln-detail-content\">1 checked · 3 skipped (unchanged)<", page)
+        self.assertIn("- **Fact-verification (s10):** 1 checked · 3 skipped (unchanged)", md)
+        doc["coverage"]["stage_counts"]["s10_skipped_unchanged"] = 5
+        with self.assertRaises(mod.MissingField):
+            mod.render_html(doc, _template())
+
+    def test_apparently_fixed_rendered(self):
+        fixed = "aaaabbbbccccdddd"  # also valid.json's chain id, so only the text after the heading counts
+        doc = _load(VALID)
+        doc["run"]["apparently_fixed"] = [fixed]
+        md, page = _render(doc)
+        self.assertIn(fixed, md.split("## 7. Since last run")[1])
+        self.assertIn(fixed, page.split("Since Last Run")[-1])
+        doc["run"]["apparently_fixed"] = []
+        md, page = _render(doc)
+        self.assertNotIn(fixed, md.split("## 7. Since last run")[1])
+        self.assertNotIn(fixed, page.split("Since Last Run")[-1])
+        for out in (md, page):
+            self.assertIn("No prior-run findings are absent this run.", out)
+        # each finding's status and first_seen_run are stated too
+        md, page = _render(_load(RUNS[1]))
+        self.assertIn("- **Carried:** `0d8fb43b27bc77bd` (first seen run 1)", md)
+        self.assertIn("- **id:** `0d8fb43b27bc77bd` (first seen run 1)", md)
+        self.assertIn("#### [HIGH] Unauthenticated SQL injection in username search — carried", md)
+        self.assertIn("- **New:** none", md)
+        self.assertEqual(page.count('badge badge-status carried">CARRIED &middot; first seen run 1<'), 4)
+        self.assertIn('<div class="mini-stat carried"><div class="mini-stat-value">4<', page)
+        self.assertNotIn("badge-status new", mod.render_html(_load(RUNS[0]), _template()))
+
+    def test_report_matches_json_passes(self):
+        for path in RUNS:
+            stem = os.path.basename(path)[: -len("_findings.json")]
+            with tempfile.TemporaryDirectory() as tmp:
+                proc = _cli([path, "--template-dir", ASSETS, "--out-dir", tmp])
+                self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+                md = os.path.join(tmp, stem + "_report.md")
+                page = os.path.join(tmp, stem + "_report.html")
+                self.assertEqual(proc.stdout.splitlines(), [md, page])
+                check = subprocess.run([sys.executable, CHECKER, path, md, page],
+                                       capture_output=True, encoding="utf-8")
+                self.assertEqual(check.returncode, 0, check.stdout)
+                for written in (md, page):  # LF on every platform, so one document renders to one set of bytes
+                    with open(written, "rb") as fh:
+                        self.assertNotIn(b"\r", fh.read())
+            self.assertTrue(os.path.exists(os.path.join(SCAN_DIR, stem + "_report.md")))
+            self.assertTrue(os.path.exists(os.path.join(SCAN_DIR, stem + "_report.html")))
+        # repo text can carry a lone surrogate, a terminal escape and a CR: none may break the write or reach a file raw
+        doc = _load(RUNS[0])
+        doc["findings"][0]["code_snippet"] = "a\udce9b\x1b[31mc\x9bd\re\r\nf\x00g\x7fh"
+        with tempfile.TemporaryDirectory() as tmp:
+            proc = _cli([_write_json(tmp, doc), "--template-dir", ASSETS, "--out-dir", tmp])
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            for written in proc.stdout.splitlines():
+                with open(written, "rb") as fh:
+                    data = fh.read()
+                self.assertIn(b"a\\udce9b\\x1b[31mc\\x9bd\ne\nf\\x00g\\x7fh", data)
+                for raw in (b"\x1b", b"\r", b"\x00", b"\x7f"):
+                    self.assertNotIn(raw, data)
+
+
+if __name__ == "__main__":
+    unittest.main()

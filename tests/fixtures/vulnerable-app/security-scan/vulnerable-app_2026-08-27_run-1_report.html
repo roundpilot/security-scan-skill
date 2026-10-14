@@ -1,10 +1,10 @@
 <!DOCTYPE html>
+<!-- Modified from visa/visa-vulnerability-agentic-harness (https://github.com/visa/visa-vulnerability-agentic-harness), Apache License 2.0, Copyright 2026 Visa, Inc. See NOTICE for details. -->
 <html lang="en">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Security Scan — vulnerable-app</title>
-
 <style>
   :root {
     --bg: #0a0e1a;
@@ -298,7 +298,7 @@
     <div class="pipeline-stage done"><div class="stage-id">S7</div><div class="stage-name">Dedup</div><div class="stage-result">→ 4</div></div>
     <div class="pipeline-stage done"><div class="stage-id">S8</div><div class="stage-name">Chain</div><div class="stage-result">2 chains</div></div>
     <div class="pipeline-stage done"><div class="stage-id">S9</div><div class="stage-name">Emit JSON</div><div class="stage-result">4 validated</div></div>
-    <div class="pipeline-stage done"><div class="stage-id">S10</div><div class="stage-name">Fact-Verify</div><div class="stage-result">4 confirmed</div></div>
+    <div class="pipeline-stage done"><div class="stage-id">S10</div><div class="stage-name">Fact-Verify</div><div class="stage-result">4 checked · 0 skipped (unchanged)</div></div>
     <div class="pipeline-stage done"><div class="stage-id">S11</div><div class="stage-name">Render</div><div class="stage-result">MD + HTML</div></div>
   </div>
 </div>
@@ -319,81 +319,49 @@
 <div class="filter-status" id="filterStatus">Showing 4 of 4 findings</div>
 <div class="print-note">Printed/exported copies show every finding regardless of any on-screen filter that was active when this page was printed.</div>
 
-  <div class="section" data-tier="high">
-    <div class="section-title"><span class="sev-dot high"></span> High Findings (<span class="tier-count">2</span>)</div>
-
-  <div class="vuln-card high">
-    <div class="vuln-header" onclick="toggle(this)">
-      <div class="vuln-header-left">
-        <span class="vuln-id high">0d8fb43b27bc77bd</span>
-        <span class="vuln-title">Unauthenticated SQL injection in username search</span>
-      </div>
-      <div class="vuln-meta">
-        <span class="badge badge-sev high">HIGH</span>
-        <span class="badge badge-cwe">CWE-89</span>
-        <span class="badge badge-conf">CONF 0.95</span>
-        <span class="badge badge-cvss">CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N</span>
-        <span class="chevron">&#9660;</span>
-      </div>
+<div class="section" data-tier="high">
+  <div class="section-title"><span class="sev-dot high"></span> High Findings (<span class="tier-count">2</span>)</div>
+<div class="vuln-card high">
+  <div class="vuln-header" onclick="toggle(this)">
+    <div class="vuln-header-left">
+      <span class="vuln-id high">0d8fb43b27bc77bd</span>
+      <span class="vuln-title">Unauthenticated SQL injection in username search</span>
     </div>
-    <div class="vuln-body">
-      <div class="vuln-detail">
-        <div class="vuln-detail-label">Description</div>
-        <div class="vuln-detail-content"><p>GET /search reads request.args.get('q') at routes.py:27 with no validation, then at routes.py:31 builds a SQL string with an f-string embedding that value verbatim inside a LIKE '%...%' clause, executed unmodified via conn.execute(sql) at routes.py:32. Nothing between the read and the execute call validates, escapes, or parameterises the value.</p></div>
-      </div>
-      <div class="vuln-detail">
-        <div class="vuln-detail-label">Vulnerable Code</div>
-        <div class="code-block">sql = f"SELECT id, username, email FROM users WHERE username LIKE '%{query}%'"
-        rows = conn.execute(sql).fetchall()</div>
-        <div class="vuln-location">app/routes.py:27-32</div>
-      </div>
-      <div class="vuln-grid">
-        <div class="callout-exploit">
-          <div class="callout-header"><span class="callout-icon">!</span><span class="callout-title">Exploit Scenario</span></div>
-          <div class="callout-body">Send GET /search?q=x' UNION SELECT username, password_hash, NULL FROM users-- to close the LIKE clause and append a UNION SELECT that returns every username and password_hash in place of the intended id/username/email columns.</div>
-        </div>
-        <div class="callout-recommend">
-          <div class="callout-header"><span class="callout-icon">+</span><span class="callout-title">Recommendation</span></div>
-          <div class="callout-body">Replace the f-string at app/routes.py:31 with a parameterised query, e.g. conn.execute("SELECT id, username, email FROM users WHERE username LIKE ?", (f"%{query}%",)), mirroring the binding already used correctly in get_account() at routes.py:52-54.</div>
-        </div>
-      </div>
-      <div class="vuln-detail">
-        <div class="vuln-detail-label">Data Flow</div>
-        <div class="vuln-detail-content"><strong>Source:</strong> app/routes.py:27<br><strong>Sink:</strong> app/routes.py:31</div>
-      </div>
-      <div class="vuln-detail">
-        <div class="vuln-detail-label">Confidence</div>
-        <div class="vuln-detail-content"><strong>0.95</strong> &mdash; Traced request.args['q'] directly into an f-string that builds the SQL text executed by conn.execute() with no parameterisation, allow-list, or escaping anywhere on the path; confirmed no other middleware sits in front of this route.</div>
-      </div>
-        <div class="vuln-detail" style="margin-bottom:0;">
-          <div class="vuln-detail-label">Threat Model</div>
-          <div class="vuln-detail-content"><span class="badge badge-threat">T1</span></div>
-        </div>
+    <div class="vuln-meta">
+      <span class="badge badge-sev high">HIGH</span>
+      <span class="badge badge-cwe">CWE-89</span>
+      <span class="badge badge-conf">CONF 0.95</span>
+      <span class="badge badge-cvss">CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N</span>
+      <span class="chevron">&#9660;</span>
     </div>
   </div>
-
-  <div class="vuln-card high">
-    <div class="vuln-header" onclick="toggle(this)">
-      <div class="vuln-header-left">
-        <span class="vuln-id high">11cf639277f83687</span>
-        <span class="vuln-title">Unauthenticated path traversal in file download</span>
-      </div>
-      <div class="vuln-meta">
-        <span class="badge badge-sev high">HIGH</span>
-        <span class="badge badge-cwe">CWE-22</span>
-        <span class="badge badge-conf">CONF 0.95</span>
-        <span class="badge badge-cvss">CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N</span>
-        <span class="chevron">&#9660;</span>
-      </div>
+  <div class="vuln-body">
+    <div class="vuln-detail"><div class="vuln-detail-label">Description</div><div class="vuln-detail-content"><p>GET /search reads request.args.get(&#x27;q&#x27;) at routes.py:27 with no validation, then at routes.py:31 builds a SQL string with an f-string embedding that value verbatim inside a LIKE &#x27;%...%&#x27; clause, executed unmodified via conn.execute(sql) at routes.py:32. Nothing between the read and the execute call validates, escapes, or parameterises the value.</p></div></div>
+    <div class="vuln-detail"><div class="vuln-detail-label">Vulnerable Code</div><div class="code-block">sql = f&quot;SELECT id, username, email FROM users WHERE username LIKE &#x27;%{query}%&#x27;&quot;
+        rows = conn.execute(sql).fetchall()</div><div class="vuln-location">app/routes.py:27-32</div></div>
+    <div class="vuln-grid"><div class="callout-exploit"><div class="callout-header"><span class="callout-icon">!</span><span class="callout-title">Exploit Scenario</span></div><div class="callout-body">Send GET /search?q=x&#x27; UNION SELECT username, password_hash, NULL FROM users-- to close the LIKE clause and append a UNION SELECT that returns every username and password_hash in place of the intended id/username/email columns.</div></div><div class="callout-recommend"><div class="callout-header"><span class="callout-icon">+</span><span class="callout-title">Recommendation</span></div><div class="callout-body">Replace the f-string at app/routes.py:31 with a parameterised query, e.g. conn.execute(&quot;SELECT id, username, email FROM users WHERE username LIKE ?&quot;, (f&quot;%{query}%&quot;,)), mirroring the binding already used correctly in get_account() at routes.py:52-54.</div></div></div>
+    <div class="vuln-detail"><div class="vuln-detail-label">Data Flow</div><div class="vuln-detail-content"><strong>Source:</strong> app/routes.py:27<br><strong>Sink:</strong> app/routes.py:31</div></div>
+    <div class="vuln-detail"><div class="vuln-detail-label">Confidence</div><div class="vuln-detail-content"><strong>0.95</strong> &mdash; Traced request.args[&#x27;q&#x27;] directly into an f-string that builds the SQL text executed by conn.execute() with no parameterisation, allow-list, or escaping anywhere on the path; confirmed no other middleware sits in front of this route.</div></div>
+    <div class="vuln-detail" style="margin-bottom:0;"><div class="vuln-detail-label">Threat Model</div><div class="vuln-detail-content"><span class="badge badge-threat">T1</span></div></div>
+  </div>
+</div>
+<div class="vuln-card high">
+  <div class="vuln-header" onclick="toggle(this)">
+    <div class="vuln-header-left">
+      <span class="vuln-id high">11cf639277f83687</span>
+      <span class="vuln-title">Unauthenticated path traversal in file download</span>
     </div>
-    <div class="vuln-body">
-      <div class="vuln-detail">
-        <div class="vuln-detail-label">Description</div>
-        <div class="vuln-detail-content"><p>GET /download reads request.args.get('file') at files.py:18 with only an empty-value check, joins it onto UPLOAD_DIR at files.py:22 with os.path.join (which discards UPLOAD_DIR outright if filename is itself an absolute/rooted path), and passes the result straight to send_file() at files.py:27. No os.path.realpath/os.path.commonpath check ever confirms the resolved path is still inside UPLOAD_DIR.</p></div>
-      </div>
-      <div class="vuln-detail">
-        <div class="vuln-detail-label">Vulnerable Code</div>
-        <div class="code-block">filename = request.args.get("file")
+    <div class="vuln-meta">
+      <span class="badge badge-sev high">HIGH</span>
+      <span class="badge badge-cwe">CWE-22</span>
+      <span class="badge badge-conf">CONF 0.95</span>
+      <span class="badge badge-cvss">CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N</span>
+      <span class="chevron">&#9660;</span>
+    </div>
+  </div>
+  <div class="vuln-body">
+    <div class="vuln-detail"><div class="vuln-detail-label">Description</div><div class="vuln-detail-content"><p>GET /download reads request.args.get(&#x27;file&#x27;) at files.py:18 with only an empty-value check, joins it onto UPLOAD_DIR at files.py:22 with os.path.join (which discards UPLOAD_DIR outright if filename is itself an absolute/rooted path), and passes the result straight to send_file() at files.py:27. No os.path.realpath/os.path.commonpath check ever confirms the resolved path is still inside UPLOAD_DIR.</p></div></div>
+    <div class="vuln-detail"><div class="vuln-detail-label">Vulnerable Code</div><div class="code-block">filename = request.args.get(&quot;file&quot;)
     if not filename:
         abort(400)
 
@@ -402,266 +370,127 @@
     if not os.path.isfile(path):
         abort(404)
 
-    return send_file(path)</div>
-        <div class="vuln-location">app/files.py:18-27</div>
-      </div>
-      <div class="vuln-grid">
-        <div class="callout-exploit">
-          <div class="callout-header"><span class="callout-icon">!</span><span class="callout-title">Exploit Scenario</span></div>
-          <div class="callout-body">Send GET /download?file=../../app/config.py so os.path.join(UPLOAD_DIR, '../../app/config.py') resolves back to the application's own app/config.py, returning its full source -- including the hardcoded ACME_PAYMENTS_API_KEY -- in the HTTP response body.</div>
-        </div>
-        <div class="callout-recommend">
-          <div class="callout-header"><span class="callout-icon">+</span><span class="callout-title">Recommendation</span></div>
-          <div class="callout-body">After building path at files.py:22, resolve it with os.path.realpath and reject the request (400/403) unless os.path.commonpath([realpath, os.path.realpath(UPLOAD_DIR)]) == os.path.realpath(UPLOAD_DIR); additionally reject any filename containing a path separator via werkzeug.utils.secure_filename() before the join.</div>
-        </div>
-      </div>
-      <div class="vuln-detail">
-        <div class="vuln-detail-label">Data Flow</div>
-        <div class="vuln-detail-content"><strong>Source:</strong> app/files.py:18<br><strong>Sink:</strong> app/files.py:22</div>
-      </div>
-      <div class="vuln-detail">
-        <div class="vuln-detail-label">Confidence</div>
-        <div class="vuln-detail-content"><strong>0.95</strong> &mdash; Traced request.args['file'] directly into os.path.join(UPLOAD_DIR, filename) with no realpath/containment check before send_file(); confirmed no auth decorator or path-sanitising helper exists anywhere in the file or its imports.</div>
-      </div>
-        <div class="vuln-detail" style="margin-bottom:0;">
-          <div class="vuln-detail-label">Threat Model</div>
-          <div class="vuln-detail-content"><span class="badge badge-threat">T2</span></div>
-        </div>
+    return send_file(path)</div><div class="vuln-location">app/files.py:18-27</div></div>
+    <div class="vuln-grid"><div class="callout-exploit"><div class="callout-header"><span class="callout-icon">!</span><span class="callout-title">Exploit Scenario</span></div><div class="callout-body">Send GET /download?file=../../app/config.py so os.path.join(UPLOAD_DIR, &#x27;../../app/config.py&#x27;) resolves back to the application&#x27;s own app/config.py, returning its full source -- including the hardcoded ACME_PAYMENTS_API_KEY -- in the HTTP response body.</div></div><div class="callout-recommend"><div class="callout-header"><span class="callout-icon">+</span><span class="callout-title">Recommendation</span></div><div class="callout-body">After building path at files.py:22, resolve it with os.path.realpath and reject the request (400/403) unless os.path.commonpath([realpath, os.path.realpath(UPLOAD_DIR)]) == os.path.realpath(UPLOAD_DIR); additionally reject any filename containing a path separator via werkzeug.utils.secure_filename() before the join.</div></div></div>
+    <div class="vuln-detail"><div class="vuln-detail-label">Data Flow</div><div class="vuln-detail-content"><strong>Source:</strong> app/files.py:18<br><strong>Sink:</strong> app/files.py:22</div></div>
+    <div class="vuln-detail"><div class="vuln-detail-label">Confidence</div><div class="vuln-detail-content"><strong>0.95</strong> &mdash; Traced request.args[&#x27;file&#x27;] directly into os.path.join(UPLOAD_DIR, filename) with no realpath/containment check before send_file(); confirmed no auth decorator or path-sanitising helper exists anywhere in the file or its imports.</div></div>
+    <div class="vuln-detail" style="margin-bottom:0;"><div class="vuln-detail-label">Threat Model</div><div class="vuln-detail-content"><span class="badge badge-threat">T2</span></div></div>
+  </div>
+</div>
+</div>
+
+<div class="section" data-tier="medium">
+  <div class="section-title"><span class="sev-dot medium"></span> Medium Findings (<span class="tier-count">2</span>)</div>
+<div class="vuln-card medium">
+  <div class="vuln-header" onclick="toggle(this)">
+    <div class="vuln-header-left">
+      <span class="vuln-id medium">950da6df3a569e17</span>
+      <span class="vuln-title">Hardcoded third-party API key in source</span>
+    </div>
+    <div class="vuln-meta">
+      <span class="badge badge-sev medium">MEDIUM</span>
+      <span class="badge badge-cwe">CWE-798</span>
+      <span class="badge badge-conf">CONF 0.9</span>
+      <span class="badge badge-cvss">CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:L/A:N</span>
+      <span class="chevron">&#9660;</span>
     </div>
   </div>
+  <div class="vuln-body">
+    <div class="vuln-detail"><div class="vuln-detail-label">Description</div><div class="vuln-detail-content"><p>config.py:15 assigns ACME_PAYMENTS_API_KEY a live-looking literal value directly in source. app/routes.py imports it and uses it verbatim to build a Bearer Authorization header at routes.py:19, so anyone with read access to this repository (current or former contributors, CI systems, anyone who later clones or forks it) can extract and reuse this credential against Acme&#x27;s API without needing to compromise the running application at all.</p></div></div>
+    <div class="vuln-detail"><div class="vuln-detail-label">Vulnerable Code</div><div class="code-block">ACME_PAYMENTS_API_KEY = &quot;acme_live_4f9c2b8e1a6d4f0b9c3e7a2d5f8b1c4e9f2b8e1a&quot;</div><div class="vuln-location">app/config.py:15</div></div>
+    <div class="vuln-grid"><div class="callout-exploit"><div class="callout-header"><span class="callout-icon">!</span><span class="callout-title">Exploit Scenario</span></div><div class="callout-body">Clone the repository (or inspect a leaked build artifact) and read the literal string at app/config.py:15; use it directly as a Bearer token against Acme&#x27;s API.</div></div><div class="callout-recommend"><div class="callout-header"><span class="callout-icon">+</span><span class="callout-title">Recommendation</span></div><div class="callout-body">Remove the literal value at app/config.py:15, load ACME_PAYMENTS_API_KEY from an environment variable or secrets manager the same way SECRET_KEY already is on the line above it, and rotate the exposed key from the Acme dashboard.</div></div></div>
+    <div class="vuln-detail"><div class="vuln-detail-label">Data Flow</div><div class="vuln-detail-content"><strong>Source:</strong> app/config.py:15<br><strong>Sink:</strong> app/config.py:15</div></div>
+    <div class="vuln-detail"><div class="vuln-detail-label">Confidence</div><div class="vuln-detail-content"><strong>0.9</strong> &mdash; The literal key value is read directly from source at config.py:15 and is actively used to build an Authorization header in routes.py, not a documented placeholder, test-mode key, or unresolved template token.</div></div>
+    <div class="vuln-detail" style="margin-bottom:0;"><div class="vuln-detail-label">Threat Model</div><div class="vuln-detail-content"><span class="badge badge-threat">T4</span></div></div>
   </div>
-
-  <div class="section" data-tier="medium">
-    <div class="section-title"><span class="sev-dot medium"></span> Medium Findings (<span class="tier-count">2</span>)</div>
-
-  <div class="vuln-card medium">
-    <div class="vuln-header" onclick="toggle(this)">
-      <div class="vuln-header-left">
-        <span class="vuln-id medium">950da6df3a569e17</span>
-        <span class="vuln-title">Hardcoded third-party API key in source</span>
-      </div>
-      <div class="vuln-meta">
-        <span class="badge badge-sev medium">MEDIUM</span>
-        <span class="badge badge-cwe">CWE-798</span>
-        <span class="badge badge-conf">CONF 0.9</span>
-        <span class="badge badge-cvss">CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:L/A:N</span>
-        <span class="chevron">&#9660;</span>
-      </div>
+</div>
+<div class="vuln-card medium">
+  <div class="vuln-header" onclick="toggle(this)">
+    <div class="vuln-header-left">
+      <span class="vuln-id medium">5a64e98f5aacf062</span>
+      <span class="vuln-title">Passwords stored with unsalted MD5</span>
     </div>
-    <div class="vuln-body">
-      <div class="vuln-detail">
-        <div class="vuln-detail-label">Description</div>
-        <div class="vuln-detail-content"><p>config.py:15 assigns ACME_PAYMENTS_API_KEY a live-looking literal value directly in source. app/routes.py imports it and uses it verbatim to build a Bearer Authorization header at routes.py:19, so anyone with read access to this repository (current or former contributors, CI systems, anyone who later clones or forks it) can extract and reuse this credential against Acme's API without needing to compromise the running application at all.</p></div>
-      </div>
-      <div class="vuln-detail">
-        <div class="vuln-detail-label">Vulnerable Code</div>
-        <div class="code-block">ACME_PAYMENTS_API_KEY = "acme_live_4f9c2b8e1a6d4f0b9c3e7a2d5f8b1c4e9f2b8e1a"</div>
-        <div class="vuln-location">app/config.py:15</div>
-      </div>
-      <div class="vuln-grid">
-        <div class="callout-exploit">
-          <div class="callout-header"><span class="callout-icon">!</span><span class="callout-title">Exploit Scenario</span></div>
-          <div class="callout-body">Clone the repository (or inspect a leaked build artifact) and read the literal string at app/config.py:15; use it directly as a Bearer token against Acme's API.</div>
-        </div>
-        <div class="callout-recommend">
-          <div class="callout-header"><span class="callout-icon">+</span><span class="callout-title">Recommendation</span></div>
-          <div class="callout-body">Remove the literal value at app/config.py:15, load ACME_PAYMENTS_API_KEY from an environment variable or secrets manager the same way SECRET_KEY already is on the line above it, and rotate the exposed key from the Acme dashboard.</div>
-        </div>
-      </div>
-      <div class="vuln-detail">
-        <div class="vuln-detail-label">Data Flow</div>
-        <div class="vuln-detail-content"><strong>Source:</strong> app/config.py:15<br><strong>Sink:</strong> app/config.py:15</div>
-      </div>
-      <div class="vuln-detail">
-        <div class="vuln-detail-label">Confidence</div>
-        <div class="vuln-detail-content"><strong>0.9</strong> &mdash; The literal key value is read directly from source at config.py:15 and is actively used to build an Authorization header in routes.py, not a documented placeholder, test-mode key, or unresolved template token.</div>
-      </div>
-        <div class="vuln-detail" style="margin-bottom:0;">
-          <div class="vuln-detail-label">Threat Model</div>
-          <div class="vuln-detail-content"><span class="badge badge-threat">T4</span></div>
-        </div>
+    <div class="vuln-meta">
+      <span class="badge badge-sev medium">MEDIUM</span>
+      <span class="badge badge-cwe">CWE-327</span>
+      <span class="badge badge-conf">CONF 0.9</span>
+      <span class="badge badge-cvss">CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N</span>
+      <span class="chevron">&#9660;</span>
     </div>
   </div>
-
-  <div class="vuln-card medium">
-    <div class="vuln-header" onclick="toggle(this)">
-      <div class="vuln-header-left">
-        <span class="vuln-id medium">5a64e98f5aacf062</span>
-        <span class="vuln-title">Passwords stored with unsalted MD5</span>
-      </div>
-      <div class="vuln-meta">
-        <span class="badge badge-sev medium">MEDIUM</span>
-        <span class="badge badge-cwe">CWE-327</span>
-        <span class="badge badge-conf">CONF 0.9</span>
-        <span class="badge badge-cvss">CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N</span>
-        <span class="chevron">&#9660;</span>
-      </div>
-    </div>
-    <div class="vuln-body">
-      <div class="vuln-detail">
-        <div class="vuln-detail-label">Description</div>
-        <div class="vuln-detail-content"><p>Every password submitted to POST /register (auth.py:26) or POST /login (auth.py:50) is hashed by _hash_password at auth.py:18, which computes hashlib.md5(password.encode('utf-8')).hexdigest() with no per-user salt and no iteration/work factor. MD5 is cryptographically broken and, unsalted, is directly vulnerable to precomputed rainbow tables; even without precomputation, commodity GPU hardware computes MD5 at tens of billions of hashes per second, making dictionary and brute-force recovery of the original passwords fast once the stored hashes are read by any means.</p></div>
-      </div>
-      <div class="vuln-detail">
-        <div class="vuln-detail-label">Vulnerable Code</div>
-        <div class="code-block">def _hash_password(password):
-    """Hash a plaintext password for storage.
+  <div class="vuln-body">
+    <div class="vuln-detail"><div class="vuln-detail-label">Description</div><div class="vuln-detail-content"><p>Every password submitted to POST /register (auth.py:26) or POST /login (auth.py:50) is hashed by _hash_password at auth.py:18, which computes hashlib.md5(password.encode(&#x27;utf-8&#x27;)).hexdigest() with no per-user salt and no iteration/work factor. MD5 is cryptographically broken and, unsalted, is directly vulnerable to precomputed rainbow tables; even without precomputation, commodity GPU hardware computes MD5 at tens of billions of hashes per second, making dictionary and brute-force recovery of the original passwords fast once the stored hashes are read by any means.</p></div></div>
+    <div class="vuln-detail"><div class="vuln-detail-label">Vulnerable Code</div><div class="code-block">def _hash_password(password):
+    &quot;&quot;&quot;Hash a plaintext password for storage.
 
     Uses MD5 with no per-user salt -- fast to compute and long since
     broken for this purpose, which is exactly why it is here.
-    """
-    return hashlib.md5(password.encode("utf-8")).hexdigest()</div>
-        <div class="vuln-location">app/auth.py:12-18</div>
-      </div>
-      <div class="vuln-grid">
-        <div class="callout-exploit">
-          <div class="callout-header"><span class="callout-icon">!</span><span class="callout-title">Exploit Scenario</span></div>
-          <div class="callout-body">Obtain the users table contents (e.g. via the /search SQL injection above), then run the dumped password_hash values through an off-the-shelf MD5 rainbow-table lookup or GPU cracker (hashcat -m 0) to recover the original plaintext passwords in bulk.</div>
-        </div>
-        <div class="callout-recommend">
-          <div class="callout-header"><span class="callout-icon">+</span><span class="callout-title">Recommendation</span></div>
-          <div class="callout-body">Replace hashlib.md5 at app/auth.py:18 with a salted, slow KDF such as bcrypt (via passlib or bcrypt) or Argon2, and re-hash existing users' passwords on their next successful login.</div>
-        </div>
-      </div>
-      <div class="vuln-detail">
-        <div class="vuln-detail-label">Data Flow</div>
-        <div class="vuln-detail-content"><strong>Source:</strong> app/auth.py:26<br><strong>Sink:</strong> app/auth.py:18</div>
-      </div>
-        <div class="vuln-detail">
-          <div class="vuln-detail-label">Also Seen At</div>
-          <div class="vuln-detail-content">
-            <span class="vuln-location">app/auth.py:30</span>
-            <span class="vuln-location">app/auth.py:60</span>
-          </div>
-        </div>
-      <div class="vuln-detail">
-        <div class="vuln-detail-label">Confidence</div>
-        <div class="vuln-detail-content"><strong>0.9</strong> &mdash; _hash_password is the sole password-hashing path for both /register and /login, confirmed by reading both call sites; it calls hashlib.md5 directly with no salt and no key-stretching.</div>
-      </div>
-        <div class="vuln-detail" style="margin-bottom:0;">
-          <div class="vuln-detail-label">Threat Model</div>
-          <div class="vuln-detail-content"><span class="badge badge-threat">T3</span></div>
-        </div>
-    </div>
+    &quot;&quot;&quot;
+    return hashlib.md5(password.encode(&quot;utf-8&quot;)).hexdigest()</div><div class="vuln-location">app/auth.py:12-18</div></div>
+    <div class="vuln-grid"><div class="callout-exploit"><div class="callout-header"><span class="callout-icon">!</span><span class="callout-title">Exploit Scenario</span></div><div class="callout-body">Obtain the users table contents (e.g. via the /search SQL injection above), then run the dumped password_hash values through an off-the-shelf MD5 rainbow-table lookup or GPU cracker (hashcat -m 0) to recover the original plaintext passwords in bulk.</div></div><div class="callout-recommend"><div class="callout-header"><span class="callout-icon">+</span><span class="callout-title">Recommendation</span></div><div class="callout-body">Replace hashlib.md5 at app/auth.py:18 with a salted, slow KDF such as bcrypt (via passlib or bcrypt) or Argon2, and re-hash existing users&#x27; passwords on their next successful login.</div></div></div>
+    <div class="vuln-detail"><div class="vuln-detail-label">Data Flow</div><div class="vuln-detail-content"><strong>Source:</strong> app/auth.py:26<br><strong>Sink:</strong> app/auth.py:18</div></div>
+    <div class="vuln-detail"><div class="vuln-detail-label">Also Seen At</div><div class="vuln-detail-content"><span class="vuln-location">app/auth.py:30</span><span class="vuln-location">app/auth.py:60</span></div></div>
+    <div class="vuln-detail"><div class="vuln-detail-label">Confidence</div><div class="vuln-detail-content"><strong>0.9</strong> &mdash; _hash_password is the sole password-hashing path for both /register and /login, confirmed by reading both call sites; it calls hashlib.md5 directly with no salt and no key-stretching.</div></div>
+    <div class="vuln-detail" style="margin-bottom:0;"><div class="vuln-detail-label">Threat Model</div><div class="vuln-detail-content"><span class="badge badge-threat">T3</span></div></div>
   </div>
-  </div>
+</div>
+</div>
 
-  <div class="section">
-    <div class="section-title" style="color:var(--chain);">Exploit Chains (2)</div>
+<div class="section">
+  <div class="section-title" style="color:var(--chain);">Exploit Chains (2)</div>
+<div class="chain-card">
+  <h3><span class="chain-sev critical">CRITICAL</span> Chain 0725a1daa36abbcb: Unauthenticated SQLi dumps password hashes crackable via weak MD5</h3>
+  <div class="chain-flow"><span class="chain-step">0d8fb43b27bc77bd Unauthenticated SQL injection in username search</span> <span class="chain-arrow">&rarr;</span> <span class="chain-step">5a64e98f5aacf062 Passwords stored with unsalted MD5</span></div>
+  <div class="chain-desc">An unauthenticated attacker sends GET /search?q=x&#x27; UNION SELECT username, password_hash, NULL FROM users-- (finding 0d8fb43b27bc77bd), which returns every username and MD5 password hash stored in the database. Because those hashes were produced by unsalted hashlib.md5() (finding 5a64e98f5aacf062) instead of a slow, salted KDF, the attacker cracks them in bulk with a commodity GPU or a rainbow-table lookup, recovering the original plaintext passwords for every account and authenticating as any of those users via POST /login. No control on this path would need to fail more than once: neither step requires authentication, and both are reachable from a single unauthenticated client.</div>
+</div>
+<div class="chain-card">
+  <h3><span class="chain-sev high">HIGH</span> Chain cc1282af29655bbe: Path traversal discloses hardcoded third-party API key</h3>
+  <div class="chain-flow"><span class="chain-step">11cf639277f83687 Unauthenticated path traversal in file download</span> <span class="chain-arrow">&rarr;</span> <span class="chain-step">950da6df3a569e17 Hardcoded third-party API key in source</span></div>
+  <div class="chain-desc">An unauthenticated attacker sends GET /download?file=../../app/config.py (finding 11cf639277f83687); because os.path.join(UPLOAD_DIR, filename) never checks that the resolved path stays inside UPLOAD_DIR, this resolves back to the application&#x27;s own app/config.py and returns its full source in the response body, including the hardcoded ACME_PAYMENTS_API_KEY literal (finding 950da6df3a569e17) that would otherwise have required separate read access to the repository itself. The traversal turns a precondition finding 950da6df3a569e17 lists on its own (repository read access) into something achievable with a single unauthenticated HTTP request.</div>
+</div>
+</div>
 
-  <div class="chain-card">
-    <h3><span class="chain-sev critical">CRITICAL</span> Chain 0725a1daa36abbcb: Unauthenticated SQLi dumps password hashes crackable via weak MD5</h3>
-    <div class="chain-flow">
-      <span class="chain-step">0d8fb43b27bc77bd Unauthenticated SQL injection in username search</span>
-      <span class="chain-arrow">&rarr;</span>
-      <span class="chain-step">5a64e98f5aacf062 Passwords stored with unsalted MD5</span>
-    </div>
-    <div class="chain-desc">An unauthenticated attacker sends GET /search?q=x' UNION SELECT username, password_hash, NULL FROM users-- (finding 0d8fb43b27bc77bd), which returns every username and MD5 password hash stored in the database. Because those hashes were produced by unsalted hashlib.md5() (finding 5a64e98f5aacf062) instead of a slow, salted KDF, the attacker cracks them in bulk with a commodity GPU or a rainbow-table lookup, recovering the original plaintext passwords for every account and authenticating as any of those users via POST /login. No control on this path would need to fail more than once: neither step requires authentication, and both are reachable from a single unauthenticated client.</div>
-  </div>
+<div class="section">
+  <div class="section-title" style="color:var(--positive);">Positive Security Controls (2)</div>
+<div class="positive-card">
+  <h4>Parameterised account lookup</h4>
+  <p>GET /account binds the username query parameter as a genuine SQL parameter (&quot;WHERE username = ?&quot;, (username,)) rather than interpolating it, correctly resisting the same injection technique that succeeds against the adjacent /search route. (app/routes.py:52)</p>
+</div>
+<div class="positive-card">
+  <h4>Parameterised writes and lookups in auth.py</h4>
+  <p>Both the INSERT in register() and the SELECT in login() bind username/password_hash as parameters rather than building SQL strings by hand, so the weak-hashing defect in this file is not compounded by a second, independent injection point. (app/auth.py:34-37, app/auth.py:54-56)</p>
+</div>
+</div>
 
-  <div class="chain-card">
-    <h3><span class="chain-sev high">HIGH</span> Chain cc1282af29655bbe: Path traversal discloses hardcoded third-party API key</h3>
-    <div class="chain-flow">
-      <span class="chain-step">11cf639277f83687 Unauthenticated path traversal in file download</span>
-      <span class="chain-arrow">&rarr;</span>
-      <span class="chain-step">950da6df3a569e17 Hardcoded third-party API key in source</span>
-    </div>
-    <div class="chain-desc">An unauthenticated attacker sends GET /download?file=../../app/config.py (finding 11cf639277f83687); because os.path.join(UPLOAD_DIR, filename) never checks that the resolved path stays inside UPLOAD_DIR, this resolves back to the application's own app/config.py and returns its full source in the response body, including the hardcoded ACME_PAYMENTS_API_KEY literal (finding 950da6df3a569e17) that would otherwise have required separate read access to the repository itself. The traversal turns a precondition finding 950da6df3a569e17 lists on its own (repository read access) into something achievable with a single unauthenticated HTTP request.</div>
-  </div>
-  </div>
+<div class="section">
+  <div class="section-title" style="color:var(--text-muted);">Audit Trail — Rejected (2)</div>
+<div class="rejected-card">
+  <div class="rejected-header"><span class="vuln-id rejected">36006fa58790a5c1</span><span class="vuln-title">Hardcoded credential in config module</span><span class="badge badge-reason">DUPLICATE_OF</span><span class="badge badge-stage">s5</span></div>
+  <div class="vuln-detail"><div class="vuln-detail-label">Reason</div><div class="vuln-detail-content"><p>Same defect as the ACME_PAYMENTS_API_KEY hardcoded-credential finding (950da6df3a569e17): the obvious-things checklist sweep&#x27;s repo-wide grep for api[_-]?key independently flagged config.py:15, citing the module generically rather than the specific constant name the chunk-1 deep-dive had already cited for the same line. Collapsed per s5&#x27;s same-file/same-vuln-class dedup rule; the sweep&#x27;s citation survives only as this audit-trail entry.</p></div></div>
+  <div class="vuln-detail" style="margin-bottom:0;"><div class="vuln-detail-label">Location</div><div class="vuln-detail-content">app/config.py:15 &middot; duplicate of <code>950da6df3a569e17</code></div></div>
+</div>
+<div class="rejected-card">
+  <div class="rejected-header"><span class="vuln-id rejected">936d87d7a0def029</span><span class="vuln-title">Possible SQL injection in account lookup</span><span class="badge badge-reason">FALSE_POSITIVE</span><span class="badge badge-stage">s6</span></div>
+  <div class="vuln-detail"><div class="vuln-detail-label">Reason</div><div class="vuln-detail-content"><p>get_account() at routes.py:41-61 looks structurally identical to the confirmed injection in search() -- same file, same users table, same unauthenticated entry point, same sqlite3 .execute() sink -- and was drafted as a candidate for that reason. Re-opening the file at s6 confirms the query at routes.py:52-54 binds username as a genuine parameter (&#x27;WHERE username = ?&#x27;, (username,)) with no string formatting applied to it anywhere before the bind call; sqlite3&#x27;s DB-API parameter substitution fully neutralises the input. No variant payload (quotes, UNION keywords, comment sequences) changes the query structure, since the value is never concatenated into the SQL text.</p></div></div>
+  <div class="vuln-detail" style="margin-bottom:0;"><div class="vuln-detail-label">Location</div><div class="vuln-detail-content">app/routes.py:48 &middot; scored <code>CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N</code></div></div>
+</div>
+</div>
 
-  <div class="section">
-    <div class="section-title" style="color:var(--positive);">Positive Security Controls (2)</div>
+<div class="section">
+  <div class="section-title" style="color:var(--accent);">Coverage</div>
+  <div class="mini-stat-grid"><div class="mini-stat"><div class="mini-stat-value">4/4</div><div class="mini-stat-label">Chunks Completed</div></div><div class="mini-stat"><div class="mini-stat-value">5/5</div><div class="mini-stat-label">Files Examined</div></div></div>
+  <div class="vuln-detail"><div class="vuln-detail-label">Lenses Run</div><div class="vuln-detail-content">logic-bug, access-control, feature-abuse, obvious-things, crypto</div></div>
+  <div class="vuln-detail"><div class="vuln-detail-label">Lenses Skipped (8)</div><div class="skip-list"><div class="skip-item"><span class="skip-lens">wildcard</span><span class="skip-reason">5 files in scope, below the 50-file gate threshold</span></div><div class="skip-item"><span class="skip-lens">deserialization</span><span class="skip-reason">no deserializer API (pickle/yaml.load/XMLDecoder/etc.) used; request.get_json() is standard JSON parsing, not in scope for this lens</span></div><div class="skip-item"><span class="skip-lens">batch-etl</span><span class="skip-reason">no CLI/batch/scheduler entry point or COBOL/JCL; the only file I/O is behind an interactive HTTP route</span></div><div class="skip-item"><span class="skip-lens">iac</span><span class="skip-reason">no Terraform/Docker/K8s/CI config files present in this fixture</span></div><div class="skip-item"><span class="skip-lens">ai-llm</span><span class="skip-reason">no LLM/agent/MCP SDK code in this fixture</span></div><div class="skip-item"><span class="skip-lens">client-side</span><span class="skip-reason">no SPA/extension/webview/browser code in this fixture; JSON API only</span></div><div class="skip-item"><span class="skip-lens">web-protocol-auth</span><span class="skip-reason">app implements no session/JWT/OAuth/SAML logic of its own to contain a defect; authentication is simply absent, already captured by the deep-dive findings rather than a divergent-parsing or defective-verification bug</span></div><div class="skip-item"><span class="skip-lens">memory-safety</span><span class="skip-reason">pure Python, no native/unsafe memory code</span></div></div></div>
+  <div class="vuln-detail"><div class="vuln-detail-label">Fact-Verification (S10)</div><div class="vuln-detail-content">4 checked · 0 skipped (unchanged)</div></div>
+  <div class="vuln-detail" style="margin-bottom:0;"><div class="vuln-detail-label">Truncation Notes</div><div class="vuln-detail-content"><p>No truncation this run.</p></div></div>
+</div>
 
-    <div class="positive-card">
-      <h4>Parameterised account lookup</h4>
-      <p>GET /account binds the username query parameter as a genuine SQL parameter ("WHERE username = ?", (username,)) rather than interpolating it, correctly resisting the same injection technique that succeeds against the adjacent /search route. (app/routes.py:52)</p>
-    </div>
-
-    <div class="positive-card">
-      <h4>Parameterised writes and lookups in auth.py</h4>
-      <p>Both the INSERT in register() and the SELECT in login() bind username/password_hash as parameters rather than building SQL strings by hand, so the weak-hashing defect in this file is not compounded by a second, independent injection point. (app/auth.py:34-37, app/auth.py:54-56)</p>
-    </div>
-  </div>
-
-  <div class="section">
-    <div class="section-title" style="color:var(--text-muted);">Audit Trail — Rejected (2)</div>
-    <div class="rejected-card">
-      <div class="rejected-header">
-        <span class="vuln-id rejected">36006fa58790a5c1</span>
-        <span class="vuln-title">Hardcoded credential in config module</span>
-        <span class="badge badge-reason">DUPLICATE_OF</span>
-        <span class="badge badge-stage">s5</span>
-      </div>
-      <div class="vuln-detail">
-        <div class="vuln-detail-label">Reason</div>
-        <div class="vuln-detail-content"><p>Same defect as the ACME_PAYMENTS_API_KEY hardcoded-credential finding (950da6df3a569e17): the obvious-things checklist sweep's repo-wide grep for api[_-]?key independently flagged config.py:15, citing the module generically rather than the specific constant name the chunk-1 deep-dive had already cited for the same line. Collapsed per s5's same-file/same-vuln-class dedup rule; the sweep's citation survives only as this audit-trail entry.</p></div>
-      </div>
-      <div class="vuln-detail" style="margin-bottom:0;">
-        <div class="vuln-detail-label">Location</div>
-        <div class="vuln-detail-content">app/config.py:15 &middot; duplicate of <code>950da6df3a569e17</code></div>
-      </div>
-    </div>
-
-    <div class="rejected-card">
-      <div class="rejected-header">
-        <span class="vuln-id rejected">936d87d7a0def029</span>
-        <span class="vuln-title">Possible SQL injection in account lookup</span>
-        <span class="badge badge-reason">FALSE_POSITIVE</span>
-        <span class="badge badge-stage">s6</span>
-      </div>
-      <div class="vuln-detail">
-        <div class="vuln-detail-label">Reason</div>
-        <div class="vuln-detail-content"><p>get_account() at routes.py:41-61 looks structurally identical to the confirmed injection in search() -- same file, same users table, same unauthenticated entry point, same sqlite3 .execute() sink -- and was drafted as a candidate for that reason. Re-opening the file at s6 confirms the query at routes.py:52-54 binds username as a genuine parameter ('WHERE username = ?', (username,)) with no string formatting applied to it anywhere before the bind call; sqlite3's DB-API parameter substitution fully neutralises the input. No variant payload (quotes, UNION keywords, comment sequences) changes the query structure, since the value is never concatenated into the SQL text.</p></div>
-      </div>
-      <div class="vuln-detail" style="margin-bottom:0;">
-        <div class="vuln-detail-label">Location</div>
-        <div class="vuln-detail-content">app/routes.py:48 &middot; scored <code>CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N</code></div>
-      </div>
-    </div>
-  </div>
-
-  <div class="section">
-    <div class="section-title" style="color:var(--accent);">Coverage</div>
-    <div class="mini-stat-grid">
-      <div class="mini-stat"><div class="mini-stat-value">4/4</div><div class="mini-stat-label">Chunks Completed</div></div>
-      <div class="mini-stat"><div class="mini-stat-value">5/5</div><div class="mini-stat-label">Files Examined</div></div>
-    </div>
-    <div class="vuln-detail">
-      <div class="vuln-detail-label">Lenses Run</div>
-      <div class="vuln-detail-content">logic-bug, access-control, feature-abuse, obvious-things, crypto</div>
-    </div>
-    <div class="vuln-detail">
-      <div class="vuln-detail-label">Lenses Skipped (8)</div>
-      <div class="skip-list">
-        <div class="skip-item"><span class="skip-lens">wildcard</span><span class="skip-reason">5 files in scope, below the 50-file gate threshold</span></div>
-        <div class="skip-item"><span class="skip-lens">deserialization</span><span class="skip-reason">no deserializer API (pickle/yaml.load/XMLDecoder/etc.) used; request.get_json() is standard JSON parsing, not in scope for this lens</span></div>
-        <div class="skip-item"><span class="skip-lens">batch-etl</span><span class="skip-reason">no CLI/batch/scheduler entry point or COBOL/JCL; the only file I/O is behind an interactive HTTP route</span></div>
-        <div class="skip-item"><span class="skip-lens">iac</span><span class="skip-reason">no Terraform/Docker/K8s/CI config files present in this fixture</span></div>
-        <div class="skip-item"><span class="skip-lens">ai-llm</span><span class="skip-reason">no LLM/agent/MCP SDK code in this fixture</span></div>
-        <div class="skip-item"><span class="skip-lens">client-side</span><span class="skip-reason">no SPA/extension/webview/browser code in this fixture; JSON API only</span></div>
-        <div class="skip-item"><span class="skip-lens">web-protocol-auth</span><span class="skip-reason">app implements no session/JWT/OAuth/SAML logic of its own to contain a defect; authentication is simply absent, already captured by the deep-dive findings rather than a divergent-parsing or defective-verification bug</span></div>
-        <div class="skip-item"><span class="skip-lens">memory-safety</span><span class="skip-reason">pure Python, no native/unsafe memory code</span></div>
-      </div>
-    </div>
-    <div class="vuln-detail" style="margin-bottom:0;">
-      <div class="vuln-detail-label">Truncation Notes</div>
-      <div class="vuln-detail-content"><p>No truncation this run.</p></div>
-    </div>
-  </div>
-
-  <div class="section">
-    <div class="section-title" style="color:var(--accent);">Since Last Run</div>
-    <div class="vuln-detail">
-      <div class="vuln-detail-label">Run Info</div>
-      <div class="vuln-detail-content">Mode: <strong>additive</strong> &middot; Prior runs: none (first recorded run)</div>
-    </div>
-    <div class="mini-stat-grid">
-      <div class="mini-stat new"><div class="mini-stat-value">4</div><div class="mini-stat-label">New</div></div>
-      <div class="mini-stat carried"><div class="mini-stat-value">0</div><div class="mini-stat-label">Carried</div></div>
-      <div class="mini-stat regressed"><div class="mini-stat-value">0</div><div class="mini-stat-label">Regressed</div></div>
-    </div>
-  </div>
+<div class="section">
+  <div class="section-title" style="color:var(--accent);">Since Last Run</div>
+  <div class="vuln-detail"><div class="vuln-detail-label">Run Info</div><div class="vuln-detail-content">Mode: <strong>additive</strong> &middot; Prior runs: none (first recorded run)</div></div>
+  <div class="mini-stat-grid"><div class="mini-stat new"><div class="mini-stat-value">4</div><div class="mini-stat-label">New</div></div><div class="mini-stat carried"><div class="mini-stat-value">0</div><div class="mini-stat-label">Carried</div></div><div class="mini-stat regressed"><div class="mini-stat-value">0</div><div class="mini-stat-label">Regressed</div></div></div>
+  <div class="vuln-detail" style="margin-bottom:0;"><div class="vuln-detail-label">No Longer Detected</div><div class="vuln-detail-content">No prior-run findings are absent this run.</div></div>
+</div>
 
 <div class="footer">
   <p>Security Audit — Generated 2026-08-27 — All findings are <strong>triage candidates, not confirmed vulnerabilities</strong></p>

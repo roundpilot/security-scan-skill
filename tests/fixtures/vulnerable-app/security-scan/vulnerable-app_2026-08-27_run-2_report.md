@@ -2,8 +2,8 @@
 
 **Target:** `/home/dev/security-scan-skill/tests/fixtures/vulnerable-app`
 **Date:** 2026-08-27
-**Files scanned:** 5 (Python / Flask / sqlite3)
-**Run:** 2 (mode: additive; 1 prior run)
+**Files scanned:** 5 (python, flask, sqlite3)
+**Run:** 2 (mode: additive; 1 prior run(s))
 
 ## 1. Executive summary
 
@@ -16,24 +16,9 @@
 | Informational | 0 |
 | **Total findings** | **4** |
 
-Exploit chains identified: **2**. Positive controls observed: **2**. Findings rejected during
-review (audit trail below): **0**.
-
-**Coverage.** 1/1 planned chunk completed; 5/5 files in scope examined. Specialist lenses run:
-`logic-bug`, `access-control`, `feature-abuse`, `obvious-things`, `crypto`. Eight lenses were
-gated off as not applicable — see the Coverage section below. Run 2 used a single confirmatory
-chunk covering all 5 files rather than run 1's 4 hypothesis-driven chunks (see Coverage note);
-this is recorded, not silent.
-
-All findings below are **triage candidates for human review, not confirmed vulnerabilities** —
-see the closing note.
+4 finding(s): 0 critical, 2 high, 2 medium, 0 low; 2 exploit chain(s); 0 candidate(s) rejected and listed in the audit trail.
 
 ## 2. Findings
-
-All four findings below are **carried** from run 1 (`first_seen_run: 1`) — the fixture is
-unchanged since then, so this run re-confirmed the same four defects rather than discovering new
-ones. Per cross-run memory rules, a carried finding skips a fresh adversarial-verify (s6) pass but
-still goes through fact-verification (s10) every run.
 
 ### High severity
 
@@ -42,21 +27,20 @@ still goes through fact-verification (s10) every run.
 - **CWE:** CWE-89
 - **Location:** `app/routes.py:27-32` (source `app/routes.py:27`, sink `app/routes.py:31`)
 - **CVSS:** `CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N`
-- **Confidence:** 0.95
+- **Confidence:** 0.95 — Traced request.args['q'] directly into an f-string that builds the SQL text executed by conn.execute() with no parameterisation, allow-list, or escaping anywhere on the path; confirmed no other middleware sits in front of this route.
 
-**Impact.** Any unauthenticated caller can alter the SQL executed against the `users` table and
-UNION in the `password_hash` column, dumping every stored credential hash in one request — this
-chains with the weak MD5 hashing below (Chain `0725a1daa36abbcb`).
+**Impact.** Any unauthenticated caller can alter the SQL executed against the users table. Because the query already selects id, username, and email, an attacker can UNION in the password_hash column and dump every stored credential hash in one request, which independently chains with the weak MD5 hashing in app/auth.py into full credential compromise (see chain 0725a1daa36abbcb).
 
-**Exploit scenario.** `GET /search?q=x' UNION SELECT username, password_hash, NULL FROM users--`.
+**Exploit scenario.** Send GET /search?q=x' UNION SELECT username, password_hash, NULL FROM users-- to close the LIKE clause and append a UNION SELECT that returns every username and password_hash in place of the intended id/username/email columns.
 
-**Preconditions:** Endpoint is reachable without authentication.
+**Preconditions:**
+- Endpoint is reachable without authentication
 
-**Recommendation.** Replace the f-string at `app/routes.py:31` with a parameterised query.
+**Recommendation.** Replace the f-string at app/routes.py:31 with a parameterised query, e.g. conn.execute("SELECT id, username, email FROM users WHERE username LIKE ?", (f"%{query}%",)), mirroring the binding already used correctly in get_account() at routes.py:52-54.
 
-```python
+```
 sql = f"SELECT id, username, email FROM users WHERE username LIKE '%{query}%'"
-rows = conn.execute(sql).fetchall()
+        rows = conn.execute(sql).fetchall()
 ```
 
 ---
@@ -66,20 +50,28 @@ rows = conn.execute(sql).fetchall()
 - **CWE:** CWE-22
 - **Location:** `app/files.py:18-27` (source `app/files.py:18`, sink `app/files.py:22`)
 - **CVSS:** `CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N`
-- **Confidence:** 0.95
+- **Confidence:** 0.95 — Traced request.args['file'] directly into os.path.join(UPLOAD_DIR, filename) with no realpath/containment check before send_file(); confirmed no auth decorator or path-sanitising helper exists anywhere in the file or its imports.
 
-**Impact.** An unauthenticated caller can read any file the server process can read, including the
-application's own source (Chain `cc1282af29655bbe`).
+**Impact.** An unauthenticated caller can read any file the server process has permission to read, not just files placed in UPLOAD_DIR -- including the application's own source, which discloses the hardcoded third-party API key in app/config.py (see chain cc1282af29655bbe), or arbitrary OS files such as /etc/passwd.
 
-**Exploit scenario.** `GET /download?file=../../app/config.py`.
+**Exploit scenario.** Send GET /download?file=../../app/config.py so os.path.join(UPLOAD_DIR, '../../app/config.py') resolves back to the application's own app/config.py, returning its full source -- including the hardcoded ACME_PAYMENTS_API_KEY -- in the HTTP response body.
 
-**Preconditions:** Endpoint is reachable without authentication.
+**Preconditions:**
+- Endpoint is reachable without authentication
 
-**Recommendation.** Resolve the joined path with `os.path.realpath` and reject requests that
-escape `UPLOAD_DIR`.
+**Recommendation.** After building path at files.py:22, resolve it with os.path.realpath and reject the request (400/403) unless os.path.commonpath([realpath, os.path.realpath(UPLOAD_DIR)]) == os.path.realpath(UPLOAD_DIR); additionally reject any filename containing a path separator via werkzeug.utils.secure_filename() before the join.
 
-```python
-path = os.path.join(UPLOAD_DIR, filename)
+```
+filename = request.args.get("file")
+    if not filename:
+        abort(400)
+
+    path = os.path.join(UPLOAD_DIR, filename)
+
+    if not os.path.isfile(path):
+        abort(404)
+
+    return send_file(path)
 ```
 
 ### Medium severity
@@ -87,16 +79,21 @@ path = os.path.join(UPLOAD_DIR, filename)
 #### [MEDIUM] Hardcoded third-party API key in source — carried
 - **id:** `950da6df3a569e17` (first seen run 1)
 - **CWE:** CWE-798
-- **Location:** `app/config.py:15`
+- **Location:** `app/config.py:15` (source `app/config.py:15`, sink `app/config.py:15`)
 - **CVSS:** `CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:L/A:N`
-- **Confidence:** 0.9
+- **Confidence:** 0.9 — The literal key value is read directly from source at config.py:15 and is actively used to build an Authorization header in routes.py, not a documented placeholder, test-mode key, or unresolved template token.
 
-**Impact.** Anyone with repository read access can extract and reuse this credential against
-Acme's live API.
+**Impact.** Anyone with read access to the repository, its history, or a build artifact containing this source can extract and reuse this credential against Acme's live search-analytics reporting API, independent of any control on the running application itself.
 
-**Recommendation.** Load the key from environment/secrets manager and rotate it.
+**Exploit scenario.** Clone the repository (or inspect a leaked build artifact) and read the literal string at app/config.py:15; use it directly as a Bearer token against Acme's API.
 
-```python
+**Preconditions:**
+- Attacker has read access to the repository, its git history, or a build artifact containing this source
+- The key has not been rotated since exposure
+
+**Recommendation.** Remove the literal value at app/config.py:15, load ACME_PAYMENTS_API_KEY from an environment variable or secrets manager the same way SECRET_KEY already is on the line above it, and rotate the exposed key from the Acme dashboard.
+
+```
 ACME_PAYMENTS_API_KEY = "acme_live_4f9c2b8e1a6d4f0b9c3e7a2d5f8b1c4e9f2b8e1a"
 ```
 
@@ -107,15 +104,19 @@ ACME_PAYMENTS_API_KEY = "acme_live_4f9c2b8e1a6d4f0b9c3e7a2d5f8b1c4e9f2b8e1a"
 - **CWE:** CWE-327
 - **Location:** `app/auth.py:12-18` (source `app/auth.py:26`, sink `app/auth.py:18`)
 - **CVSS:** `CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N`
-- **Confidence:** 0.9
+- **Confidence:** 0.9 — _hash_password is the sole password-hashing path for both /register and /login, confirmed by reading both call sites; it calls hashlib.md5 directly with no salt and no key-stretching.
+- **Also seen at:** `app/auth.py:30`, `app/auth.py:60`
 
-**Impact.** Every stored password is crackable in bulk if the hash table is ever read by any
-means, including the SQLi above (Chain `0725a1daa36abbcb`). Also seen at `app/auth.py:30` and
-`app/auth.py:60`.
+**Impact.** If the users table is ever read by any means -- including the SQL injection in app/routes.py (see chain 0725a1daa36abbcb), a database backup, or an insider -- every stored password is crackable in bulk within hours on commodity hardware, rather than being infeasible to recover the way a modern salted KDF would make it.
 
-**Recommendation.** Replace `hashlib.md5` with a salted, slow KDF (bcrypt/Argon2).
+**Exploit scenario.** Obtain the users table contents (e.g. via the /search SQL injection above), then run the dumped password_hash values through an off-the-shelf MD5 rainbow-table lookup or GPU cracker (hashcat -m 0) to recover the original plaintext passwords in bulk.
 
-```python
+**Preconditions:**
+- Attacker must first obtain the stored password_hash values through some other channel (e.g. the SQL injection above, a backup leak, or insider access)
+
+**Recommendation.** Replace hashlib.md5 at app/auth.py:18 with a salted, slow KDF such as bcrypt (via passlib or bcrypt) or Argon2, and re-hash existing users' passwords on their next successful login.
+
+```
 def _hash_password(password):
     """Hash a plaintext password for storage.
 
@@ -127,75 +128,62 @@ def _hash_password(password):
 
 ## 3. Exploit chains
 
-Both chains recur from run 1 with identical ids, because a chain's id is the hash of its ordered
-step (finding) ids, and both findings in each chain carried forward unchanged.
-
 ### Chain `0725a1daa36abbcb` — Unauthenticated SQLi dumps password hashes crackable via weak MD5
 - **Severity:** CRITICAL — `CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N`
 - **Steps:** `0d8fb43b27bc77bd` → `5a64e98f5aacf062`
+- **PoC page:** none generated
+
+An unauthenticated attacker sends GET /search?q=x' UNION SELECT username, password_hash, NULL FROM users-- (finding 0d8fb43b27bc77bd), which returns every username and MD5 password hash stored in the database. Because those hashes were produced by unsalted hashlib.md5() (finding 5a64e98f5aacf062) instead of a slow, salted KDF, the attacker cracks them in bulk with a commodity GPU or a rainbow-table lookup, recovering the original plaintext passwords for every account and authenticating as any of those users via POST /login. No control on this path would need to fail more than once: neither step requires authentication, and both are reachable from a single unauthenticated client.
 
 ### Chain `cc1282af29655bbe` — Path traversal discloses hardcoded third-party API key
 - **Severity:** HIGH — `CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N`
 - **Steps:** `11cf639277f83687` → `950da6df3a569e17`
+- **PoC page:** none generated
 
-No PoC pages were generated for either chain (`poc_generated: false` for both).
+An unauthenticated attacker sends GET /download?file=../../app/config.py (finding 11cf639277f83687); because os.path.join(UPLOAD_DIR, filename) never checks that the resolved path stays inside UPLOAD_DIR, this resolves back to the application's own app/config.py and returns its full source in the response body, including the hardcoded ACME_PAYMENTS_API_KEY literal (finding 950da6df3a569e17) that would otherwise have required separate read access to the repository itself. The traversal turns a precondition finding 950da6df3a569e17 lists on its own (repository read access) into something achievable with a single unauthenticated HTTP request.
 
 ## 4. Positive controls observed
 
-Positive controls observed this run:
-
-- **Parameterised account lookup** — `GET /account` binds `username` as a genuine SQL
-  parameter. (`app/routes.py:52`)
-- **Parameterised writes and lookups in auth.py** — `register()`/`login()` bind parameters
-  rather than building SQL by hand. (`app/auth.py:34-37`, `app/auth.py:54-56`)
+- **Parameterised account lookup** — GET /account binds the username query parameter as a genuine SQL parameter ("WHERE username = ?", (username,)) rather than interpolating it, correctly resisting the same injection technique that succeeds against the adjacent /search route. (`app/routes.py:52`)
+- **Parameterised writes and lookups in auth.py** — Both the INSERT in register() and the SELECT in login() bind username/password_hash as parameters rather than building SQL strings by hand, so the weak-hashing defect in this file is not compounded by a second, independent injection point. (`app/auth.py:34-37`, `app/auth.py:54-56`)
 
 ## 5. Audit trail appendix — findings considered and rejected
 
-No candidates were rejected this run (`rejected` is empty). Per `coverage.truncation_notes`, run 2
-used a single confirmatory chunk covering all 5 files rather than hunting from scratch: every
-known-confirmed id was uncontested and the fixture is unchanged since run 1, so no chunk re-argued
-an already-settled hypothesis. This is an empty audit trail because nothing new was argued, not
-because review was skipped — see Coverage below for what was actually examined.
+Nothing was rejected this run.
 
 ## 6. Coverage
 
-Lenses gated off this run:
+- **Chunks:** 1/1 planned chunks completed
+- **Files:** 5/5 files in scope examined
+- **Lenses run:** `logic-bug`, `access-control`, `feature-abuse`, `obvious-things`, `crypto`
+- **Fact-verification (s10):** 4 checked · 0 skipped (unchanged)
+
+Lenses skipped (8):
 
 | Lens | Reason |
 |---|---|
 | `wildcard` | 5 files in scope, below the 50-file gate threshold |
-| `deserialization` | no deserializer API used |
-| `batch-etl` | no CLI/batch/scheduler entry point |
-| `iac` | no IaC/CI config files present |
-| `ai-llm` | no LLM/agent/MCP SDK code |
-| `client-side` | no SPA/extension/webview code |
-| `web-protocol-auth` | no custom session/JWT/OAuth/SAML logic |
+| `deserialization` | no deserializer API (pickle/yaml.load/XMLDecoder/etc.) used; request.get_json() is standard JSON parsing, not in scope for this lens |
+| `batch-etl` | no CLI/batch/scheduler entry point or COBOL/JCL; the only file I/O is behind an interactive HTTP route |
+| `iac` | no Terraform/Docker/K8s/CI config files present in this fixture |
+| `ai-llm` | no LLM/agent/MCP SDK code in this fixture |
+| `client-side` | no SPA/extension/webview/browser code in this fixture; JSON API only |
+| `web-protocol-auth` | app implements no session/JWT/OAuth/SAML logic of its own to contain a defect; authentication is simply absent, already captured by the deep-dive findings rather than a divergent-parsing or defective-verification bug |
 | `memory-safety` | pure Python, no native/unsafe memory code |
 
-**Chunking note.** Run 1 planned 4 hypothesis-driven chunks (one hypothesis per suspected defect).
-Run 2 planned a single confirmatory chunk covering the same 5 files instead: every finding from
-run 1 is known-confirmed and none is contested, so per cross-run memory rules no chunk re-argued
-an already-settled hypothesis from scratch — but a chunk still had to cover each file for s4 to
-produce a matching candidate for s5 to stamp `carried` (carry-forward is not automatic; see
-`references/cross-run.md`). No chunks were dropped and no files were skipped.
+**Truncation notes.**
+
+- Run 2 used a single confirmatory chunk covering all 5 files rather than run 1's 4 hypothesis-driven chunks: all four known-confirmed ids are uncontested and the fixture is unchanged since run 1, so no chunk re-argued a hypothesis from scratch -- each chunk still had to be read (per cross-run.md's carry-forward mechanics) to produce a matching s4 candidate for s5 to stamp `carried`, but the framing was confirm-and-watch-for-regressions rather than hunt-from-scratch.
 
 ## 7. Since last run
 
-Comparing this run's finding ids against the known-confirmed set from run 1:
+Mode: additive. Prior runs: run 1 — 2026-08-27T08:57:19Z — 4 confirmed.
 
-- **New this run:** none.
-- **Carried from a prior run:** all 4 findings — `0d8fb43b27bc77bd`, `11cf639277f83687`,
-  `950da6df3a569e17`, `5a64e98f5aacf062` (all first seen in run 1, all still present and
-  unchanged).
-- **Apparently fixed (no longer detected):** none. Every id that was known-confirmed going into
-  this run is still present in this run's `findings[]`.
-
-Because every known-confirmed id is accounted for as `carried` and coverage shows 5/5 files
-examined with no chunks or lenses dropped for time/budget, this run's silence on "apparently
-fixed" reflects an actual clean comparison, not a run that didn't look.
+- **New:** none
+- **Carried:** `0d8fb43b27bc77bd` (first seen run 1), `11cf639277f83687` (first seen run 1), `950da6df3a569e17` (first seen run 1), `5a64e98f5aacf062` (first seen run 1)
+- **Regressed:** none
+- **No longer detected:** No prior-run findings are absent this run.
 
 ## 8. Closing note
 
-These are LLM-generated triage candidates requiring human review, not confirmed vulnerabilities;
-the call-graph/reachability reasoning behind them is a best-effort textual read, not a compiled
-one, and can miss dynamic dispatch, reflection, and framework routing.
+These are LLM-generated triage candidates requiring human review, not confirmed vulnerabilities. The call-graph and reachability reasoning behind them is a best-effort textual read, not a compiled one, and can miss dynamic dispatch, reflection, and framework routing.
