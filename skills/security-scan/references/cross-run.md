@@ -214,11 +214,12 @@ changed, which is the second case below. Empty stdout after a failure is not "no
 
 - A known-confirmed candidate that is not also contested, whose id is in that document and which
   `--compare` does **not** list: the cited files are unchanged. Restore the entire prior record —
-  every field, with `status` set to `carried` — and append `"s10-skipped-unchanged"` to
-  `verification.verified_by` if absent. `s10` skips it. The mechanical snippet check,
-  `assets/check_snippets_match_source.py`, still runs on a restored record: a violation line
-  (`<id>: <field>: ...`) that names a skipped finding removes it from the skip set, and `s10`
-  examines it like any other finding.
+  every field, with `status` set to `carried` — and nothing more. `s10` skips it. The mechanical
+  snippet check, `assets/check_snippets_match_source.py`, still runs on a restored record: a
+  violation line (`<id>: <field>: ...`) that names a skipped finding removes it from the skip set,
+  and `s10` examines it like any other finding. After that check, `s10` appends
+  `"s10-skipped-unchanged"` to `verification.verified_by` (once, if absent) on each finding it
+  finally skips and on no other, because the mark asserts a fact only `s10` knows.
 - The same candidate when `--compare` **lists** the id, or the prior run has no
   `cited_file_hashes` (it predates schema 1.1): restore only `first_seen_run`, `cvss_vector`, and
   `verification.verdict`; `verified_by` and `corrections` accumulate fresh this run. It goes
