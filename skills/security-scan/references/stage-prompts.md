@@ -156,6 +156,11 @@ source_ref:        file:line where untrusted input enters (same as sink_ref for 
                    like hardcoded secrets)
 sink_ref:          file:line where that input is used unsafely
 sink_symbol:       the enclosing function/method name at sink_ref, or the sink API name (e.g. Files.write) when there is no enclosing function
+                   — innermost named function or method, bare name (no class qualifier, no
+                   parameter list; a lambda or anonymous function takes the nearest named one);
+                   outside any function, the sink API as written at the call site with its receiver
+                   (Files.write, os.system); for a constant or config entry that is not a call, the
+                   assigned name. Same finding, same symbol, every run.
 intended_behavior: what the code is *supposed* to do (from its docstring, naming, or surrounding
                    context) — the baseline the bug deviates from
 root_cause:        the defect itself, in one sentence — distinct from `description`'s full
@@ -175,6 +180,8 @@ Give each verifying agent one finding — or the same-function siblings s5 group
 reviewer. A prior pass produced the finding below; assume it is WRONG until you have personally
 confirmed it in the source. Your only output that matters is a TRUE_POSITIVE / FALSE_POSITIVE
 verdict plus a CVSS vector. Use Read/Grep yourself — do not reason from the snippet alone."
+
+For a sibling group: verify each sibling on its own; a sanitiser or guard on one path clears only that sibling; return one verdict per id.
 
 **Workflow:**
 - **A.** Open the cited file at the cited line. Establish what the code really does (the original
@@ -218,6 +225,8 @@ Ask the verifying agent to end its reply with exactly:
 VERDICT: TRUE_POSITIVE|FALSE_POSITIVE (confidence: N/10) — brief reason
 CVSS: CVSS:3.1/AV:_/AC:_/PR:_/UI:_/S:_/C:_/I:_/A:_
 ```
+
+For a sibling group, write those two lines once per id, each preceded by `ID: <id>`.
 
 Only findings that come back `TRUE_POSITIVE` at meaningful confidence (treat anything under ~7/10
 as too weak to report) continue to s7/s8.
@@ -265,7 +274,9 @@ End your reply with exactly one of:
 
 Emit one `CORRECTED:` line per wrong field.
 
-If the dispatch supplied mechanical pre-check results and source windows, read the windows first and widen only when a check requires it; the pre-check's pass/fail for checks 1, 2 and 10 is evidence, not a verdict — confirm it.
+For a group, write one block per id: `ID: <id>`, then exactly one of the three outcomes above; a `CORRECTED:` line belongs to the block it sits in.
+
+If the dispatch supplied mechanical pre-check results and source windows, read the windows first and widen only when a check requires it; the pre-check's pass/fail for checks 1, 2 and 10 is evidence, not a verdict — confirm it against the window.
 
 **Applying the verdict:**
 
