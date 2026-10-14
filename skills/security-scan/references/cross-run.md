@@ -42,8 +42,8 @@ index across all of them for this one repository.
 
 `s0` reads this tree at the start of every run. `s11` writes to it at the end of every run: it
 copies this run's finished `findings.json` into a new `run-N/` directory and appends this run's
-summary to `runs.json`. Nothing in between writes to it; `s5` only reads one prior `findings.json`,
-for the hash comparison below.
+summary to `runs.json`. Nothing in between writes to it; `s5` reads a prior `findings.json` for the
+hash comparison below.
 
 ## Deriving `repo-slug`
 
@@ -206,18 +206,23 @@ that document that is not provably unchanged. A finding counts as changed when i
 `also_seen_at` — has no entry. On Windows each line ends in CRLF: strip the CR before matching
 ids.
 
-- The id is in that document and `--compare` does **not** list it: the cited files are unchanged.
-  Restore the entire prior record — every field, with `status` set to `carried` — and append
-  `"s10-skipped-unchanged"` to `verification.verified_by`. `s10` skips this finding.
-- `--compare` **lists** the id, or the prior run has no `cited_file_hashes` (it predates schema
-  1.1): restore only `first_seen_run`, `cvss_vector`, and `verification.verdict`; `verified_by`
-  and `corrections` accumulate fresh this run. The candidate goes through `s10` like any other
-  finding.
+Check the exit status of `--compare` before reading its stdout. Exit 0 with empty stdout means
+nothing changed. Any non-zero exit means the comparison failed (it exits 2, with empty stdout, on
+an unreadable or invalid prior document or a missing `<target>`): treat every carried finding as
+changed, which is the second case below. Empty stdout after a failure is not "not listed".
+`--compare` is the only comparison. Never compare files, line numbers, or hashes by eye.
 
-Check the exit status of `--compare`, not just its stdout. Exit 0 with empty stdout means nothing
-changed. Any non-zero exit means the comparison failed (it exits 2, with empty stdout, on an
-unreadable or invalid prior document or a missing `<target>`): treat every carried finding as
-changed. `--compare` is the only comparison. Never compare files, line numbers, or hashes by eye.
+- A known-confirmed candidate that is not also contested, whose id is in that document and which
+  `--compare` does **not** list: the cited files are unchanged. Restore the entire prior record —
+  every field, with `status` set to `carried` — and append `"s10-skipped-unchanged"` to
+  `verification.verified_by` if absent. `s10` skips it. The mechanical snippet check,
+  `assets/check_snippets_match_source.py`, still runs on a restored record: a violation line
+  (`<id>: <field>: ...`) that names a skipped finding removes it from the skip set, and `s10`
+  examines it like any other finding.
+- The same candidate when `--compare` **lists** the id, or the prior run has no
+  `cited_file_hashes` (it predates schema 1.1): restore only `first_seen_run`, `cvss_vector`, and
+  `verification.verdict`; `verified_by` and `corrections` accumulate fresh this run. It goes
+  through `s10` like any other finding.
 
 "Don't re-hunt known-confirmed" (`s3`, above) means don't dedicate a chunk whose sole purpose is
 re-proving something already proven — it does not make that location invisible. If no chunk

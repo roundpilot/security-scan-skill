@@ -2,10 +2,10 @@
 
 Read this before running s7 or s11. `findings.json` (contract: `findings-schema.md`) is the
 pipeline's single source of truth. **No fact may appear in a rendered artifact that is not present
-in `findings.json`** — `assets/render_report.py` writes the Markdown report and the HTML dashboard
-from it, and any PoC page is rendered from it too, never written independently. This is what keeps
-the three human-facing artifacts from disagreeing with each other: they are three views of one
-document, never three separate write-ups.
+in `findings.json`** — `assets/render_report.py` renders the Markdown report and the HTML
+dashboard from it (those two only), and the agent writes any PoC page from the PoC template, using
+only what `findings.json` holds. This is what keeps the three human-facing artifacts from
+disagreeing with each other: they are three views of one document, never three separate write-ups.
 
 ## s7 dedup collapse rules
 
@@ -98,11 +98,12 @@ backticks are fixed copy it emits verbatim:
 The two empty-`rejected[]` sentences differ on purpose. The Markdown says
 `Nothing was rejected this run.`; the HTML `empty-state` says
 `No candidates were rejected this run (<code>rejected</code> is empty).` The renderer's tests pin
-the first and the template documents the second. Both are deliberate: do not edit one to match the
+both, and the template also documents the second. Both are deliberate: do not edit one to match the
 other.
 
 **Markdown values.** Every text value is escaped for the place it lands, so none can forge a
-section, open raw HTML or a link, or flip a code span:
+section or open HTML, an inline link, a code span or a block (a bare URL may still autolink in
+GitHub-flavoured renderers):
 - Prose values (titles, impact, reasons, narratives, notes) print on one line, with `\`, `<`, every
   backtick and `](` backslash-escaped, and a block marker at the head of the line escaped too
   (heading, bullet, ordered-list number, `>`, rule, `~~~`, link definition). `*` and `_` stay live.
@@ -111,6 +112,8 @@ section, open raw HTML or a link, or flip a code span:
   backtick run inside the value; a value that starts or ends with a backtick gets one space of
   padding on each side; an empty value prints as a single space between single backticks, `` ` ` ``.
 - The code snippet is a fenced block, verbatim; its fence is longer than any backtick run inside.
+- Whitespace runs in a code span collapse to one space. In both outputs, snippets included, CR and
+  CRLF become LF and control characters other than tab and newline print as `\xNN`.
 - Numeric fields print raw, which is why `validate_findings.py` must pass first.
 - `cvss_vector` is always the vector string, never a computed score. `cited_file_hashes` is not
   rendered.
@@ -166,10 +169,11 @@ CVSS/pipeline/APP_DESCRIPTION slots happened in the first place:
     carrying a `data-tier` attribute (the in-page filter keys off it), with `sev-dot` indicators
     and a live `tier-count` span holding the section's finding count. The `informational` tier is
     written `info` in `data-tier` and in the card, dot and badge classes, because the template's
-    CSS and JS key off `info`; the visible text keeps the full name. Each card carries five
-    badges in `vuln-meta`: a `badge-sev` showing the severity tier as text (`CRITICAL`/`HIGH`/…,
-    from `severity.overall` — this is what keeps the severity readable once colour is gone, e.g.
-    printed in greyscale), a `badge-cwe` showing `cwe` (`—` when null), a `badge-conf` showing
+    CSS and JS key off `info`; the visible text keeps the full name. Each card carries four
+    badges in `vuln-meta` (plus a status badge by the title, below): a `badge-sev` showing the
+    severity tier as text (`CRITICAL`/`HIGH`/…, from `severity.overall` — this is what keeps the
+    severity readable once colour is gone, e.g. printed in greyscale), a `badge-cwe` showing `cwe`
+    (`—` when null), a `badge-conf` showing
     `confidence.score`, and a `badge-cvss` showing the finding's `cvss_vector` **verbatim** — the
     vector string itself, e.g. `CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:L/A:N`, never a computed
     numeric score. `findings.json` carries no such number, so displaying one would again violate

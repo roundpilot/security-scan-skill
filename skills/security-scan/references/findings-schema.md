@@ -4,7 +4,7 @@ Every `skills/security-scan/...`-rooted path in this document (e.g. `skills/secu
 
 ## Purpose
 
-This document is the pipeline's source of truth for the shape and meaning of `findings.json` — read it before assembling the document in s9, not just when something goes wrong. Every later stage defers to what is written here rather than to any prior understanding of the format: s10 corrects fields named here, and s11 renders the Markdown/HTML report (by running `assets/render_report.py`) and the PoC pages purely from the verified `findings.json`, so no fact may appear in a rendered artifact that is not present here. This file and `assets/findings.schema.json` are required to describe the same set of fields; `tests/check_docs_match_schema.py` enforces that mechanically, failing whenever a schema property has no matching backticked mention below.
+This document is the pipeline's source of truth for the shape and meaning of `findings.json` — read it before assembling the document in s9, not just when something goes wrong. Every later stage defers to what is written here rather than to any prior understanding of the format: s10 corrects fields named here, and s11 renders the Markdown/HTML report by running `assets/render_report.py` (it renders those two only; the agent writes any PoC page from the PoC template), all purely from the verified `findings.json`, so no fact may appear in a rendered artifact that is not present here. This file and `assets/findings.schema.json` are required to describe the same set of fields; `tests/check_docs_match_schema.py` enforces that mechanically, failing whenever a schema property has no matching backticked mention below.
 
 ## Top-level shape
 
@@ -42,7 +42,7 @@ One `run` object per scan invocation.
 | `repo_slug` | string | stable slug identifying the repo across runs |
 | `commit` | string or null | `git rev-parse HEAD`, null if not a repo |
 | `dirty` | bool | working tree had uncommitted changes |
-| `date` | string | ISO 8601 |
+| `date` | string | ISO 8601 beginning `YYYY-MM-DD`; the renderer exits 1 otherwise |
 | `file_count` | int | files in scope after exclusions |
 | `tech_stack` | string[] | from s1 |
 | `mode` | enum | `additive` or `fresh` |
@@ -96,7 +96,7 @@ One entry per confirmed true positive. Every field below is required.
 
 **`verification`** has three required sub-fields:
 - `verdict` — enum with exactly one legal value today, `TRUE_POSITIVE`. Findings that don't reach that verdict belong in `rejected[]` with a `reason_code`, not in `findings[]` under a different verdict.
-- `verified_by` — string[], e.g. `["s6","s10"]`. A carried finding whose cited files are unchanged keeps its prior entries and gains `"s10-skipped-unchanged"`: s10 did not examine it this run (rule in `cross-run.md`).
+- `verified_by` — string[], e.g. `["s6","s10"]`. A carried finding whose cited files are unchanged keeps its prior entries and carries `"s10-skipped-unchanged"` (added once, if absent): s10 skipped it as unchanged (rule in `cross-run.md`).
 - `corrections` — object[], one entry per correction s10 made to this finding, each `{field, was, now, stage}`: `field` names which finding field was corrected; `was` and `now` hold that field's value before and after (either can be any JSON type, matching whatever the corrected field's own type is); `stage` names which stage made the correction, e.g. `s10`.
 
 **CVSS vector grammar** (applies to every `cvss_vector` field in this document — `findings[]`, `rejected[]`, and `chains[]` alike): `CVSS:3.1/AV:{N,A,L,P}/AC:{L,H}/PR:{N,L,H}/UI:{N,R}/S:{U,C}/C:{N,L,H}/I:{N,L,H}/A:{N,L,H}` — metrics in exactly that order, each a single uppercase letter from its allowed set. The validator enforces this by regex; reordered, lowercased, or spelled-out metrics fail.
@@ -109,7 +109,7 @@ One entry per confirmed true positive. Every field below is required.
 python skills/security-scan/assets/file_hash.py <target> <path> [<path> ...]
 ```
 
-It prints `<path>`, a tab, then the hash, one line per path, and exits 2 with empty stdout when a path is missing or outside `<target>`. The validator rejects a finding whose entries include no `path` equal to its `file`. In a later run, `file_hash.py --compare` (see `cross-run.md`) reads these hashes to decide whether s10 may skip the finding.
+It prints `<path>`, a tab, then the hash, one line per path (on Windows each line ends in CRLF: strip a trailing CR), and exits 2 with empty stdout when a path is missing or outside `<target>`. The validator rejects a finding whose entries include no `path` equal to its `file`. In a later run, `file_hash.py --compare` (see `cross-run.md`) reads these hashes to decide whether s10 may skip the finding.
 
 **`status` semantics:** `new` = first seen this run, and `first_seen_run` equals `run.n`. `carried` = confirmed in a prior run and still present. `regressed` = was absent in the immediately previous run but confirmed in one before that, and is present again now.
 
