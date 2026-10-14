@@ -1,5 +1,5 @@
 {
-  "schema_version": "1.0",
+  "schema_version": "1.1",
   "run": {
     "id": "vulnerable-app-c318ad40-run-1",
     "n": 1,
@@ -15,7 +15,8 @@
       "sqlite3"
     ],
     "mode": "additive",
-    "prior_runs": []
+    "prior_runs": [],
+    "apparently_fixed": []
   },
   "findings": [
     {
@@ -34,6 +35,12 @@
         "reason": "Traced request.args['q'] directly into an f-string that builds the SQL text executed by conn.execute() with no parameterisation, allow-list, or escaping anywhere on the path; confirmed no other middleware sits in front of this route."
       },
       "file": "app/routes.py",
+      "cited_file_hashes": [
+        {
+          "path": "app/routes.py",
+          "sha256": "5bf2d9c98025283cd54af86891c4da9b82ba2abbb9a00a3d9069fa51c6449ba8"
+        }
+      ],
       "line_start": 27,
       "line_end": 32,
       "source_ref": "app/routes.py:27",
@@ -80,6 +87,12 @@
         "reason": "Traced request.args['file'] directly into os.path.join(UPLOAD_DIR, filename) with no realpath/containment check before send_file(); confirmed no auth decorator or path-sanitising helper exists anywhere in the file or its imports."
       },
       "file": "app/files.py",
+      "cited_file_hashes": [
+        {
+          "path": "app/files.py",
+          "sha256": "095bd64628d6df74b7975d52ad150ba65053a9855887cf31fb7c31b391a599e7"
+        }
+      ],
       "line_start": 18,
       "line_end": 27,
       "source_ref": "app/files.py:18",
@@ -126,6 +139,12 @@
         "reason": "The literal key value is read directly from source at config.py:15 and is actively used to build an Authorization header in routes.py, not a documented placeholder, test-mode key, or unresolved template token."
       },
       "file": "app/config.py",
+      "cited_file_hashes": [
+        {
+          "path": "app/config.py",
+          "sha256": "db0abac8033017b7fce885c128e093df8a15cb1e94d3d24c6d73d42519aed49c"
+        }
+      ],
       "line_start": 15,
       "line_end": 15,
       "source_ref": "app/config.py:15",
@@ -173,6 +192,12 @@
         "reason": "_hash_password is the sole password-hashing path for both /register and /login, confirmed by reading both call sites; it calls hashlib.md5 directly with no salt and no key-stretching."
       },
       "file": "app/auth.py",
+      "cited_file_hashes": [
+        {
+          "path": "app/auth.py",
+          "sha256": "6b690b1e244f6ef351dc4bd92760745ff425d8bc7a6d51991dd155c6cd837be8"
+        }
+      ],
       "line_start": 12,
       "line_end": 18,
       "source_ref": "app/auth.py:26",
@@ -329,7 +354,8 @@
       "raw": 8,
       "filtered": 7,
       "verified": 6,
-      "deduped": 4
+      "deduped": 4,
+      "s10_skipped_unchanged": 0
     }
   }
 }
