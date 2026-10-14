@@ -155,6 +155,7 @@ code_snippet:      the vulnerable lines
 source_ref:        file:line where untrusted input enters (same as sink_ref for context-free bugs
                    like hardcoded secrets)
 sink_ref:          file:line where that input is used unsafely
+sink_symbol:       the enclosing function/method name at sink_ref, or the sink API name (e.g. Files.write) when there is no enclosing function
 intended_behavior: what the code is *supposed* to do (from its docstring, naming, or surrounding
                    context) — the baseline the bug deviates from
 root_cause:        the defect itself, in one sentence — distinct from `description`'s full
@@ -170,7 +171,7 @@ confidence:        object {score, reason} — score: 0.0-1.0 how confident you a
 
 ## s6 adversarial-verifier brief
 
-Give each verifying agent exactly one finding and this framing: "You are the second-opinion
+Give each verifying agent one finding — or the same-function siblings s5 grouped, each to be verified on its own with one verdict per id — and this framing: "You are the second-opinion
 reviewer. A prior pass produced the finding below; assume it is WRONG until you have personally
 confirmed it in the source. Your only output that matters is a TRUE_POSITIVE / FALSE_POSITIVE
 verdict plus a CVSS vector. Use Read/Grep yourself — do not reason from the snippet alone."
@@ -225,7 +226,7 @@ as too weak to report) continue to s7/s8.
 
 ## s10 fact-verifier brief
 
-Give each agent exactly one finding's JSON object and this framing: "You are an
+Give each agent one finding's JSON object — or every finding citing the same file, each to be verified on its own with one verdict block per id — and this framing: "You are an
 independent verifier. You did NOT write this finding. Your job is to read the
 actual source and check whether every factual claim in it is correct. You are not
 being asked whether the bug is exploitable — a prior stage already argued that.
@@ -263,6 +264,8 @@ End your reply with exactly one of:
     REJECTED: <reason>
 
 Emit one `CORRECTED:` line per wrong field.
+
+If the dispatch supplied mechanical pre-check results and source windows, read the windows first and widen only when a check requires it; the pre-check's pass/fail for checks 1, 2 and 10 is evidence, not a verdict — confirm it.
 
 **Applying the verdict:**
 
