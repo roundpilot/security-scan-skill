@@ -4,7 +4,7 @@ Every `skills/security-scan/...`-rooted path in this document (e.g. `skills/secu
 
 ## Purpose
 
-This document is the pipeline's source of truth for the shape and meaning of `findings.json` — read it before assembling the document in s9, not just when something goes wrong. Every later stage defers to what is written here rather than to any prior understanding of the format: s10 corrects fields named here, and s11 renders the Markdown/HTML report and PoC pages purely by reading the verified `findings.json` and filling template placeholders from it, so no fact may appear in a rendered artifact that is not present here. This file and `assets/findings.schema.json` are required to describe the same set of fields; `tests/check_docs_match_schema.py` enforces that mechanically, failing whenever a schema property has no matching backticked mention below.
+This document is the pipeline's source of truth for the shape and meaning of `findings.json` — read it before assembling the document in s9, not just when something goes wrong. Every later stage defers to what is written here rather than to any prior understanding of the format: s10 corrects fields named here, and s11 renders the Markdown/HTML report (by running `assets/render_report.py`) and the PoC pages purely from the verified `findings.json`, so no fact may appear in a rendered artifact that is not present here. This file and `assets/findings.schema.json` are required to describe the same set of fields; `tests/check_docs_match_schema.py` enforces that mechanically, failing whenever a schema property has no matching backticked mention below.
 
 ## Top-level shape
 
@@ -12,7 +12,7 @@ This document is the pipeline's source of truth for the shape and meaning of `fi
 
 ```json
 {
-  "schema_version": "1.0",
+  "schema_version": "1.1",
   "run": { ... },
   "findings": [ ... ],
   "rejected": [ ... ],
@@ -22,7 +22,7 @@ This document is the pipeline's source of truth for the shape and meaning of `fi
 }
 ```
 
-- `schema_version` — string, currently always `"1.0"`. The validator rejects any value not in the schema's known-versions list.
+- `schema_version` — string, currently always `"1.1"`. The validator rejects any value not in the schema's known-versions list.
 - `run` — one object describing this scan invocation. See `run` below.
 - `findings` — array of confirmed true-positive findings. See `findings[]` below.
 - `rejected` — array: the audit trail of findings that were considered and turned down. See `rejected[]` below.
@@ -47,6 +47,7 @@ One `run` object per scan invocation.
 | `tech_stack` | string[] | from s1 |
 | `mode` | enum | `additive` or `fresh` |
 | `prior_runs` | object[] | one entry per earlier run |
+| `apparently_fixed` | string[] | known-confirmed ids (see `cross-run.md`) absent from this run's `findings[]`; s9 writes it, s11 renders it as "No longer detected"; `[]` when there are none |
 
 Each entry in `prior_runs` is its own object with three required fields: `n` (that prior run's number), `date` (that run's date), and `findings_count` (how many confirmed findings it had). These reuse two of the same field names as the outer `run` object but describe a different, earlier run each time.
 
@@ -64,6 +65,7 @@ One entry per confirmed true positive. Every field below is required.
 | `cvss_vector` | string | CVSS 3.1 base vector, e.g. `CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N`; grammar below |
 | `confidence` | object | `{score, reason}` — detailed below |
 | `file` | string | repo-relative, forward slashes |
+| `cited_file_hashes` | object[] | one `{path, sha256}` per file the finding cites; hash rule and producer under **`cited_file_hashes`** below |
 | `line_start` | int | 1-based |
 | `line_end` | int | 1-based |
 | `source_ref` | string | `path:line` where untrusted input enters |
@@ -94,16 +96,24 @@ One entry per confirmed true positive. Every field below is required.
 
 **`verification`** has three required sub-fields:
 - `verdict` — enum with exactly one legal value today, `TRUE_POSITIVE`. Findings that don't reach that verdict belong in `rejected[]` with a `reason_code`, not in `findings[]` under a different verdict.
-- `verified_by` — string[], e.g. `["s6","s10"]`
+- `verified_by` — string[], e.g. `["s6","s10"]`. A carried finding whose cited files are unchanged keeps its prior entries and gains `"s10-skipped-unchanged"`: s10 did not examine it this run (rule in `cross-run.md`).
 - `corrections` — object[], one entry per correction s10 made to this finding, each `{field, was, now, stage}`: `field` names which finding field was corrected; `was` and `now` hold that field's value before and after (either can be any JSON type, matching whatever the corrected field's own type is); `stage` names which stage made the correction, e.g. `s10`.
 
 **CVSS vector grammar** (applies to every `cvss_vector` field in this document — `findings[]`, `rejected[]`, and `chains[]` alike): `CVSS:3.1/AV:{N,A,L,P}/AC:{L,H}/PR:{N,L,H}/UI:{N,R}/S:{U,C}/C:{N,L,H}/I:{N,L,H}/A:{N,L,H}` — metrics in exactly that order, each a single uppercase letter from its allowed set. The validator enforces this by regex; reordered, lowercased, or spelled-out metrics fail.
 
 **`source_ref`/`sink_ref` grammar**: `path:line`, enforced by the pattern `^[^:]+:[0-9]+$` — a non-empty path containing no colon, followed by a literal `:` and a 1-based line number. Notably, the path portion may not itself contain a colon.
 
+**`cited_file_hashes`** is an array of objects, not a map keyed by path. Each entry has two required sub-fields: `path` (repo-relative with forward slashes, as in `file`) and `sha256` (64 lowercase hex characters). There is one entry for each file the finding cites: its `file`, the path part of `source_ref` and of `sink_ref`, and the path part of every `also_seen_at` entry. The hash is the SHA-256 of the file's bytes after line-ending normalisation (`\r\n` becomes `\n`, then each remaining lone `\r` becomes `\n`), so a CRLF checkout and an LF checkout hash alike. The hashes are produced only by `assets/file_hash.py`; never compute one by hand, because a language model cannot do it reliably:
+
+```bash
+python skills/security-scan/assets/file_hash.py <target> <path> [<path> ...]
+```
+
+It prints `<path>`, a tab, then the hash, one line per path, and exits 2 with empty stdout when a path is missing or outside `<target>`. The validator rejects a finding whose entries include no `path` equal to its `file`. In a later run, `file_hash.py --compare` (see `cross-run.md`) reads these hashes to decide whether s10 may skip the finding.
+
 **`status` semantics:** `new` = first seen this run, and `first_seen_run` equals `run.n`. `carried` = confirmed in a prior run and still present. `regressed` = was absent in the immediately previous run but confirmed in one before that, and is present again now.
 
-There is deliberately no `fixed` status. A finding that is no longer present is simply absent from `findings[]`; s11 computes the "apparently fixed" list at render time by diffing this run's ids against the previous run's known-confirmed set.
+There is deliberately no `fixed` status. A finding that is no longer present is simply absent from `findings[]`; s9 records the "apparently fixed" list in `run.apparently_fixed` (the known-confirmed ids absent from this run's `findings[]`), and s11 renders that list rather than computing it.
 
 ## `rejected[]`
 
@@ -156,13 +166,13 @@ One object recording what was actually scanned. Silent truncation reads as full 
 - `files_in_scope` — int
 - `files_examined` — int
 - `truncation_notes` — string[]
-- `stage_counts` — object, `{raw, filtered, verified, deduped}`, each a non-negative int: `raw` is the finding count s4 produced before any filtering, `filtered` is how many survived s5 pre-filter, `verified` is how many survived s6 adversarial verification, and `deduped` is the count remaining after s7 dedup — the same total s9 packages into `findings[]` (s8 only connects findings into chains, it doesn't add or remove any, and s10 fact-verification runs after this document is assembled, so it isn't reflected here). These four are the source `report-template.html`'s `{{RAW_FINDINGS}}`, `{{FILTERED_COUNT}}`, `{{VERIFIED_COUNT}}`, and `{{DEDUPED_COUNT}}` placeholders render — see `reporting.md`'s placeholder map.
+- `stage_counts` — object, `{raw, filtered, verified, deduped, s10_skipped_unchanged}`, each a non-negative int: `raw` is the finding count s4 produced before any filtering, `filtered` is how many survived s5 pre-filter, `verified` is how many survived s6 adversarial verification, and `deduped` is the count remaining after s7 dedup — the same total s9 packages into `findings[]` (s8 only connects findings into chains, it doesn't add or remove any, and s10 fact-verification runs after this document is assembled, so `deduped` doesn't reflect it). `s10_skipped_unchanged` is how many carried findings s10 skipped because `file_hash.py --compare` did not list them (see `cross-run.md`); s9 writes `0` and s10 sets the real count. It cannot exceed the number of entries in `findings[]`; the renderer exits 1 when it does. The first four are the source `report-template.html`'s `{{RAW_FINDINGS}}`, `{{FILTERED_COUNT}}`, `{{VERIFIED_COUNT}}`, and `{{DEDUPED_COUNT}}` placeholders render, and `s10_skipped_unchanged` is the source of the S10 tile and the Coverage section's Fact-verification (s10) line — see `reporting.md`'s placeholder map.
 
 ## Deriving `id`
 
 There are two id families in this document, with two different derivations. Neither is invented by hand — both are computed by the same script.
 
-**`findings[]` and `rejected[]` share one derivation.** Each `id` is computed from three inputs: the finding's file path (repo-relative, forward slashes, lowercased), its `cwe` (empty when there is none), and the sink symbol — the enclosing function or method name at `sink_ref`, or the sink API name itself (e.g. `Files.write`) when there is no enclosing function. Those three fields are length-prefixed and concatenated, hashed with SHA-256, and truncated to the first 16 hex characters. Length-prefixing — rather than a bare `|`-join — exists so a `|` character inside the path or sink symbol cannot forge a field boundary and silently merge two distinct findings into one id. Line numbers are deliberately excluded, which is what lets a finding survive the file around it being edited — the linchpin of cross-run matching. `rejected[]` entries use the identical derivation, so a finding rejected in one run and confirmed in a later one resolves to the same id.
+**`findings[]` and `rejected[]` share one derivation.** Each `id` is computed from three inputs: the finding's file path (repo-relative, forward slashes, lowercased), its `cwe` (empty when there is none), and its `sink_symbol`, which s4 supplies in every finding record (the record format is in `stage-prompts.md`; `findings.json` does not store it). `sink_symbol` takes one form per construct, so the same finding yields the same symbol on every run: the innermost named function or method enclosing `sink_ref`, as its bare name (no class qualifier, no parameter list; a lambda or anonymous function takes the nearest named one); outside any function, the sink API as written at the call site, with its receiver (`Files.write`, `os.system`); for a constant or config entry that is not a call, the assigned name. Those three fields are length-prefixed and concatenated, hashed with SHA-256, and truncated to the first 16 hex characters. Length-prefixing — rather than a bare `|`-join — exists so a `|` character inside the path or sink symbol cannot forge a field boundary and silently merge two distinct findings into one id. Line numbers are deliberately excluded, which is what lets a finding survive the file around it being edited — the linchpin of cross-run matching. `rejected[]` entries use the identical derivation, so a finding rejected in one run and confirmed in a later one resolves to the same id.
 
 **`vuln_class` is deliberately not one of the three inputs.** It is the schema's one editorial-judgment field: the enum has no bucket for several common bug classes and, even where it does, two buckets can both plausibly fit the same defect (a path-traversal read that discloses a secret could reasonably be filed as `info-leak`, `path-traversal`, or `other`). Hashing a field a defensible relabeling can legitimately change would make the id unstable — the same unchanged defect would then surface simultaneously as a new finding under the new label and as apparently-fixed under the old one. `path`, `cwe`, and the sink symbol are objective facts about the code, not judgment calls, so excluding `vuln_class` is what keeps the id stable across relabeling; `vuln_class` stays in the schema purely as a display/grouping field.
 
@@ -199,6 +209,7 @@ The validator checks more than the static shape in `findings.schema.json`. It al
 - every `id` is unique across `findings[]` and `rejected[]` combined,
 - every `chains[].steps` entry resolves to a live id in `findings[]`,
 - every `duplicate_of` resolves within the `findings[]`/`rejected[]` union and never equals its own rejection's `id`,
+- every finding's `cited_file_hashes` includes an entry whose `path` is that finding's `file`,
 - `coverage.chunks_completed` does not exceed `coverage.chunks_planned`,
 - `schema_version` is one of the schema's known versions.
 
