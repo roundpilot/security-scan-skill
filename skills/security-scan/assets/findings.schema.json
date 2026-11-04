@@ -46,7 +46,7 @@
           "file", "cited_file_hashes", "line_start", "line_end", "source_ref", "sink_ref", "intended_behavior",
           "root_cause", "description", "impact", "exploit_scenario", "preconditions",
           "recommendation", "code_snippet", "also_seen_at", "lens", "threat_ids",
-          "verification", "first_seen_run", "status"
+          "verification", "first_seen_run", "status", "sink_symbol"
         ],
         "properties": {
           "id": {"type": "string", "pattern": "^[0-9a-f]{16}(-[0-9]+)?$"},
@@ -154,7 +154,8 @@
             }
           },
           "first_seen_run": {"type": "integer", "minimum": 1},
-          "status": {"type": "string", "enum": ["new", "carried", "regressed"]}
+          "status": {"type": "string", "enum": ["new", "carried", "regressed"]},
+          "sink_symbol": {"type": "string", "minLength": 1}
         }
       }
     },

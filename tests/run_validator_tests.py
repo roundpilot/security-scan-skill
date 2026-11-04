@@ -11,6 +11,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 VALIDATOR = os.path.join(ROOT, "skills", "security-scan", "assets", "validate_findings.py")
 VALID = os.path.join(HERE, "fixtures", "valid.json")
+sys.path.insert(0, os.path.dirname(VALIDATOR))
+
+from finding_id import finding_id  # noqa: E402
 
 
 def load_valid():
@@ -113,7 +116,10 @@ class TestValidatorRobustness(unittest.TestCase):
         # Finding 6: cwe stays nullable; null must not be run through the
         # new pattern check.
         doc = load_valid()
-        doc["findings"][0]["cwe"] = None
+        finding = doc["findings"][0]
+        finding["cwe"] = None
+        finding["id"] = finding_id(finding["file"], None, finding["sink_symbol"])  # cwe is an id input
+        doc["chains"][0]["steps"] = [finding["id"]]
         code, out = validate_doc(doc)
         self.assertEqual(code, 0, out)
 
@@ -353,6 +359,51 @@ class TestSchema11(unittest.TestCase):
         code, out = validate_doc(doc)
         self.assertEqual(code, 1, out)
         self.assertIn("s10_skipped_unchanged", out)
+
+    def test_missing_sink_symbol_rejected(self):
+        doc = load_valid()
+        doc["findings"][0].pop("sink_symbol", None)
+        code, out = validate_doc(doc)
+        self.assertEqual(code, 1, out)
+        self.assertIn("missing required property 'sink_symbol'", out)
+
+    def test_empty_sink_symbol_rejected(self):
+        doc = load_valid()
+        doc["findings"][0]["sink_symbol"] = ""
+        code, out = validate_doc(doc)
+        self.assertEqual(code, 1, out)
+        self.assertIn("/findings/0/sink_symbol: '' is shorter than minLength 1", out)
+
+    def test_id_must_recompute_from_its_inputs(self):
+        doc = load_valid()
+        doc["findings"][0]["sink_symbol"] = "other_function"
+        code, out = validate_doc(doc)
+        self.assertEqual(code, 1, out)
+        self.assertIn("/findings/0/id: ", out)
+        self.assertIn("does not recompute", out)
+        # a collision suffix is stripped before comparing
+        doc = load_valid()
+        doc["findings"][0]["id"] += "-2"
+        doc["chains"][0]["steps"] = [doc["findings"][0]["id"]]
+        code, out = validate_doc(doc)
+        self.assertEqual(code, 0, out)
+
+    def test_id_recompute_malformed_never_raises(self):
+        mutations = {
+            "symbol_int": lambda doc: doc["findings"][0].__setitem__("sink_symbol", 5),
+            "symbol_null": lambda doc: doc["findings"][0].__setitem__("sink_symbol", None),
+            "symbol_list": lambda doc: doc["findings"][0].__setitem__("sink_symbol", ["a"]),
+            "cwe_int": lambda doc: doc["findings"][0].__setitem__("cwe", 5),
+            "file_surrogate": lambda doc: doc["findings"][0].__setitem__("file", "\ud800"),
+            "symbol_surrogate": lambda doc: doc["findings"][0].__setitem__("sink_symbol", "\ud800"),
+        }
+        for name, mutate in mutations.items():
+            with self.subTest(mutation=name):
+                doc = load_valid()
+                mutate(doc)
+                code, out = validate_doc(doc)
+                self.assertEqual(code, 1, out)
+                self.assertNotIn("Traceback", out)
 
     def test_cited_file_hashes_malformed_never_raises(self):
         # Pins each isinstance guard in the cited_file_hashes cross-check: none may raise.

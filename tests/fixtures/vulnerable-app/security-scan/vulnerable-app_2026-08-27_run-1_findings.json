@@ -69,7 +69,8 @@
         "corrections": []
       },
       "first_seen_run": 1,
-      "status": "new"
+      "status": "new",
+      "sink_symbol": "search"
     },
     {
       "id": "11cf639277f83687",
@@ -121,7 +122,8 @@
         "corrections": []
       },
       "first_seen_run": 1,
-      "status": "new"
+      "status": "new",
+      "sink_symbol": "download"
     },
     {
       "id": "950da6df3a569e17",
@@ -174,7 +176,8 @@
         "corrections": []
       },
       "first_seen_run": 1,
-      "status": "new"
+      "status": "new",
+      "sink_symbol": "ACME_PAYMENTS_API_KEY"
     },
     {
       "id": "5a64e98f5aacf062",
@@ -229,7 +232,8 @@
         "corrections": []
       },
       "first_seen_run": 1,
-      "status": "new"
+      "status": "new",
+      "sink_symbol": "_hash_password"
     }
   ],
   "rejected": [

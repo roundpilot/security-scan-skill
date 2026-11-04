@@ -16,7 +16,7 @@
   },
   "findings": [
     {
-      "id": "0123456789abcdef",
+      "id": "6a05a67fa6d67cab",
       "title": "Unauthenticated SQL injection in user lookup",
       "vuln_class": "injection",
       "cwe": "CWE-89",
@@ -42,7 +42,8 @@
       "threat_ids": ["T1"],
       "verification": {"verdict": "TRUE_POSITIVE", "verified_by": ["s6", "s10"], "corrections": []},
       "first_seen_run": 1,
-      "status": "new"
+      "status": "new",
+      "sink_symbol": "get_user"
     }
   ],
   "rejected": [
@@ -62,7 +63,7 @@
     {
       "id": "aaaabbbbccccdddd",
       "title": "Unauth SQLi to full table read",
-      "steps": ["0123456789abcdef"],
+      "steps": ["6a05a67fa6d67cab"],
       "severity": "high",
       "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",
       "blocking_controls": [],

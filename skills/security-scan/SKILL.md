@@ -211,7 +211,8 @@ Look at the **entire surviving finding set together** — do this inline, not de
 Assemble `findings.json` per `references/findings-schema.md`: `findings[]` from the s5–s8
 survivors, `rejected[]` from what s5–s6 set aside (s10 adds more next). Derive every
 `id` — findings, rejected, chains (`--chain`, over s8's ordered `steps`) — with
-`assets/finding_id.py`, never by hand. Compute each finding's `cited_file_hashes` with
+`assets/finding_id.py`, never by hand, and copy each finding's `sink_symbol` from its s4
+record. Compute each finding's `cited_file_hashes` with
 `assets/file_hash.py` (see `references/findings-schema.md`) over its `file`, `source_ref`,
 `sink_ref` and `also_seen_at` files. `run.date` is ISO 8601 beginning `YYYY-MM-DD`. Also record
 `coverage.stage_counts` (`raw`/`filtered`/`verified`/`deduped` from the s4/s5/s6/s7 finding
@@ -240,9 +241,9 @@ independence from whoever wrote the finding.
    finding no violation line names.
 3. Group the remaining findings by their own `file` field, once each (never by its refs).
 4. Spawn one fresh `Agent` per group, in parallel. Its first instruction is `Read skills/security-scan/references/stage-prompts.md §s10 in full before anything else and apply it verbatim`;
-   after it append the group's finding objects, each prefixed `ID: <id>` and a `sink_symbol:`
-   line, then that group's pre-check lines and windows, pasting a `### <path>:<start>-<end>`
-   block that repeats across the group once. Read the reply per `ID:` block.
+   after it append the group's finding objects, each prefixed `ID: <id>`, then that group's
+   pre-check lines and windows, pasting a `### <path>:<start>-<end>` block that repeats across
+   the group once. Read the reply per `ID:` block.
 
 Apply each `VERIFIED`/`CORRECTED`/`REJECTED` result exactly as specified,
 recomputing `id` via `assets/finding_id.py` if a correction changes an id input. Either outcome
@@ -251,10 +252,10 @@ chain); a recomputed `id` needs its `steps` entry updated. Either way, re-derive
 `id` with `assets/finding_id.py --chain` over the updated `steps` — a stale hash is well-formed
 and the validator won't catch it. A `CORRECTED:` that changes `file`, `source_ref`, `sink_ref` or
 `also_seen_at` re-runs `assets/file_hash.py` for that finding so `cited_file_hashes` stays
-complete. An id recompute uses the corrected enclosing symbol, else the s4 `sink_symbol`
-(re-derived per §s4 if the sink moved); keep the s4 records until s10 ends. Fill
-`run.apparently_fixed` (`references/cross-run.md` §`s11`), re-run `assets/validate_findings.py`
-and fix every violation before continuing — only then is `findings.json` final.
+complete. An id recompute uses the finding's `sink_symbol` (re-derived per §s4 if the sink
+moved). Fill `run.apparently_fixed` (`references/cross-run.md` §`s11`), re-run
+`assets/validate_findings.py` and fix every violation before continuing — only then is
+`findings.json` final.
 
 ## 11. Render (s11)
 

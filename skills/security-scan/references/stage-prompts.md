@@ -260,8 +260,7 @@ actual source and check whether every factual claim in it is correct. You are no
 being asked whether the bug is exploitable — a prior stage already argued that.
 You are being asked whether the finding describes code that actually exists."
 
-Prefix each record with `ID: <id>` and, on the next line, `sink_symbol: <s4 symbol>`: the symbol
-its id was derived from, which `findings.json` does not store and check 3 tests.
+Prefix each record with `ID: <id>`.
 
 Check, in order:
 
@@ -269,7 +268,7 @@ Check, in order:
    alike.
 2. Every cited line number matches the described code — `line_start`,
    `line_end`, and the line numbers inside `source_ref` and `sink_ref` alike.
-3. The enclosing scope or function name at `sink_ref` is correct.
+3. `sink_symbol`, the enclosing scope or function name at `sink_ref`, is correct.
 4. `description` accurately reflects what the code does.
 5. The `root_cause` defect actually exists at the cited location.
 6. The exploit entry point that `exploit_scenario` claims — the route, CLI
@@ -316,14 +315,9 @@ stage ever looked at the finding, so it is never skipped.
   "s10"}` entry to the finding's `verification.corrections[]` array (`was` and `now`
   hold that field's value before and after the fix), overwrite the field itself
   with the corrected value, and append `"s10"` to `verification.verified_by` as
-  above. The finding stays in `findings[]`. A `CORRECTED:` line about the
-  enclosing symbol is the exception, as `findings.json` has no such field:
-  first normalise the corrected symbol to the s4 record's `sink_symbol` form
-  (`skills/security-scan/references/findings-schema.md`, Deriving `id`), then
-  use it for the id recompute below; in place of its own entry it appends one
-  `corrections[]` entry with `field: "id"` (`was` the old id, `now` the new id), and it
-  overwrites no other field. If any `CORRECTED:` line changed
-  `file`, `cwe`, or the enclosing symbol at `sink_ref` — the three inputs the
+  above. The finding stays in `findings[]`. A corrected `sink_symbol` uses the form
+  `skills/security-scan/references/findings-schema.md`, Deriving `id`, defines. If
+  any `CORRECTED:` line changed `file`, `cwe`, or `sink_symbol` — the three inputs the
   finding's `id` is derived from, see
   `skills/security-scan/references/findings-schema.md` — recompute `id` by
   running `skills/security-scan/assets/finding_id.py` with the corrected values
@@ -339,7 +333,7 @@ stage ever looked at the finding, so it is never skipped.
   and `first_seen_run` for the new id as s5 would (`cross-run.md` §`s5`, case 2's
   history rules; an id that is not known-confirmed is `new` with this run's `n`),
   and recompute `run.apparently_fixed` (`cross-run.md` §`s11`). A `CORRECTED:` to
-  `file`, `sink_ref`, `cwe` or the enclosing symbol on a record restored whole
+  `file`, `sink_ref`, `cwe` or `sink_symbol` on a record restored whole
   this run voids the restore: apply its s10 corrections (id recompute included),
   then send the corrected record to a fresh s6; it inherits nothing (`cross-run.md`
   §`s5`, case 2), and a `FALSE_POSITIVE` there moves it to `rejected[]` with
