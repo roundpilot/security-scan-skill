@@ -219,7 +219,7 @@ CVSS/pipeline/APP_DESCRIPTION slots happened in the first place:
     coverage cross-reference: "Absence is not proof of a fix; read it against coverage:
     <completed>/<planned> planned chunks completed; lenses skipped: <lens names, comma-separated,
     or none>." With an empty list it reads "No prior-run findings are absent this run." The
-    renderer never diffs ids: `s9` fills `run.apparently_fixed` from run history (`cross-run.md`),
+    renderer never diffs ids: the end of `s10` fills `run.apparently_fixed` from run history (`cross-run.md`),
     so the block restates a field `findings.json` already holds.
 
 ## PoC HTML (s11, when applicable)

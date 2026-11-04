@@ -215,7 +215,7 @@ survivors, `rejected[]` from what s5–s6 set aside (s10 adds more next). Derive
 `assets/file_hash.py` (see `references/findings-schema.md`) over its `file`, `source_ref`,
 `sink_ref` and `also_seen_at` files. `run.date` is ISO 8601 beginning `YYYY-MM-DD`. Also record
 `coverage.stage_counts` (`raw`/`filtered`/`verified`/`deduped` from the s4/s5/s6/s7 finding
-counts; `s10_skipped_unchanged` 0 until s10 runs, s10 updates it) so s11 has real numbers to
+counts; `s10_skipped_unchanged` 0 and `run.apparently_fixed` [] till s10) so s11 has real numbers to
 render, not invented ones. Then validate and fix every violation before continuing:
 
 ```bash
@@ -281,7 +281,7 @@ The sweep's `Agent` reads its lens file by path (s3/s4).
 `references/framework-hints-java.md` — Java framework bug-class checklists, applied in s4.
 `references/findings-schema.md` — the `findings.json` contract: fields, id derivations, validator
 cross-checks (s9).
-`references/cross-run.md` — run-context resolution, `repo-slug`, `runs.json`; used by s0/s3/s5/s9/s11.
+`references/cross-run.md` — run-context resolution, `repo-slug`, `runs.json`; used by s0/s3/s5/s10/s11.
 `references/reporting.md` — s7 dedup rules; the renderer s11 runs, Markdown structure, HTML/PoC
 placeholder maps, rendering contract, coverage-disclosure requirement.
 `assets/finding_id.py` — derives finding/chain `id`s; never by hand.

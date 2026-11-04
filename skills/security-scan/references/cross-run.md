@@ -209,7 +209,10 @@ Check the exit status of `--compare` before reading its stdout. Exit 0 with empt
 nothing changed. Any non-zero exit means the comparison failed (it exits 2, with empty stdout, on
 an unreadable or invalid prior document or a missing `<target>`): treat every carried finding as
 changed, which is the second case below. Empty stdout after a failure is not "not listed".
-`--compare` is the only comparison. Never compare files, line numbers, or hashes by eye.
+`--compare` is the only comparison. Never compare files, line numbers, or hashes by eye. If it
+lists every finding in the prior document, check that `<target>` is the absolute repository root
+and re-run once. When s5's `DUPLICATE_OF` rule keeps one of several reports of one sink, it keeps
+the one whose id and `sink_ref` match a known-confirmed record, if any.
 
 A known-confirmed candidate takes exactly one of three cases. An id names a function, not a sink,
 so only an identical `sink_ref` in unchanged files proves the prior verdict is about this sink; a
@@ -231,7 +234,8 @@ purpose: there a carried finding in a changed file kept its old verdict; now it 
    finding. Key pass/fail on the violation lines only. Proceed only on exit 0 (no violations) or 1
    (violations listed); any other exit (2) means nothing was checked, so fix the invocation and
    re-run it **once** before writing any pre-check line or finalising the skip set. If every
-   violation line says a file does not exist under target root, the `<target>` argument is wrong:
+   finding has a `file:` violation line saying its file does not exist under target root, the
+   `<target>` argument is wrong:
    fix it and re-run (this counts as the one re-run). If the re-run also exits other than 0 or 1,
    empty the skip set and dispatch every finding to `s10` without pre-check lines or windows, as a
    failed `--compare` treats every carried finding as changed; a second failure is never retried,
