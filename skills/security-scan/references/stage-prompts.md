@@ -58,7 +58,8 @@ Cross-cutting (applies to docs/config/non-code files in scope too):
 
 **A. No real attacker**
 - Code that is unreachable in production: tests, fixtures, samples, dead branches, build/tooling
-  scripts run only on a developer's own workstation.
+  scripts run only on a developer's own workstation. Exception: a hardcoded credential or secret
+  committed under a test or fixture path is in scope (s5 keeps it).
 - Inputs that can only be set by someone who already has shell or deploy access to the same host
   (local argv, local env). Exception: if the value crosses a boundary — CI/CD job parameters,
   scheduler args, shared config in a repo or mount that a different team or service can write —

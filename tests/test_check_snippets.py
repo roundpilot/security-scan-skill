@@ -471,7 +471,9 @@ class TestRedactedCredential(unittest.TestCase):
                  ('KEY=abc123', 'KEY=[REDACTED]', True),  # .env
                  ('token: abc123', 'token: [REDACTED]', True),  # YAML
                  ('KEY=abc123  # rotate', 'KEY=[REDACTED]', True),
-                 ('token: abc123  # rotate', 'token: [REDACTED]', True)]
+                 ('token: abc123  # rotate', 'token: [REDACTED]', True),
+                 # a template literal is a quoted literal too, so its = is not a delimiter
+                 ('q = `SELECT * FROM t WHERE id=`+uid', 'q = `SELECT * FROM t WHERE id=[REDACTED]', False)]
         for source, snippet, expected in cases:
             with self.subTest(source=source, snippet=snippet):
                 self.assertIs(mod._line_matches(source, snippet), expected)

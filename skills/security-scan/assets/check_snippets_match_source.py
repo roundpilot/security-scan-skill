@@ -34,7 +34,7 @@ DEFAULT_RADIUS = 30
 USAGE = "usage: check_snippets_match_source.py <findings.json> <target-repo-root> [--windows [N]]"
 MAX_LINE = 500
 REDACTED = "[REDACTED]"  # stands for a credential value in a snippet line
-UNQUOTED_TOKEN = r"[^\s\"'()\[\]{}#][^\s\"'()\[\]{}]*"  # one value token, not a comment or code
+UNQUOTED_TOKEN = r"[^\s\"'`()\[\]{}#][^\s\"'`()\[\]{}]*"  # one value token, not a comment or code
 CONTROLS = {code: 0xFFFD for code in range(32) if code != 9}  # C0 controls other than tab
 
 
@@ -112,7 +112,7 @@ def _same_line(source_line, snippet_line):
     head = "".join(pieces[:last])  # the text before the last marker, to see if it sits outside any literal
     for index, (before, after) in enumerate(zip(pieces, pieces[1:]), start=1):
         if (index == last and not after and re.search(r"[=:] *$", before)
-                and head.count('"') % 2 == 0 and head.count("'") % 2 == 0):
+                and all(head.count(q) % 2 == 0 for q in "\"'`")):
             pattern += UNQUOTED_TOKEN
             continue
         quote = before[-1:]

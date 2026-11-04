@@ -25,7 +25,7 @@
 
 security-scan reads a codebase the way a careful human auditor would, not the way a linter does. It starts by mapping the surface — the languages in play, where untrusted input enters, which dangerous operations that input could reach — before it commits to reading a single line in anger. Only once it has that mental model does it decide, deliberately, what's worth attacking: which chunks of code sit on a plausible path from an entry point to a sink, ranked by how directly the two connect.
 
-Then it attacks. Every chunk gets read in full, data flow traced first and guessed at never — no confirmed flow, no finding. But a bug this pipeline found is also the bug it's most motivated to believe, so nothing that comes out of a deep-dive is trusted yet. The pipeline spends as much effort trying to *kill* each finding as it spent producing it, and it does that twice, from two angles, in two passes that never share context with the stage that made the original claim.
+Then it attacks. Every chunk gets read in full, data flow traced first and guessed at never — no confirmed flow, no finding. But a bug this pipeline found is also the bug it's most motivated to believe, so nothing that comes out of a deep-dive is trusted yet. The pipeline spends as much effort trying to *kill* each finding as it spent producing it, and it does that twice, from two angles, in two passes that do not share context with the stage that made the original claim (stage 6 may verify inline on a very small run; stage 10 never does).
 
 The first pass, stage 6, asks whether a finding is actually exploitable. A fresh agent reopens the cited file itself — the earlier description is a claim, not evidence — walks the call chain outward looking for a real external entry point, and hunts specifically for whatever would defeat it: validation, framework encoding, an auth gate, a feature flag, code that's simply never called. Only a finding that survives being actively disbelieved earns a `TRUE_POSITIVE` verdict.
 
@@ -50,7 +50,7 @@ Whatever survives both passes gets written to exactly one document, `findings.js
 3. **Decompose** — turn the survey and threat model into a risk-ranked hunting plan of chunks, plus repo-wide specialist-lens sweeps.
 4. **Deep-dive** — read every file in scope in full, trace data flow concretely, and write a finding only where there's a concrete exploit.
 5. **Prefilter** — mechanically drop test-path noise, hallucinated file references, low-confidence findings, and near-duplicates.
-6. **Adversarial verify** — a fresh agent per finding, or per same-function sibling group, tries to prove each wrong: real entry point, no defeating control, real impact.
+6. **Adversarial verify** — a fresh agent per finding, or per same-function sibling group (inline on a very small run), tries to prove each wrong: real entry point, no defeating control, real impact.
 7. **Dedup** — collapse findings that describe the same underlying defect into one, keeping "also seen at" locations.
 8. **Chain analysis** — look at the whole surviving finding set together and connect bugs that are worse combined than alone.
 9. **Emit + validate JSON** — assemble `findings.json`, derive every id mechanically, and validate it against the schema.
@@ -176,7 +176,7 @@ To ignore history and start clean, ask for a **fresh scan**. Every finding goes 
 ## 🛡️ Design Principles
 
 - **Only report what you can exploit.** A concrete payload and a concrete effect, stated in one sentence — "could potentially" isn't a finding, it's a hunch that hasn't finished being checked.
-- **The agent that checks a finding is never the agent that found it.** Stages 6 and 10 are both fresh agents with no context from, and no stake in, the pass that produced the original claim.
+- **The agent that fact-checks a finding is never the agent that found it.** Stage 10 always uses fresh agents with no context from, and no stake in, the pass that produced the original claim; stage 6 does too, except on a very small run where the orchestrator may verify inline.
 - **Severity requires impact, not a scary bug-class name.** "SQL injection" isn't a severity; "unauthenticated SQL injection reachable from the internet" is. Preconditions, access level, and blast radius get written down before a tier gets assigned.
 - **Defense-in-depth gaps are not vulnerabilities.** Code that works as designed, or that's already covered by a control elsewhere on the path, doesn't become a finding just because some other layer is theoretically absent.
 - **Every claim is checked against source before it reaches you.** Not just whether a finding is exploitable — whether the file, the line, the function name, and the code snippet it cites actually exist. That's what stage 10 is for.
