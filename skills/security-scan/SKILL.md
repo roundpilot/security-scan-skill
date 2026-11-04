@@ -41,8 +41,8 @@ Confirm two things with the user if either is unclear from context:
 `skills/security-scan/` means the install directory everywhere: commands, their arguments and
 paths handed to agents; other commands run against the confirmed target. Hand agents absolute
 paths and the target root, told to reply `BRIEF NOT READ` and stop if a brief, lens or hints path
-fails to Read; fix it, re-dispatch once; a second failure goes in `coverage.truncation_notes`,
-ending that dispatch.
+fails to Read; fix it, re-dispatch once; a second failure is handled per
+`references/stage-prompts.md`'s opening (s10: stop before s11).
 
 Also check the repo's rough size (`git ls-files | wc -l`) — 20 files vs. 20,000 need different
 chunking, see s3.
@@ -158,8 +158,8 @@ each exclusion moves to `rejected[]` with the stated `reason_code`, `rejected_at
   `references/findings-schema.md` — Deriving `id` (its three inputs are in the s4 record) and use
   it for the known-confirmed match and as the `ID:` label each sibling carries into s6.
 - **Carry forward** known-confirmed candidates per `references/cross-run.md` §`s5` —
-  carry-forward: its exit-status check, its whole or three-field restore (`first_seen_run`,
-  `cvss_vector`, `verification.verdict`), and the contested, regressed and sibling exceptions.
+  carry-forward: its exit-status check, its same-sink whole restore (else a fresh s6, history
+  only) and the contested exception.
   Its `--compare` runs once per scan, here.
 - Group the remaining candidates by `(file, sink_symbol, vuln_class)`; a group of two or more goes
   to one s6 agent that verifies each on its own and returns one verdict per id — a sanitiser on one
@@ -238,12 +238,11 @@ independence from whoever wrote the finding.
    count the skipped findings into `stage_counts.s10_skipped_unchanged`, stamp them there as it
    says, and dispatch nothing for them; write `<id>: pre-check passed (checks 1, 2, 10)` for each
    finding no violation line names.
-3. Group the remaining findings by their own `file` field, once each (`source_ref`, `sink_ref` and
-   `also_seen_at` never place a finding in a second group).
+3. Group the remaining findings by their own `file` field, once each (never by its refs).
 4. Spawn one fresh `Agent` per group, in parallel. Its first instruction is `Read skills/security-scan/references/stage-prompts.md §s10 in full before anything else and apply it verbatim`;
-   after it append the group's finding objects, each prefixed `ID: <id>`, then that group's
-   pre-check lines and windows, pasting a `### <path>:<start>-<end>` block that repeats across
-   the group once. Read the reply per `ID:` block.
+   after it append the group's finding objects, each prefixed `ID: <id>` and a `sink_symbol:`
+   line, then that group's pre-check lines and windows, pasting a `### <path>:<start>-<end>`
+   block that repeats across the group once. Read the reply per `ID:` block.
 
 Apply each `VERIFIED`/`CORRECTED`/`REJECTED` result exactly as specified,
 recomputing `id` via `assets/finding_id.py` if a correction changes an id input. Either outcome
@@ -253,9 +252,9 @@ chain); a recomputed `id` needs its `steps` entry updated. Either way, re-derive
 and the validator won't catch it. A `CORRECTED:` that changes `file`, `source_ref`, `sink_ref` or
 `also_seen_at` re-runs `assets/file_hash.py` for that finding so `cited_file_hashes` stays
 complete. An id recompute uses the corrected enclosing symbol, else the s4 `sink_symbol`
-(re-derived per §s4 if the sink moved); keep the s4 records until s10 ends. Re-run
-`assets/validate_findings.py` and fix every violation before continuing — only then is
-`findings.json` final.
+(re-derived per §s4 if the sink moved); keep the s4 records until s10 ends. Fill
+`run.apparently_fixed` (`references/cross-run.md` §`s11`), re-run `assets/validate_findings.py`
+and fix every violation before continuing — only then is `findings.json` final.
 
 ## 11. Render (s11)
 

@@ -15,10 +15,10 @@ against it.
 
 The orchestrator fixes the path and re-dispatches once. After a second `BRIEF NOT READ`: an
 **s4** chunk or sweep is recorded in `coverage` as not examined (a chunk is left out of
-`chunks_completed`, a sweep's lens goes in `lenses_skipped`); an **s6** candidate is verified
-inline, which s6 allows; an **s10** dispatch stops the scan before s11 and is reported to the
-user, because s10 never runs inline and is never skipped. Nothing is rendered from a document
-with unchecked findings.
+`chunks_completed`, a sweep's lens moves from `lenses_run` to `lenses_skipped`); an **s6**
+candidate is verified inline, which s6 allows; an **s10** dispatch stops the scan before s11
+and is reported to the user, because s10 never runs inline and is never skipped. Nothing is
+rendered from a document with unchecked findings.
 
 ---
 
@@ -314,9 +314,9 @@ stage ever looked at the finding, so it is never skipped.
   above. The finding stays in `findings[]`. A `CORRECTED:` line about the
   enclosing symbol is the exception, as `findings.json` has no such field:
   first normalise the corrected symbol to the s4 record's `sink_symbol` form
-  (innermost named function or method, bare name), then use it for the id
-  recompute below; in place of its own entry it appends one `corrections[]`
-  entry with `field: "id"` (`was` the old id, `now` the new id), and it
+  (`skills/security-scan/references/findings-schema.md`, Deriving `id`), then
+  use it for the id recompute below; in place of its own entry it appends one
+  `corrections[]` entry with `field: "id"` (`was` the old id, `now` the new id), and it
   overwrites no other field. If any `CORRECTED:` line changed
   `file`, `cwe`, or the enclosing symbol at `sink_ref` — the three inputs the
   finding's `id` is derived from, see
@@ -330,7 +330,10 @@ stage ever looked at the finding, so it is never skipped.
   instead of loudly. A changed `id` here is the correct outcome, not a defect —
   the old id was derived from a file, CWE, or enclosing symbol that has just
   been shown to be wrong, so the id must move with the correction or cross-run
-  `carried`/`regressed` matching silently breaks.
+  `carried`/`regressed` matching silently breaks. After a recompute, set `status`
+  and `first_seen_run` for the new id as s5 would (`cross-run.md` §`s5`, case 2's
+  history rules; an id that is not known-confirmed is `new` with this run's `n`),
+  and recompute `run.apparently_fixed` (`cross-run.md` §`s11`).
 - `REJECTED` — move the finding out of `findings[]` and into `rejected[]` with
   `rejected_at_stage: "s10"`, `reason` set to the agent's `<reason>` text,
   `duplicate_of` set to `null` (s10 never assigns `reason_code: DUPLICATE_OF`,

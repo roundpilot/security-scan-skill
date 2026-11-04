@@ -7,9 +7,9 @@ Every `skills/security-scan/...`-rooted path below (e.g. `skills/security-scan/a
 The pipeline runs against the same repository repeatedly over time, and each run should build
 on the last one rather than repeat it: skip what an earlier run already confirmed, spend effort
 where earlier runs didn't look, and settle findings earlier runs disagreed about. This document
-is what `s0`, `s3`, `s5`, `s9`, and `s11` read to make that work — `s0` resolves run context and
+is what `s0`, `s3`, `s5`, `s10`, and `s11` read to make that work — `s0` resolves run context and
 loads history at the very start of a scan, `s3` uses history to rank and target chunks, `s5` uses
-it to decide what to carry forward instead of re-verifying, `s9` uses it to fill
+it to decide what to carry forward instead of re-verifying, the end of `s10` uses it to fill
 `run.apparently_fixed`, and `s11` renders that list in the "Since last run" section and persists
 this run's own memory for the next one.
 
@@ -122,7 +122,7 @@ separate, simpler mechanism, covered below.
 
 | Set | Derivation | Consumed by |
 |---|---|---|
-| known-confirmed | ids with `verification.verdict == TRUE_POSITIVE` in `findings[]` of any prior run | `s3` (don't re-hunt), `s5` (carry forward), `s9` (`run.apparently_fixed`) |
+| known-confirmed | ids with `verification.verdict == TRUE_POSITIVE` in `findings[]` of any prior run | `s3` (don't re-hunt), `s5` (carry forward), end of `s10` (`run.apparently_fixed`) |
 | coverage gaps | union, across prior runs, of `coverage.lenses_skipped` entries and any lens in the skill's roster that never appears in a prior `coverage.lenses_run`, plus any prior run where `coverage.chunks_planned` exceeded `coverage.chunks_completed` | `s3` (weight chunk ranking toward these) |
 | contested | ids that are `TRUE_POSITIVE` in `findings[]` of some prior run **and** appear in `rejected[]` of some prior run — same run or different run, either order, doesn't matter | `s3` (add a chunk to resolve each one definitively) |
 
@@ -185,11 +185,10 @@ mistaken for a bug when it keeps recurring.
 "Carry forward" does not mean `s5` injects a historical record into this run's `findings[]`
 without anything happening this run — `s4` still has to produce a matching candidate first, from
 whatever chunk actually covers that code (a chunk targeted at it, or an unrelated chunk that
-happens to pass over the same file). What carry-forward skips is the full `s6`
-adversarial-verification pass for that candidate: because the id already carries a trusted
-verdict from a prior run, `s5` stamps it `status: carried` and lets it through without spinning up
-a fresh adversarial agent. How much of the prior record it restores, and whether `s10` runs on it,
-depends on whether the files the finding cites have changed since that run.
+happens to pass over the same file). What carry-forward can skip is the full `s6`
+adversarial-verification pass for that candidate, and only when the prior verdict provably
+describes this same sink in unchanged files (the first case below); every other known-confirmed
+candidate inherits history, never a verdict.
 
 `assets/file_hash.py` decides that. Every finding in a schema 1.1 `findings.json` carries
 `cited_file_hashes` (see `findings-schema.md`). `s5` runs:
@@ -212,54 +211,49 @@ an unreadable or invalid prior document or a missing `<target>`): treat every ca
 changed, which is the second case below. Empty stdout after a failure is not "not listed".
 `--compare` is the only comparison. Never compare files, line numbers, or hashes by eye.
 
-- A known-confirmed candidate that is not also contested and not in a sibling set (below), whose
-  id is in that document with a `verification.verified_by` containing `"s10"` or
-  `"s10-skipped-unchanged"`, and which `--compare` does **not** list: the cited files are unchanged.
-  Restore the entire prior record — every field, with `status` set to `carried` — and nothing
-  more. `s10` skips it. The mechanical snippet check, `assets/check_snippets_match_source.py`,
-  still runs on a restored record: a violation line (`<id>: <field>: ...`) that names a skipped
-  finding removes it from the skip set, and `s10` examines it like any other finding. Strip the CR
-  from every line of its output: violation lines `<id>: <field>: <message>`, a blank line and
-  `N violation(s)`, or for a pass the single line
-  `OK: N finding(s) checked against source under <target>`; then, after a blank line, the
-  `--windows` section, a `## <id>` block of `### <path>:<start>-<end>` windows for **every**
-  finding. Key pass/fail on the violation lines only. Proceed only on exit 0 (no violations) or 1
-  (violations listed); any other exit (2) means nothing was checked, so fix the invocation and
-  re-run it **once** before writing any pre-check line or finalising the skip set. If the re-run
-  also exits other than 0 or 1, empty the skip set and dispatch every finding to `s10` without
-  pre-check lines or windows, as a failed `--compare` treats every carried finding as changed;
-  a second failure is never retried, whatever its `error:` line names. Empty output after a
-  failure is never a pass. The skip set holds only records this run restored whole. After that
-  check, `s10` appends `"s10-skipped-unchanged"` to `verification.verified_by` (once, if absent)
-  on each finding it finally skips and on no other, because the mark asserts a fact only `s10`
-  knows.
-- The same candidate when `--compare` **lists** the id, the prior run has no
-  `cited_file_hashes` (it predates schema 1.1), or the prior record's `verified_by` has neither
-  `"s10"` nor `"s10-skipped-unchanged"`: restore only `first_seen_run`, `cvss_vector`, and
-  `verification.verdict`; `verified_by` and `corrections` accumulate fresh this run. It goes
-  through `s10` like any other finding.
+A known-confirmed candidate takes exactly one of three cases. An id names a function, not a sink,
+so only an identical `sink_ref` in unchanged files proves the prior verdict is about this sink; a
+differing `sink_ref` costs a fresh verification, never a wrong verdict. This changes v1.0 on
+purpose: there a carried finding in a changed file kept its old verdict; now it gets a fresh `s6`.
 
-A **sibling set** is two or more distinct ids sharing a base id (the 16 hex characters before
-any `-2`, `-3`, ... suffix; for example `X` and `X-2`), counted over this run's `s5` survivors
-**and** every prior run `s0` loaded (each `run-N/findings.json`'s `findings[]` and `rejected[]`),
-ignoring `DUPLICATE_OF` rejections. A recurrence of the same id is the ordinary carry-forward
-match, not a sibling. Once a base has been a sibling set it stays one. A suffix ranks only the
-siblings that reached `s5` that run (`findings-schema.md`, "Deriving `id`"), so it can shift
-between runs even on an unchanged file, and the prior record under an id may describe another
-sink. For a candidate in a sibling set this paragraph replaces both cases above and the contested
-and regressed rules below. It takes **nothing about its verdict from any prior record**: its
-`verification.verdict`, `cvss_vector` and `verified_by` come only from this run's `s6` and `s10`.
-It gets a fresh `s6` pass, is never restored whole and never enters the `s10` skip set. It takes
-two history fields only: `status` is `carried` if any prior run confirmed an id with the same
-base, otherwise `new`; `first_seen_run` is the earliest `first_seen_run` among the prior confirmed
-records with that base, otherwise this run's `n`. An unstable suffix may cost a fresh
-verification, never a wrong verdict.
+1. **Same sink, unchanged.** The candidate is not contested; its id is in that document's
+   `findings[]`; that record's `sink_ref` equals the candidate's `sink_ref` exactly; `--compare` does **not** list
+   the id; and the record's `verification.verified_by` contains `"s10"` or
+   `"s10-skipped-unchanged"`. Restore the entire prior record — every field, with `status` set to
+   `carried` — and nothing more. `s6` is skipped, and `s10` skips it subject to the snippet
+   pre-check. The mechanical snippet check, `assets/check_snippets_match_source.py`, still runs on
+   a restored record: a violation line (`<id>: <field>: ...`) that names a skipped finding removes
+   it from the skip set, and `s10` examines it like any other finding. Strip the CR from every
+   line of its output: violation lines `<id>: <field>: <message>`, a blank line and
+   `N violation(s)`, or for a pass the single line
+   `OK: N finding(s) checked against source under <target>`; then, after a blank line, the
+   `--windows` section, a `## <id>` block of `### <path>:<start>-<end>` windows for **every**
+   finding. Key pass/fail on the violation lines only. Proceed only on exit 0 (no violations) or 1
+   (violations listed); any other exit (2) means nothing was checked, so fix the invocation and
+   re-run it **once** before writing any pre-check line or finalising the skip set. If every
+   violation line says a file does not exist under target root, the `<target>` argument is wrong:
+   fix it and re-run (this counts as the one re-run). If the re-run also exits other than 0 or 1,
+   empty the skip set and dispatch every finding to `s10` without pre-check lines or windows, as a
+   failed `--compare` treats every carried finding as changed; a second failure is never retried,
+   whatever its `error:` line names. Empty output after a failure is never a pass. The skip set
+   holds only records this run restored whole. After that check, `s10` appends
+   `"s10-skipped-unchanged"` to `verification.verified_by` (once, if absent) on each finding it
+   finally skips and on no other, because the mark asserts a fact only `s10` knows.
+2. **Anything else** that is not contested: `--compare` lists the id (or failed), the prior run
+   has no `cited_file_hashes` (it predates schema 1.1), the `sink_ref`s differ, the prior record's
+   `verified_by` has neither `"s10"` nor `"s10-skipped-unchanged"`, or the id is absent from that
+   document. **Nothing about the verdict is inherited**: `verification.verdict`, `cvss_vector`,
+   `verified_by` and `corrections` come only from this run's `s6` and `s10`, which it goes through
+   like a new finding. Only history is kept: `status` is `regressed` if the id is absent from that
+   document's `findings[]`, otherwise `carried`; `first_seen_run` is the prior record's (from the
+   latest prior run that confirmed the id).
+3. **Contested:** the carve-out below.
 
 "Don't re-hunt known-confirmed" (`s3`, above) means don't dedicate a chunk whose sole purpose is
 re-proving something already proven — it does not make that location invisible. If no chunk
 covers it this run at all, `s4` produces nothing there, `s5` has nothing to stamp, and the id is
 simply absent from this run's `findings[]`. That absence is exactly what feeds
-`run.apparently_fixed` (filled by `s9`, rendered by `s11`, below), and exactly why that list needs
+`run.apparently_fixed` (filled after `s10`, rendered by `s11`, below), and exactly why that list needs
 a caveat: absence is consistent with "genuinely fixed" and with "nobody looked this run," and only
 `coverage` can tell them apart.
 
@@ -269,22 +263,18 @@ of `s3`'s dedicated resolving chunk is to earn an independently verified verdict
 `s5` carried the old verdict forward regardless, the resolving chunk would produce a fresh
 candidate that never actually gets re-verified, and "resolve definitively" would not be true.
 
-A known-confirmed id absent from the latest prior run's `findings[]` fits neither case above: it is
-`regressed` (see the `status` semantics in `findings-schema.md`), keeps its `first_seen_run`, and
-gets a full `s6` and `s10`.
-
 ### `s11` — "Since last run"
 
 Reports new / carried / regressed from each finding's `status`, and the apparently-fixed list from
-`run.apparently_fixed`. `s9` fills that field: the known-confirmed ids (from `s0`) that are not in
-this run's `findings[]`, except that it never lists a suffixed id, or the bare id of a sibling set
-(§`s5`, counted over this run and every prior run), while any id with the same base is in this
-run's `findings[]` (its suffix may only have shifted).
-`s11` reads it from `findings.json` and never diffs ids itself.
+`run.apparently_fixed`. That field is filled after `s10`, immediately before the final
+validation, so `s10` rejections and id recomputes are reflected: every known-confirmed id (from
+`s0`) that is not in this run's `findings[]`. `s11` reads it from `findings.json` and never diffs
+ids itself.
 
 **A known-confirmed id absent from this run is not a claim that the bug is fixed.** The tool
 cannot make that claim — absence is equally consistent with "the run didn't look there," per the
-carry-forward mechanics above. The report words it "No longer detected", never "fixed", and prints
+carry-forward mechanics above, and an id can also be absent because its sink is now reported under
+a different suffix. The report words it "No longer detected", never "fixed", and prints
 beside the list the coverage facts that bear on it: the chunks completed out of those planned, and
 the lenses skipped (exact text in `reporting.md`). An apparently-fixed list reported without that
 cross-reference is not reporting a result, it's reporting a guess dressed as one.
@@ -335,7 +325,7 @@ the three sets in `fresh` mode is an implementation detail; the contract is only
 
 Spec ties the mode switch to `s3` and `s5` only and says nothing about `s11`. This document's
 default, not a spec-stated rule: treat "Since last run" as a reporting function rather than a
-hunting-influence function, so `s9` still fills `run.apparently_fixed` from history and the report
+hunting-influence function, so `run.apparently_fixed` is still filled from history and the report
 still shows it under `fresh` — a user who asked the scan not to lean on history for efficiency did
 not ask the report to pretend history doesn't exist, and burying it would contradict the point of
 still recording `prior_runs` at all.
@@ -359,8 +349,10 @@ all; without a shared derivation there would be nothing to compare across `findi
 **A repeated id within one run is a collision; a repeated id across runs is the signal this whole
 document exists to enable — the two are not the same thing.** Within a single run's
 `findings[]` + `rejected[]` combined, ids must be unique; distinct findings that derive the same id
-(same-function siblings) get the `-2`/`-3` suffixes `findings-schema.md`'s "Deriving `id`" section
-assigns, and the collision is noted in `coverage.truncation_notes`. Across runs, the *same* id
+(two sinks in one function with one CWE) get the `-2`/`-3` suffixes `findings-schema.md`'s
+"Deriving `id`" section assigns, and the collision is noted in `coverage.truncation_notes`. A
+suffix can shift between runs, which is why `s5` inherits a verdict only for an identical
+`sink_ref` (§`s5`). Across runs, the *same* id
 reappearing is expected and is exactly how a finding is recognized as `carried`/`regressed` or how
 a chain is recognized as recurring — never "fix" a repeated cross-run id by suffixing it, that
 would break the very matching this document describes.
