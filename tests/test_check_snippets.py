@@ -386,7 +386,7 @@ class TestSnippetMatching(unittest.TestCase):
 
 
 class TestRedactedCredential(unittest.TestCase):
-    """A snippet line may stand `[REDACTED]` in for each quoted credential literal's contents, or last, after `=` or `:`, an unquoted value."""
+    """A snippet line may stand `[REDACTED]` in for each quoted credential literal's contents, or last, after `=` or `:` outside any literal, an unquoted token."""
 
     def test_redacted_fixture_key_line_matches(self):
         with open(RUNS[0], encoding="utf-8") as fh:
@@ -458,7 +458,20 @@ class TestRedactedCredential(unittest.TestCase):
                  ('PAIR = ("k1", "k2")', 'PAIR = ("[REDACTED]", "[REDACTED]")', True),  # two values on one line
                  ("PAIR = ('k1', 'k2')  # nosec", "PAIR = ('[REDACTED]', '[REDACTED]')", True),
                  ('PAIR = ("k1", "")', 'PAIR = ("[REDACTED]", "[REDACTED]")', False),  # the second gap empty
-                 ('PAIR = ("k1", "k2")', 'PAIR = ("[REDACTED]", "k2", "[REDACTED]")', False)]  # pieces out of order
+                 ('PAIR = ("k1", "k2")', 'PAIR = ("[REDACTED]", "k2", "[REDACTED]")', False),  # pieces out of order
+                 ('cursor.execute("SELECT * FROM users WHERE id=" + uid + "")',
+                  'cursor.execute("SELECT * FROM users WHERE id=[REDACTED]', False),  # `=` inside a literal
+                 ('safe = shlex.quote(cmd)', 'safe = [REDACTED]', False),  # code, not a single token
+                 ('KEY = "a" + run(x) + "b"', 'KEY = [REDACTED]', False),
+                 ('if user.is_admin: os.system(cmd)', 'if user.is_admin: [REDACTED]', False),
+                 ('password:  # set from vault', 'password: [REDACTED]', False),  # a comment, not a value
+                 ('KEY=  # empty', 'KEY=[REDACTED]', False),
+                 ('URL = "postgres://u:pw@h/db"', 'URL = "postgres://u:[REDACTED]', False),  # `:` inside a literal
+                 ('H = {"Authorization": "Bearer abc123"}', 'H = {"Authorization": [REDACTED]', False),
+                 ('KEY=abc123', 'KEY=[REDACTED]', True),  # .env
+                 ('token: abc123', 'token: [REDACTED]', True),  # YAML
+                 ('KEY=abc123  # rotate', 'KEY=[REDACTED]', True),
+                 ('token: abc123  # rotate', 'token: [REDACTED]', True)]
         for source, snippet, expected in cases:
             with self.subTest(source=source, snippet=snippet):
                 self.assertIs(mod._line_matches(source, snippet), expected)

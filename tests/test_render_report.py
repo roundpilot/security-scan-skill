@@ -627,6 +627,23 @@ class TestRenderReport(unittest.TestCase):
                 for raw in (b"\x1b", b"\r", b"\x00", b"\x7f"):
                     self.assertNotIn(raw, data)
 
+    def test_report_with_wrong_counts_fails(self):
+        for path in RUNS:
+            stem = os.path.join(SCAN_DIR, os.path.basename(path)[: -len("_findings.json")])
+            cut = _load(path)
+            cut["findings"] = cut["findings"][:-1]
+            for finding in cut["findings"]:
+                finding["severity"]["overall"] = "critical"
+            retiered = _load(path)
+            first = retiered["findings"][0]["severity"]
+            first["overall"] = "low" if first["overall"] != "low" else "high"
+            for name, doc in (("one fewer, all critical", cut), ("one finding re-tiered", retiered)):
+                with self.subTest(run=os.path.basename(path), doc=name), tempfile.TemporaryDirectory() as tmp:
+                    check = subprocess.run([sys.executable, CHECKER, _write_json(tmp, doc),
+                                            stem + "_report.md", stem + "_report.html"],
+                                           capture_output=True, encoding="utf-8")
+                    self.assertEqual(check.returncode, 1, check.stdout)
+
     def test_code_span_values_are_verbatim(self):
         # inside a code span a backslash is literal and "<" is plain text, so nothing there is escaped
         doc = _load(RUNS[0])
