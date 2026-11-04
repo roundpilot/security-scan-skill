@@ -525,6 +525,9 @@ class TestRenderReport(unittest.TestCase):
         md, page = _render(doc)
         self.assertIn(fixed, md.split("## 7. Since last run")[1])
         self.assertIn(fixed, page.split("Since Last Run")[-1])
+        clause = "Absence is not proof of a fix; a suffixed id (-2, -3, ...) may have been renumbered rather than fixed; "
+        self.assertIn(clause + "read it against coverage: 5/5 planned chunks completed; lenses skipped: memory-safety.", md)
+        self.assertIn(html.escape(clause), page)
         doc["run"]["apparently_fixed"] = []
         md, page = _render(doc)
         self.assertNotIn(fixed, md.split("## 7. Since last run")[1])

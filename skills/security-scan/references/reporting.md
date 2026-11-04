@@ -89,7 +89,7 @@ backticks are fixed copy it emits verbatim:
    With no skips: `No lenses were skipped.` With no notes: `No truncation this run.`
 7. **Since last run** — mode and prior runs, then the new / carried / regressed findings with
    their `first_seen_run`, then `No longer detected`: each id in `run.apparently_fixed`, followed by
-   `Absence is not proof of a fix; read it against coverage: <completed>/<planned> planned chunks completed; lenses skipped: <lens names, comma-separated, or none>.`
+   `Absence is not proof of a fix; a suffixed id (-2, -3, ...) may have been renumbered rather than fixed; read it against coverage: <completed>/<planned> planned chunks completed; lenses skipped: <lens names, comma-separated, or none>.`
    An id that drops out is never reported as "fixed" — absence is equally consistent with "nobody
    looked this run." With an empty list: `No prior-run findings are absent this run.`
 8. **Closing note** — fixed text, never summarised:
@@ -218,9 +218,10 @@ CVSS/pipeline/APP_DESCRIPTION slots happened in the first place:
     confirmed" clause per entry), followed by a `mini-stat-grid` tallying this run's `findings[]`
     by `status` (new/carried/regressed counts), followed by a "No Longer Detected" block. The block
     lists each id in `run.apparently_fixed` as a `vuln-location` pill, then a paragraph with the
-    coverage cross-reference: "Absence is not proof of a fix; read it against coverage:
-    <completed>/<planned> planned chunks completed; lenses skipped: <lens names, comma-separated,
-    or none>." With an empty list it reads "No prior-run findings are absent this run." The
+    coverage cross-reference: "Absence is not proof of a fix; a suffixed id (-2, -3, ...) may have
+    been renumbered rather than fixed; read it against coverage: <completed>/<planned> planned
+    chunks completed; lenses skipped: <lens names, comma-separated, or none>." With an empty list it
+    reads "No prior-run findings are absent this run." The
     renderer never diffs ids: the end of `s10` fills `run.apparently_fixed` from run history (`cross-run.md`),
     so the block restates a field `findings.json` already holds.
 

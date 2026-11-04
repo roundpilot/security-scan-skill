@@ -142,8 +142,9 @@ def _s10_text(d):
 def _fixed_note(d):
     cov = d["coverage"]
     lenses = ", ".join(item["lens"] for item in cov["lenses_skipped"]) or "none"
-    return ("Absence is not proof of a fix; read it against coverage: %d/%d planned chunks completed; "
-            "lenses skipped: %s." % (cov["chunks_completed"], cov["chunks_planned"], lenses))
+    return ("Absence is not proof of a fix; a suffixed id (-2, -3, ...) may have been renumbered rather than fixed; "
+            "read it against coverage: %d/%d planned chunks completed; lenses skipped: %s."
+            % (cov["chunks_completed"], cov["chunks_planned"], lenses))
 
 
 def report_basename(doc):
