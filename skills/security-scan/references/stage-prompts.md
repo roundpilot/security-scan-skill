@@ -168,7 +168,9 @@ source_ref:        file:line where untrusted input enters (same as sink_ref for 
 sink_ref:          file:line where that input is used unsafely: the call that performs the
                    dangerous operation (runs the query, opens the file, runs the command,
                    writes the response), its first line if it spans several; never the line
-                   that only builds the value
+                   that only builds the value. A single-site finding with no data flow (a
+                   hardcoded secret, a weak algorithm or cipher choice, a config entry) uses
+                   the line that defines or makes that choice
 sink_symbol:       the enclosing function/method name at sink_ref, or the sink API name (e.g. Files.write) when there is no enclosing function
                    — innermost named function or method, bare name (no class qualifier, no
                    parameter list; a lambda or anonymous function takes the nearest named one);

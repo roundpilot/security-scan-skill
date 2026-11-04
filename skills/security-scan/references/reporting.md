@@ -152,7 +152,9 @@ CVSS/pipeline/APP_DESCRIPTION slots happened in the first place:
   text `{{TOTAL_FINDINGS}} confirmed` with `<N> checked · <M> skipped (unchanged)`, built from
   `findings[]` and `coverage.stage_counts.s10_skipped_unchanged` (M). N counts every finding s10
   actually examined: the `findings[]` entries not skipped plus the `rejected[]` entries with
-  `rejected_at_stage: "s10"`. The renderer exits 2 when that literal text is not found exactly
+  `rejected_at_stage: "s10"`. A voided restore that s10 corrected and the fresh s6 then rejected
+  (`rejected_at_stage: "s6"`) is not counted, and `stage_counts.verified` keeps its s9 value; both
+  are rare and undercount, never overcount. The renderer exits 2 when that literal text is not found exactly
   once in the template; an `{{S10_RESULT}}` slot is the fix the next time the template is edited.
   S2, S3, and S11 carry no scan-derived value, only a static method label already fixed in the
   template markup (`STRIDE`, `chunks`, `MD + HTML` respectively) — same treatment S2/S3 already
