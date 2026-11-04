@@ -38,11 +38,11 @@ Confirm two things with the user if either is unclear from context:
    (e.g. "scan my repo at ~/foo"); don't skip it when scope is unclear (a third-party path, a
    URL, a repo merely mentioned in passing).
 
-A `skills/security-scan/...`-rooted command runs from the skill's install location; others run
-against the confirmed target. Hand agents absolute paths (install directory for
-`skills/security-scan/`) and the target root, told to reply `BRIEF NOT READ` and stop if a brief,
-lens or hints path fails to Read; fix it, re-dispatch once; a second failure goes in
-`coverage.truncation_notes`, ending that dispatch.
+`skills/security-scan/` means the install directory everywhere: commands, their arguments and
+paths handed to agents; other commands run against the confirmed target. Hand agents absolute
+paths and the target root, told to reply `BRIEF NOT READ` and stop if a brief, lens or hints path
+fails to Read; fix it, re-dispatch once; a second failure goes in `coverage.truncation_notes`,
+ending that dispatch.
 
 Also check the repo's rough size (`git ls-files | wc -l`) — 20 files vs. 20,000 need different
 chunking, see s3.

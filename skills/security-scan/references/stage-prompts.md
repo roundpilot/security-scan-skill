@@ -13,6 +13,13 @@ methodology. Paraphrasing them tends to quietly drop the precision they exist to
 dispatch includes the absolute target root, and repo-relative paths in the records resolve
 against it.
 
+The orchestrator fixes the path and re-dispatches once. After a second `BRIEF NOT READ`: an
+**s4** chunk or sweep is recorded in `coverage` as not examined (a chunk is left out of
+`chunks_completed`, a sweep's lens goes in `lenses_skipped`); an **s6** candidate is verified
+inline, which s6 allows; an **s10** dispatch stops the scan before s11 and is reported to the
+user, because s10 never runs inline and is never skipped. Nothing is rendered from a document
+with unchecked findings.
+
 ---
 
 ## s4 deep-dive brief
@@ -248,6 +255,9 @@ actual source and check whether every factual claim in it is correct. You are no
 being asked whether the bug is exploitable — a prior stage already argued that.
 You are being asked whether the finding describes code that actually exists."
 
+Prefix each record with `ID: <id>` and, on the next line, `sink_symbol: <s4 symbol>`: the symbol
+its id was derived from, which `findings.json` does not store and check 3 tests.
+
 Check, in order:
 
 1. Every cited file exists at that path — `file`, `source_ref`, and `sink_ref`
@@ -302,13 +312,18 @@ stage ever looked at the finding, so it is never skipped.
   hold that field's value before and after the fix), overwrite the field itself
   with the corrected value, and append `"s10"` to `verification.verified_by` as
   above. The finding stays in `findings[]`. A `CORRECTED:` line about the
-  enclosing symbol writes no field (`findings.json` has none); it only feeds
-  the id recompute. If any `CORRECTED:` line changed
+  enclosing symbol is the exception, as `findings.json` has no such field:
+  first normalise the corrected symbol to the s4 record's `sink_symbol` form
+  (innermost named function or method, bare name), then use it for the id
+  recompute below; in place of its own entry it appends one `corrections[]`
+  entry with `field: "id"` (`was` the old id, `now` the new id), and it
+  overwrites no other field. If any `CORRECTED:` line changed
   `file`, `cwe`, or the enclosing symbol at `sink_ref` — the three inputs the
   finding's `id` is derived from, see
   `skills/security-scan/references/findings-schema.md` — recompute `id` by
   running `skills/security-scan/assets/finding_id.py` with the corrected values
-  and overwrite the finding's `id` with the result. A `CORRECTED:` line that
+  and overwrite the finding's `id` with the result (an id already held takes
+  a suffix per that file's collision rule). A `CORRECTED:` line that
   changes only `vuln_class` does not change `id` — `vuln_class` is a
   display/grouping field, deliberately not one of the three id inputs. Never
   compute the hash by hand: a wrong-but-plausible-looking id fails silently
