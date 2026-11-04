@@ -262,6 +262,9 @@ class TestChangedFindings(unittest.TestCase):
                     partial = dict(full, id="aaaa1111bbbb2222", cited_file_hashes=hashes)
                     prior = {"findings": [partial, full]}
                     self.assertEqual(mod.changed_findings(prior, d), ["aaaa1111bbbb2222"])
+            # every file is hashed, so only the non-list also_seen_at can mark it changed
+            stringly = dict(full, id="aaaa1111bbbb2222", also_seen_at="d.py:3")
+            self.assertEqual(mod.changed_findings({"findings": [stringly, full]}, d), ["aaaa1111bbbb2222"])
             for name in ("a.py", "c.py", "d.py"):
                 _write(d, name, b"v = 2\n")
             self.assertEqual(mod.changed_findings({"findings": [full]}, d), ["bbbb1111bbbb2222"])

@@ -413,6 +413,16 @@ class TestRenderReport(unittest.TestCase):
         self.assertIn("No findings", page)
         self.assertIn("0 finding(s): 0 critical, 0 high, 0 medium, 0 low; 0 exploit chain(s)", md)
 
+    def test_empty_rejected_keeps_the_audit_section(self):
+        doc = _load(VALID)
+        doc["rejected"] = []
+        md, page = _render(doc)
+        self.assertIn("## 5. Audit trail appendix — findings considered and rejected\n\n"
+                      "Nothing was rejected this run.\n", md)
+        self.assertIn('<div class="section-title" style="color:var(--text-muted);">Audit Trail — Rejected (0)</div>\n'
+                      '<div class="empty-state">No candidates were rejected this run '
+                      '(<code>rejected</code> is empty).</div>', page)
+
     def test_missing_required_field_exits_1(self):
         doc = _load(VALID)
         del doc["run"]["date"]

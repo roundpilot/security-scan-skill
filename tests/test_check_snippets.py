@@ -361,7 +361,8 @@ class TestSnippetMatching(unittest.TestCase):
 
     def test_range_that_does_not_bracket_the_snippet_is_a_line_violation(self):
         cases = {"range after it": (_finding(line_start=7, line_end=8), "7-8", "5-5"),
-                 "range covering half": (_finding(code_snippet="line 4\nline 5"), "5-5", "4-5")}
+                 "range covering half": (_finding(code_snippet="line 4\nline 5"), "5-5", "4-5"),
+                 "range ending early": (_finding(line_start=4, line_end=5, code_snippet="line 5\nline 6"), "4-5", "5-6")}
         for label, (finding, cited, found) in cases.items():
             with self.subTest(label):
                 proc = self._check(_lines(10), finding)
@@ -385,7 +386,7 @@ class TestSnippetMatching(unittest.TestCase):
 
 
 class TestRedactedCredential(unittest.TestCase):
-    """A snippet line may stand `[REDACTED]` in for a credential value."""
+    """A snippet line may stand `[REDACTED]` in for the contents of each quoted credential literal."""
 
     def test_redacted_fixture_key_line_matches(self):
         with open(RUNS[0], encoding="utf-8") as fh:
@@ -408,14 +409,23 @@ class TestRedactedCredential(unittest.TestCase):
                  ('KEY = "abc123"', 'KEY = "[REDACTED]";', False),  # missing suffix
                  ('KEY = ""', 'KEY = "[REDACTED]"', False),  # empty gap
                  ('ab', 'ab[REDACTED]b', False),  # prefix and suffix would overlap
-                 ('PAIR = ("k1", "k2")', 'PAIR = ("[REDACTED]", "[REDACTED]")', False)]  # two markers
+                 ('KEY = "abc123"', '[REDACTED]', False),  # a bare marker line
+                 ('os.system(cmd)', 'os.system([REDACTED])', False),  # code, not a literal
+                 ('KEY = abc123', 'KEY = [REDACTED]', False),  # an unquoted gap
+                 ("KEY = 'abc123\"", "KEY = '[REDACTED]\"", False),  # quotes that do not pair
+                 ('KEY = "a" + run(x) + "b"', 'KEY = "[REDACTED]"', False),  # a gap spanning code between literals
+                 ('KEY = "a\\"b"', 'KEY = "[REDACTED]"', True),  # an escaped quote inside the value
+                 ('PAIR = ("k1", "k2")', 'PAIR = ("[REDACTED]", "[REDACTED]")', True),  # two values on one line
+                 ("PAIR = ('k1', 'k2')  # nosec", "PAIR = ('[REDACTED]', '[REDACTED]')", True),
+                 ('PAIR = ("k1", "")', 'PAIR = ("[REDACTED]", "[REDACTED]")', False),  # the second gap empty
+                 ('PAIR = ("k1", "k2")', 'PAIR = ("[REDACTED]", "k2", "[REDACTED]")', False)]  # pieces out of order
         for source, snippet, expected in cases:
             with self.subTest(source=source, snippet=snippet):
                 self.assertIs(mod._line_matches(source, snippet), expected)
 
 
 class TestWindowContent(unittest.TestCase):
-    """What a window line may hold: numbered by LF alone, no control characters, a length cap."""
+    """What a window line may hold: numbered by CRLF, LF or lone CR (not FF, VT, NEL), no control characters, a length cap."""
 
     def test_form_feed_does_not_skew_line_numbers(self):
         # FF, VT, NEL and U+2028 all break lines for str.splitlines() but not for an editor
