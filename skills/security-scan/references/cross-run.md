@@ -211,8 +211,9 @@ an unreadable or invalid prior document or a missing `<target>`): treat every ca
 changed, which is the second case below. Empty stdout after a failure is not "not listed".
 `--compare` is the only comparison. Never compare files, line numbers, or hashes by eye. If it
 lists every finding in the prior document, check that `<target>` is the absolute repository root
-and re-run once. When s5's `DUPLICATE_OF` rule keeps one of several reports of one sink, it keeps
-the one whose id and `sink_ref` match a known-confirmed record, if any.
+and re-run once. If a `DUPLICATE_OF` rejection made this run matches case 1 below against
+`<prior findings.json>` (same id and `sink_ref`) and the survivor it duplicates does not, swap
+them before applying the cases, so the report that matches the prior record is the one kept.
 
 A known-confirmed candidate takes exactly one of three cases. An id names a function, not a sink,
 so only an identical `sink_ref` in unchanged files proves the prior verdict is about this sink; a

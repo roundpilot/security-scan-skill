@@ -165,8 +165,10 @@ recommendation:    the security property that must hold + the specific location 
 code_snippet:      the vulnerable lines
 source_ref:        file:line where untrusted input enters (same as sink_ref for context-free bugs
                    like hardcoded secrets)
-sink_ref:          file:line where that input is used unsafely: the dangerous call's own line,
-                   or its first line when the call spans several
+sink_ref:          file:line where that input is used unsafely: the call that performs the
+                   dangerous operation (runs the query, opens the file, runs the command,
+                   writes the response), its first line if it spans several; never the line
+                   that only builds the value
 sink_symbol:       the enclosing function/method name at sink_ref, or the sink API name (e.g. Files.write) when there is no enclosing function
                    — innermost named function or method, bare name (no class qualifier, no
                    parameter list; a lambda or anonymous function takes the nearest named one);
@@ -336,8 +338,10 @@ stage ever looked at the finding, so it is never skipped.
   history rules; an id that is not known-confirmed is `new` with this run's `n`),
   and recompute `run.apparently_fixed` (`cross-run.md` §`s11`). A `CORRECTED:` to
   `file`, `sink_ref`, `cwe` or the enclosing symbol on a record restored whole
-  this run voids the restore: the finding inherits nothing (`cross-run.md` §`s5`,
-  case 2) and gets a fresh s6 pass before its s10 result is applied.
+  this run voids the restore: apply its s10 corrections (id recompute included),
+  then send the corrected record to a fresh s6; it inherits nothing (`cross-run.md`
+  §`s5`, case 2), and a `FALSE_POSITIVE` there moves it to `rejected[]` with
+  `rejected_at_stage: "s6"`.
 - `REJECTED` — move the finding out of `findings[]` and into `rejected[]` with
   `rejected_at_stage: "s10"`, `reason` set to the agent's `<reason>` text,
   `duplicate_of` set to `null` (s10 never assigns `reason_code: DUPLICATE_OF`,
