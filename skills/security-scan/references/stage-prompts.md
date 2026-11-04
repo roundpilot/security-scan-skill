@@ -162,7 +162,8 @@ exploit_scenario:  max 5 sentences — the specific input the attacker sends and
 preconditions:     list of conditions that must hold
 recommendation:    the security property that must hold + the specific location in this code and
                    what to change
-code_snippet:      the vulnerable lines
+code_snippet:      the vulnerable lines; replace a credential value with `[REDACTED]`, here and
+                   in every other field
 source_ref:        file:line where untrusted input enters (same as sink_ref for context-free bugs
                    like hardcoded secrets)
 sink_ref:          file:line where that input is used unsafely: the call that performs the
@@ -248,7 +249,8 @@ needs exactly one block of its own; the orchestrator re-dispatches, alone, any i
 missing, repeated or shared.
 
 Only findings that come back `TRUE_POSITIVE` at meaningful confidence (treat anything under ~7/10
-as too weak to report) continue to s7/s8.
+as too weak to report) continue to s7/s8; a weaker `TRUE_POSITIVE` moves to `rejected[]` as
+`LOW_CONFIDENCE`, `rejected_at_stage: "s6"`.
 
 ---
 
@@ -284,7 +286,7 @@ Check, in order:
    evidence — do not leave a high score on a claim you could not fully trace.
 10. `code_snippet` matches the actual source at the cited lines — not a
     paraphrase, not reformatted, not reconstructed from a different version of
-    the file.
+    the file. A `[REDACTED]` credential value is not a mismatch.
 11. Concrete specifics asserted in `exploit_scenario` — named columns, routes,
     parameters, files — actually exist; a plausible-sounding detail you did not
     confirm is a fabrication, not color.
@@ -299,7 +301,7 @@ Emit one `CORRECTED:` line per wrong field.
 
 For a group, write one block per id: `ID: <id>`, then exactly one of the three outcomes above; a `CORRECTED:` line belongs to the block it sits in.
 
-If the dispatch supplied mechanical pre-check results and source windows, read the windows first and widen only when a check requires it; the pre-check's pass/fail for checks 1, 2 and 10 is evidence, not a verdict — confirm it against the window.
+If the dispatch supplied mechanical pre-check results and source windows, read the windows first and widen only when a check requires it; the pre-check's pass/fail for checks 1 and 10 is evidence, not a verdict — confirm it against the window.
 
 **Applying the verdict:**
 
@@ -317,7 +319,9 @@ stage ever looked at the finding, so it is never skipped.
   "s10"}` entry to the finding's `verification.corrections[]` array (`was` and `now`
   hold that field's value before and after the fix), overwrite the field itself
   with the corrected value, and append `"s10"` to `verification.verified_by` as
-  above. The finding stays in `findings[]`. A corrected `sink_symbol` uses the form
+  above. The finding stays in `findings[]`. A correction never writes a credential
+  value back into a field (`was`/`now` included); keep `[REDACTED]`.
+  A corrected `sink_symbol` uses the form
   `skills/security-scan/references/findings-schema.md`, Deriving `id`, defines. If
   any `CORRECTED:` line changed `file`, `cwe`, or `sink_symbol` — the three inputs the
   finding's `id` is derived from, see

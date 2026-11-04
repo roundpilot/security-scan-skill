@@ -218,6 +218,10 @@ rejection's, and the survivor it duplicates does not match that record in both i
 the s5 suffix ordering, `findings-schema.md`, Deriving `id`), and the demoted report is numbered
 at s9 as an s5 rejection.
 
+A candidate whose `file`, `sink_symbol`, `sink_ref` and `vuln_class` equal a known-confirmed
+record's but whose `cwe` differs takes that record's `cwe` and re-derives its id with
+`finding_id.py`.
+
 A known-confirmed candidate takes exactly one of three cases. An id names a function, not a sink,
 so only an identical `sink_ref` in unchanged files proves the prior verdict is about this sink; a
 differing `sink_ref` costs a fresh verification, never a wrong verdict. This changes v1.0 on
@@ -227,8 +231,13 @@ purpose: there a carried finding in a changed file kept its old verdict; now it 
    `findings[]`; that record's `sink_ref` equals the candidate's `sink_ref` exactly; `--compare` does **not** list
    the id; and the record's `verification.verified_by` contains `"s10"` or
    `"s10-skipped-unchanged"`. Restore the entire prior record — every field, with `status` set to
-   `carried` — and nothing more. `s6` is skipped, and `s10` skips it subject to the snippet
-   pre-check. The mechanical snippet check, `assets/check_snippets_match_source.py`, still runs on
+   `carried` — and nothing more. `s6` is skipped. `s10` skips it, subject to the snippet
+   pre-check, only when the target is also unchanged as a whole: the prior run's `run.commit`
+   equals this run's and both runs have `dirty: false` (`findings-schema.md`). Otherwise (no
+   commit, a different one, or a dirty tree) the record is still restored whole and skips `s6`, as
+   v1.0 did, but is not in the skip set and goes to `s10`: reachability and preconditions can
+   change in files a finding does not cite (middleware, route registration), and `s10` is what
+   re-checks them. The mechanical snippet check, `assets/check_snippets_match_source.py`, still runs on
    a restored record: a violation line (`<id>: <field>: ...`) that names a skipped finding removes
    it from the skip set, and `s10` examines it like any other finding. Strip the CR from every
    line of its output: violation lines `<id>: <field>: <message>`, a blank line and
@@ -244,7 +253,7 @@ purpose: there a carried finding in a changed file kept its old verdict; now it 
    empty the skip set and dispatch every finding to `s10` without pre-check lines or windows, as a
    failed `--compare` treats every carried finding as changed; a second failure is never retried,
    whatever its `error:` line names. Empty output after a failure is never a pass. The skip set
-   holds only records this run restored whole. After that check, `s10` appends
+   holds only records this run restored whole in an unchanged tree. After that check, `s10` appends
    `"s10-skipped-unchanged"` to `verification.verified_by` (once, if absent) on each finding it
    finally skips and on no other, because the mark asserts a fact only `s10` knows.
 2. **Anything else** that is not contested: `--compare` lists the id (or failed), the prior run
@@ -256,6 +265,9 @@ purpose: there a carried finding in a changed file kept its old verdict; now it 
    document's `findings[]`, otherwise `carried`; `first_seen_run` is the prior record's (from the
    latest prior run that confirmed the id).
 3. **Contested:** the carve-out below.
+
+A skipped finding keeps the verdict of the skill version that last verified it; a methodology
+change is a reason to scan in `fresh` mode.
 
 "Don't re-hunt known-confirmed" (`s3`, above) means don't dedicate a chunk whose sole purpose is
 re-proving something already proven — it does not make that location invisible. If no chunk
@@ -301,7 +313,7 @@ looks at "the entire surviving finding set together," unchanged in shape from be
 memory feature existed) to re-notice the link. This is exactly what carry-forward guarantees:
 because a known-confirmed finding is carried into `findings[]` with `status: carried` rather than
 silently dropped, it is still there for `s8` to see and re-assemble into the same chain this run,
-even on a run where `s3` sent no chunk anywhere near it.
+whenever some chunk passes over it, even one `s3` did not aim at it.
 
 Chains have no `rejected[]` counterpart and no `verification` field of their own — every entry in
 `chains[].steps` must already resolve to a live id in `findings[]` (see `findings-schema.md`'s

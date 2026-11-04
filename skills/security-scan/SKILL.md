@@ -143,7 +143,7 @@ parameterized queries, CSRF protection, output encoding, an authz gate that bloc
 sweep, in parallel, in a single message. Brief each agent by path, not by content: its first
 instruction is `Read skills/security-scan/references/stage-prompts.md §s4 in full before anything else and apply it verbatim`
 — plus `skills/security-scan/references/lenses/<name>.md` for a sweep — then the chunk's
-files/hypothesis and s0's prior-run context (skip known-confirmed, settle contested). For a small
+files/hypothesis and s0's prior-run context (settle contested). For a small
 repo, inline is fine; use judgment on scale.
 
 ## 5. Pre-filter (s5)
@@ -237,7 +237,7 @@ independence from whoever wrote the finding.
    once, over all findings, restored ones included.
 2. Parse its output and finalise the skip set per `references/cross-run.md` §`s5` — carry-forward:
    count the skipped findings into `stage_counts.s10_skipped_unchanged`, stamp them there as it
-   says, and dispatch nothing for them; write `<id>: pre-check passed (checks 1, 2, 10)` for each
+   says, and dispatch nothing for them; write `<id>: pre-check passed (checks 1 and 10)` for each
    finding no violation line names.
 3. Group the remaining findings by their own `file` field, once each (never by its refs).
 4. Spawn one fresh `Agent` per group, in parallel. Its first instruction is `Read skills/security-scan/references/stage-prompts.md §s10 in full before anything else and apply it verbatim`;

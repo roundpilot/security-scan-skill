@@ -25,6 +25,11 @@ string-built SQL queries each need their own patch). Attach collapsed instances 
 locations under the canonical finding rather than dropping them silently — they're useful evidence
 of how widespread the pattern is.
 
+Keep a known-confirmed id as the survivor; re-point every `duplicate_of` and chain step naming a
+collapsed id at it. A record restored whole gains no `also_seen_at` for the same location (note
+the collapse in `coverage.truncation_notes`); one for a different location leaves the skip set, is
+re-hashed, and goes to s10.
+
 ## Running the renderer (s11)
 
 Validate, then render, the same file. The renderer does not type-check: the Markdown prints numeric
@@ -201,8 +206,8 @@ CVSS/pipeline/APP_DESCRIPTION slots happened in the first place:
     `rejected[]` is empty, the section shows its `empty-state` text ("No candidates were rejected
     this run (`rejected` is empty).") instead of the card list — deliberately not the Markdown's
     sentence — and is **never omitted outright**: an absent section reads the same as "nothing to
-    report" and "nobody looked," and those are different facts; run 2 of the `vulnerable-app`
-    fixture is the empty case, run 1 is the non-empty case.
+    report" and "nobody looked," and those are different facts. `tests/test_render_report.py` pins
+    the empty case.
   - **Coverage**: always rendered, never omitted (see "Coverage disclosure" below). A
     `mini-stat-grid` shows `chunks_completed`/`chunks_planned` and `files_examined`/
     `files_in_scope`; a "Lenses Run" line renders `coverage.lenses_run` comma-joined (same

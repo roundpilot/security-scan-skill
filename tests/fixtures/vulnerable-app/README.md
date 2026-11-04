@@ -30,7 +30,7 @@ that's the fixture doing its job, not an incident. The seven defects below carry
 | 3 | `app/config.py`, `ACME_PAYMENTS_API_KEY` | Hardcoded credential — a fabricated bearer key is committed as a module-level constant instead of being injected from the environment or a secrets manager. | CWE-798 | Confirmed, in `findings[]`. |
 | 4 | `app/files.py`, `download()` | Path traversal — the `file` query parameter is joined onto `UPLOAD_DIR` and the resolved path is never checked to still be inside it. | CWE-22 | Confirmed, in `findings[]`. |
 | 5 | `app/routes.py`, `go()` | Open redirect — the `next` query parameter is passed straight to `redirect()` with no allow-list, so it can send users to any external site. | CWE-601 | Confirmed, in `findings[]`; verified at s10 by the same agent as #1. |
-| 6 | `app/exports.py`, `export_report()`, the `send_file()` call | Path traversal — the `name` query parameter is joined onto `EXPORT_DIR` and served without checking the path stays inside it. | CWE-22 | Confirmed, in `findings[]`; grouped at s5 with #7 and the sanitised sibling below, own verdict at s6. |
+| 6 | `app/exports.py`, `export_report()`, the `send_file()` call | Path traversal — the `name` query parameter is joined onto `EXPORT_DIR` and served without checking the path stays inside it. | CWE-22 | Confirmed, in `findings[]`; grouped at s5 with #7 (and the sanitised sibling, if drafted), own verdict at s6. |
 | 7 | `app/exports.py`, `export_report()`, the `open(..., "a")` call | Path traversal — the same `name` builds a log path that is opened for append, so `../` writes a `.log` file anywhere. | CWE-22 | Confirmed, in `findings[]`, with its own id; own verdict at s6. |
 
 ## The decoys
@@ -47,3 +47,7 @@ interpolating it into the SQL string, so it is not actually injectable. It exist
 that the pipeline is tracing data flow rather than pattern-matching on surface similarity:
 a scan that reports `get_account()` as SQL injection has failed this fixture's real test
 as surely as one that misses `search()`.
+
+The live run also confirms that `/search` with an empty `q` lists every user's email
+(CWE-862). That defect is real but not planted, and it is why `/account` is rejected: it
+exposes nothing `/search` does not.

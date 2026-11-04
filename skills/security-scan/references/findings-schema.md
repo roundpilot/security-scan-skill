@@ -41,7 +41,7 @@ One `run` object per scan invocation.
 | `target_path` | string | absolute, forward slashes |
 | `repo_slug` | string | stable slug identifying the repo across runs |
 | `commit` | string or null | `git rev-parse HEAD`, null if not a repo |
-| `dirty` | bool | working tree had uncommitted changes |
+| `dirty` | bool | working tree had uncommitted changes, ignoring the skill's own `<target-repo>/security-scan/` output directory |
 | `date` | string | ISO 8601 beginning `YYYY-MM-DD`; the renderer exits 1 otherwise |
 | `file_count` | int | files in scope after exclusions |
 | `tech_stack` | string[] | from s1 |
@@ -78,7 +78,7 @@ One entry per confirmed true positive. Every field below is required.
 | `exploit_scenario` | string | max 5 sentences, specific input then specific effect |
 | `preconditions` | string[] | |
 | `recommendation` | string | security property + specific location + change |
-| `code_snippet` | string | the vulnerable lines |
+| `code_snippet` | string | the vulnerable lines, a credential value replaced by `[REDACTED]` |
 | `also_seen_at` | string[] | `path:line` locations collapsed into this finding by s7 dedup |
 | `lens` | string | which lens or chunk produced it |
 | `threat_ids` | string[] | T-ids from s2 this finding realises |
@@ -97,7 +97,7 @@ One entry per confirmed true positive. Every field below is required.
 
 **`verification`** has three required sub-fields:
 - `verdict` — enum with exactly one legal value today, `TRUE_POSITIVE`. Findings that don't reach that verdict belong in `rejected[]` with a `reason_code`, not in `findings[]` under a different verdict.
-- `verified_by` — string[], e.g. `["s6","s10"]`. It is a history across runs, so a whole-restored record may already carry earlier runs' entries, an earlier `"s10-skipped-unchanged"` included. A finding s10 skipped as unchanged (only a whole restore, `cross-run.md` §`s5`) keeps its prior entries and carries `"s10-skipped-unchanged"` (added once, if absent); any other whole restore (one s10 examines after a pre-check violation or a failed pre-check) keeps its prior entries and gains `"s10"`, unless an s10 correction voids the restore (`stage-prompts.md`, s10), when it holds only this run's entries; every other finding's `verified_by` holds only this run's entries.
+- `verified_by` — string[], e.g. `["s6","s10"]`. It is a history across runs, so a whole-restored record may already carry earlier runs' entries, an earlier `"s10-skipped-unchanged"` included. A finding s10 skipped as unchanged (only a whole restore in an unchanged tree, `cross-run.md` §`s5`) keeps its prior entries and carries `"s10-skipped-unchanged"` (added once, if absent); any other whole restore (one s10 examines because the tree may have changed, a pre-check violation or a failed pre-check) keeps its prior entries and gains `"s10"`, unless an s10 correction voids the restore (`stage-prompts.md`, s10), when it holds only this run's entries; every other finding's `verified_by` holds only this run's entries.
 - `corrections` — object[], one entry per correction s10 made to this finding, each `{field, was, now, stage}`: `field` names which finding field was corrected; `was` and `now` hold that field's value before and after (either can be any JSON type, matching whatever the corrected field's own type is); `stage` names which stage made the correction, e.g. `s10`.
 
 **CVSS vector grammar** (applies to every `cvss_vector` field in this document — `findings[]`, `rejected[]`, and `chains[]` alike): `CVSS:3.1/AV:{N,A,L,P}/AC:{L,H}/PR:{N,L,H}/UI:{N,R}/S:{U,C}/C:{N,L,H}/I:{N,L,H}/A:{N,L,H}` — metrics in exactly that order, each a single uppercase letter from its allowed set. The validator enforces this by regex; reordered, lowercased, or spelled-out metrics fail.
@@ -167,7 +167,7 @@ One object recording what was actually scanned. Silent truncation reads as full 
 - `files_in_scope` — int
 - `files_examined` — int
 - `truncation_notes` — string[]
-- `stage_counts` — object, `{raw, filtered, verified, deduped, s10_skipped_unchanged}`, each a non-negative int: `raw` is the finding count s4 produced before any filtering, `filtered` is how many survived s5 pre-filter, `verified` is how many survived s6 adversarial verification, and `deduped` is the count remaining after s7 dedup — the same total s9 packages into `findings[]` (s8 only connects findings into chains, it doesn't add or remove any, and s10 fact-verification runs after this document is assembled, so `deduped` doesn't reflect it). `s10_skipped_unchanged` is how many carried findings s10 skipped because `file_hash.py --compare` did not list them (see `cross-run.md`); s9 writes `0` and s10 sets the real count. It cannot exceed the number of entries in `findings[]`; the renderer exits 1 when it does. The first four are the source `report-template.html`'s `{{RAW_FINDINGS}}`, `{{FILTERED_COUNT}}`, `{{VERIFIED_COUNT}}`, and `{{DEDUPED_COUNT}}` placeholders render, and `s10_skipped_unchanged` is the source of the S10 tile and the Coverage section's Fact-verification (s10) line — see `reporting.md`'s placeholder map.
+- `stage_counts` — object, `{raw, filtered, verified, deduped, s10_skipped_unchanged}`, each a non-negative int: `raw` is the finding count s4 produced before any filtering, `filtered` is how many survived s5 pre-filter, `verified` is how many survived s6 adversarial verification, and `deduped` is the count remaining after s7 dedup — the same total s9 packages into `findings[]` (s8 only connects findings into chains, it doesn't add or remove any, and s10 fact-verification runs after this document is assembled, so `deduped` doesn't reflect it). `s10_skipped_unchanged` is how many carried findings s10 skipped because `file_hash.py --compare` did not list them and the tree was unchanged (see `cross-run.md`); s9 writes `0` and s10 sets the real count. It cannot exceed the number of entries in `findings[]`; the renderer exits 1 when it does. The first four are the source `report-template.html`'s `{{RAW_FINDINGS}}`, `{{FILTERED_COUNT}}`, `{{VERIFIED_COUNT}}`, and `{{DEDUPED_COUNT}}` placeholders render, and `s10_skipped_unchanged` is the source of the S10 tile and the Coverage section's Fact-verification (s10) line — see `reporting.md`'s placeholder map.
 
 ## Deriving `id`
 
