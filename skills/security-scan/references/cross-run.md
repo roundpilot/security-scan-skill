@@ -62,12 +62,19 @@ non-alphanumeric character becomes exactly one `-` (no collapsing of runs of the
 `My Cool App!` lowercases to `my cool app!`, and replacing each of its three non-alphanumeric
 characters (two spaces, one `!`) one for one gives `my-cool-app-`.
 
-The hash input is `run.target_path` exactly as stored: absolute, forward slashes, no trailing
-slash, and the drive letter as the shell returns it. The hash half is not something to reason
-about by hand — compute it:
+The hash input is one canonical form of the target path, and `run.target_path` stores the same
+string: the resolved absolute path with forward slashes and no trailing slash, on Windows in the
+drive-letter form (`C:/...`, never `/c/...`) with the on-disk case, whatever shell ran it or case
+the user typed. Produce it with:
 
 ```bash
-python -c "import hashlib,sys;print(hashlib.sha256(sys.argv[1].encode()).hexdigest()[:8])" "<abs-target-path>"
+python -c "import os,sys;print(os.path.realpath(sys.argv[1]).replace(chr(92),'/'))" "<target-path>"
+```
+
+The hash half is not something to reason about by hand — compute it from that string:
+
+```bash
+python -c "import hashlib,sys;print(hashlib.sha256(sys.argv[1].encode()).hexdigest()[:8])" "<run.target_path>"
 ```
 
 Worked example, run for real against `C:/dev/demo`:
@@ -353,16 +360,13 @@ to the memory directory exactly as an `additive` run would. What `fresh` actuall
 narrower: it stops history from *influencing* this run. Concretely, `s3` does not weight chunk
 ranking toward coverage gaps or add contested-resolution chunks, and `s5` does not carry anything
 forward — every finding in a `fresh` run's output goes through `s4` and a full `s6` pass and comes
-back `status: new`, regardless of what any prior run found. Whether `s0` still bothers computing
-the three sets in `fresh` mode is an implementation detail; the contract is only that `s3` and
-`s5` must not act differently because of them.
+back `status: new` with `first_seen_run` = `run.n`, regardless of what any prior run found.
+Whether `s0` still bothers computing the three sets in `fresh` mode is an implementation detail;
+the contract is only that `s3`, `s5` and the end of `s10` must not act differently because of them.
 
-Spec ties the mode switch to `s3` and `s5` only and says nothing about `s11`. This document's
-default, not a spec-stated rule: treat "Since last run" as a reporting function rather than a
-hunting-influence function, so `run.apparently_fixed` is still filled from history and the report
-still shows it under `fresh` — a user who asked the scan not to lean on history for efficiency did
-not ask the report to pretend history doesn't exist, and burying it would contradict the point of
-still recording `prior_runs` at all.
+The mode rule above covers `s11` too: in `fresh` mode `run.apparently_fixed` is `[]`, because
+fresh mode ignores history, so "Since last run" lists every finding as new and nothing as no
+longer detected. The run is still recorded for the next one, as above.
 
 ## ID stability
 

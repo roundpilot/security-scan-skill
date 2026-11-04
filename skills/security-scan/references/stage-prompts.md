@@ -166,10 +166,11 @@ code_snippet:      the vulnerable lines; replace a credential value with `[REDAC
                    in every other field, in one of two forms: the whole contents of the quoted
                    literal holding it (`URL = "[REDACTED]"` for a URL with a password in it,
                    never `"Bearer [REDACTED]"`), one marker per literal; or, for an unquoted
-                   value, the rest of the line after `=` or `:` (`KEY=[REDACTED]`,
-                   `token: [REDACTED]`). A value that fits neither form is cited by a line that
-                   names it without the value. A credential spanning several lines (a PEM
-                   block) is cited by its opening line only, with line_start = line_end there
+                   value, the rest of the line after an `=` or `:` outside any quoted literal,
+                   standing for a single token (`KEY=[REDACTED]`, `token: [REDACTED]`). A value
+                   that fits neither form is cited by a line that names it without the value. A
+                   credential spanning several lines (a PEM block) is cited by its opening line
+                   only, with line_start = line_end there
 source_ref:        file:line where untrusted input enters (same as sink_ref for context-free bugs
                    like hardcoded secrets)
 sink_ref:          file:line where that input is used unsafely: the call that performs the
@@ -296,9 +297,10 @@ Check, in order:
 10. `code_snippet` matches the actual source at the cited lines — not a
     paraphrase, not reformatted, not reconstructed from a different version of
     the file. A `[REDACTED]` credential value is not a mismatch when it fills the
-    whole contents of a quoted literal, or the rest of the line after `=` or `:`;
-    any other redaction is a mismatch, and a value that fits neither form is cited
-    by a line that names it without the value.
+    whole contents of a quoted literal, or the rest of the line after an `=` or `:`
+    outside any quoted literal, standing for a single token; any other redaction
+    is a mismatch, and a value that fits neither form is cited by a line that
+    names it without the value.
 11. Concrete specifics asserted in `exploit_scenario` — named columns, routes,
     parameters, files — actually exist; a plausible-sounding detail you did not
     confirm is a fabrication, not color.

@@ -13,8 +13,8 @@ then be reported simultaneously as a "new" finding under the new label and
 as "apparently fixed" under the old one. `path` and `sink_symbol` are facts
 about the code; the CWE choice can vary for one defect, and cross-run.md
 s5 pins it to the known-confirmed record's, so the id stays stable across
-relabeling. `vuln_class` remains in the schema as a display
-and grouping field -- a debatable bucket there is merely cosmetic.
+relabeling. Limit: the pin needs an equal vuln_class and sink_ref, else a new cwe mints a new id.
+`vuln_class` remains in the schema as a display and grouping field.
 
 Usage:
     finding_id.py <path> <cwe|-> <sink_symbol>

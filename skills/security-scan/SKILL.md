@@ -77,15 +77,15 @@ Exclude `.git`, `node_modules`, `vendor`, `dist`, `build`, `.venv`, and test/fix
 directories as attack surface — but glance at them for committed secrets (see s4/s5). Skip this
 skill's `<output-dir>` entirely.
 
-Keep this stage's output in your working notes for later stages.
+Keep this stage's output in your notes for later stages.
 
 ## 2. Threat model (s2)
 
 From the survey — not raw code — reason about what this system *is*: system context (1–3
 sentences), assets (tag sensitivity `low|medium|high|critical`), trust boundaries (where
 untrusted input enters or privilege changes), and the threats at each boundary. The STRIDE
-walkthrough and the per-threat field list now live in `references/baselines.md` — read them
-there rather than reconstructing from memory. Every boundary needs at least one threat; if none
+walkthrough and the per-threat field list are in `references/baselines.md` — read them
+there, not from memory. Every boundary needs at least one threat; if none
 genuinely apply, say why rather than staying silent.
 
 Classify the repo's kind(s) — can be more than one, each defined with its gate in
@@ -128,8 +128,8 @@ every gate decision, run or skip, in `coverage`.
 This is where you read code and produce findings. For each chunk, read every file in scope fully
 — don't stop at the first hit — and apply the quality bar, exclusion rules, self-verification
 gate, exhaustiveness, and severity guidance from `references/stage-prompts.md` **verbatim**: it's
-the accumulated false-positive-suppression logic of this methodology; paraphrasing drops
-precision. In short: trace data flow concretely (no traced flow = no finding), check for upstream
+this methodology's false-positive-suppression logic; paraphrasing drops precision.
+In short: trace data flow concretely (no traced flow = no finding), check for upstream
 protections before reporting, require a concrete exploit for every finding, and don't stop at one
 finding per chunk.
 
@@ -166,9 +166,9 @@ each exclusion moves to `rejected[]` with the stated `reason_code`, `rejected_at
   carry-forward: its exit-status check, CWE pinning, its same-sink whole restore (else a fresh
   s6, history only) and the contested exception.
   Its `--compare` runs once per scan, here.
-- Group the remaining candidates by `(file, sink_symbol, vuln_class)`; a group of two or more goes
-  to one s6 agent that verifies each on its own and returns one verdict per id — a sanitiser on one
-  sibling never clears another.
+- Group the remaining candidates by `(file, sink_symbol, vuln_class)`; a group of two to five goes
+  to one s6 agent (split larger ones) that verifies each on its own and returns one verdict per id —
+  a sanitiser on one sibling never clears another.
 
 ## 6. Adversarial verify (s6)
 
@@ -187,7 +187,7 @@ s10 — so the array always records that this stage looked.
 **How to execute**: delegate to `Agent`, one agent per finding, or per s5 sibling group, in
 parallel. Its first instruction is `Read skills/security-scan/references/stage-prompts.md §s6 in full before anything else and apply it verbatim`;
 append the finding after it, or the group's records each prefixed `ID: <id>`, and read a group's
-reply per `ID:` block. A fresh agent is far better at trying to kill a finding than you, still in
+reply per `ID:` block. A fresh agent is far better at killing a finding than you, still in
 the context that found it. For a handful of findings, inline is fine.
 
 ## 7. Dedup (s7)
@@ -241,7 +241,7 @@ independence from whoever wrote the finding.
    says, and dispatch nothing for them; write `<id>: pre-check passed (checks 1 and 10)` for each
    finding no violation line names.
 3. Group the remaining findings by their own `file` field, once each (never by its refs).
-4. Spawn one fresh `Agent` per group, in parallel. Its first instruction is `Read skills/security-scan/references/stage-prompts.md §s10 in full before anything else and apply it verbatim`;
+4. Spawn one fresh `Agent` per group of up to five (split larger ones), in parallel. Its first instruction is `Read skills/security-scan/references/stage-prompts.md §s10 in full before anything else and apply it verbatim`;
    after it append the group's finding objects, each prefixed `ID: <id>`, then that group's
    pre-check lines and windows, pasting a `### <path>:<start>-<end>` block that repeats across
    the group once. Read the reply per `ID:` block.
