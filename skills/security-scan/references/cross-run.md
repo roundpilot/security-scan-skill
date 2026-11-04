@@ -217,7 +217,12 @@ changed, which is the second case below. Empty stdout after a failure is not "no
   every field, with `status` set to `carried` — and nothing more. `s10` skips it. The mechanical
   snippet check, `assets/check_snippets_match_source.py`, still runs on a restored record: a
   violation line (`<id>: <field>: ...`) that names a skipped finding removes it from the skip set,
-  and `s10` examines it like any other finding. After that check, `s10` appends
+  and `s10` examines it like any other finding. Strip the CR from every line of its output:
+  violation lines `<id>: <field>: <message>`, a blank line and `N violation(s)`, or for a pass the
+  single line `OK: N finding(s) checked against source under <target>`; then, after a blank line,
+  the `--windows` section, a `## <id>` block of `### <path>:<start>-<end>` windows for **every**
+  finding. Key pass/fail on the violation lines only. The skip set holds only records this run
+  restored whole. After that check, `s10` appends
   `"s10-skipped-unchanged"` to `verification.verified_by` (once, if absent) on each finding it
   finally skips and on no other, because the mark asserts a fact only `s10` knows.
 - The same candidate when `--compare` **lists** the id, or the prior run has no

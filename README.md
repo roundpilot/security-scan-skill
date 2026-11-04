@@ -50,7 +50,7 @@ Whatever survives both passes gets written to exactly one document, `findings.js
 3. **Decompose** — turn the survey and threat model into a risk-ranked hunting plan of chunks, plus repo-wide specialist-lens sweeps.
 4. **Deep-dive** — read every file in scope in full, trace data flow concretely, and write a finding only where there's a concrete exploit.
 5. **Prefilter** — mechanically drop test-path noise, hallucinated file references, low-confidence findings, and near-duplicates.
-6. **Adversarial verify** — a fresh agent per finding tries to prove it wrong: real entry point, no defeating control, real impact.
+6. **Adversarial verify** — a fresh agent per finding, or per same-function sibling group, tries to prove each wrong: real entry point, no defeating control, real impact.
 7. **Dedup** — collapse findings that describe the same underlying defect into one, keeping "also seen at" locations.
 8. **Chain analysis** — look at the whole surviving finding set together and connect bugs that are worse combined than alone.
 9. **Emit + validate JSON** — assemble `findings.json`, derive every id mechanically, and validate it against the schema.

@@ -10,12 +10,8 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 SKILL_DIR = os.path.join(os.path.dirname(HERE), "skills", "security-scan")
 SKILL = os.path.join(SKILL_DIR, "SKILL.md")
-# Raised from 15360 by 192 bytes (15360 -> 15552) to accommodate the
-# Apache-2.0 Section 4(b) "modified from upstream, see NOTICE" line required
-# under the H1 -- see NOTICE at the repo root. Not a budget for new
-# methodology content; the 57-byte margin below the notice's actual
-# footprint is preserved unchanged from before this increase.
-BUDGET = 15552
+# 18432: raised for the token-optimisation orchestration text (brief-by-path, hash-gated s10, renderer); never for methodology content.
+BUDGET = 18432
 
 REF = re.compile(r"`((?:references|assets)/[A-Za-z0-9_./-]+)`")
 

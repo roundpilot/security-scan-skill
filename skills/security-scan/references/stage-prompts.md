@@ -4,8 +4,9 @@
 
 Every `skills/security-scan/...`-rooted path below (e.g. `skills/security-scan/assets/finding_id.py`) resolves from wherever the skill is installed, such as `~/.claude/skills/security-scan/...` — not from this literal repo layout.
 
-Read this whole file before running s4 or s6, and pass the relevant sections verbatim into any
-`Agent` calls you spawn for those stages — they're the accumulated false-positive-suppression
+Read this whole file before running s4 or s6. Point each `Agent` you spawn for s4, s6 or s10 at
+its section by path, telling it to read that section in full before anything else and apply it
+verbatim, never paraphrased — the sections are the accumulated false-positive-suppression
 logic of the whole methodology. Paraphrasing them tends to quietly drop the precision they exist
 to add.
 
