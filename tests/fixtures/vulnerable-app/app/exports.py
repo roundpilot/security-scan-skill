@@ -19,17 +19,25 @@ def export_report():
     name = request.args.get("name", "")
     fmt = request.args.get("fmt", "csv")
 
-    src = os.path.join(EXPORT_DIR, name)
-    response = send_file(src)  # nosemgrep -- planted defect, see tests/fixtures/vulnerable-app/README.md
-
+    # each sink below is independent: a failure in one never hides another
     log = os.path.join(EXPORT_DIR, "logs", name + ".log")
-    with open(log, "a", encoding="utf-8") as fh:  # nosemgrep -- planted defect, see tests/fixtures/vulnerable-app/README.md
-        fh.write("exported\n")
+    try:
+        with open(log, "a", encoding="utf-8") as fh:  # nosemgrep -- planted defect, see tests/fixtures/vulnerable-app/README.md
+            fh.write("exported\n")
+    except OSError:
+        pass
 
     if os.path.basename(fmt) not in ("csv", "json"):
         abort(400)
     safe = os.path.join(EXPORT_DIR, "templates", os.path.basename(fmt) + ".tmpl")
-    with open(safe, encoding="utf-8") as fh:  # sanitised sibling — must not be confirmed
-        response.headers["X-Export-Template"] = fh.readline().strip()
+    template = ""
+    try:
+        with open(safe, encoding="utf-8") as fh:  # sanitised sibling — must not be confirmed
+            template = fh.readline().strip()
+    except OSError:
+        pass
 
+    src = os.path.join(EXPORT_DIR, name)
+    response = send_file(src)  # nosemgrep -- planted defect, see tests/fixtures/vulnerable-app/README.md
+    response.headers["X-Export-Template"] = template
     return response
