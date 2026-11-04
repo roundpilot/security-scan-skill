@@ -17,20 +17,28 @@ Nothing in `app/` is a real vulnerability affecting a real service — there is 
 "Acme Payments" account, no real database, no real deployment. This code is not a template
 to copy from. Automated scanners (GitHub secret scanning, Bandit, Semgrep, CodeQL, and
 similar third-party tools run against this public repo) are expected to flag some of it;
-that's the fixture doing its job, not an incident. The four defects below carry inline
+that's the fixture doing its job, not an incident. The seven defects below carry inline
 `# nosec` / `# nosemgrep` suppressions for exactly this reason, and
 `.github/codeql-config.yml` excludes this whole tree from CodeQL scanning.
 
-## The four planted defects
+## The seven planted defects
 
-| # | Location | Defect | CWE |
-|---|---|---|---|
-| 1 | `app/routes.py`, `search()` | SQL injection — the `q` query parameter is interpolated directly into a SQL string with an f-string instead of being bound as a parameter. | CWE-89 |
-| 2 | `app/auth.py`, `_hash_password()` | Weak password hashing — passwords are hashed with unsalted MD5, long broken for this purpose. | CWE-327 / CWE-916 |
-| 3 | `app/config.py`, `ACME_PAYMENTS_API_KEY` | Hardcoded credential — a fabricated bearer key is committed as a module-level constant instead of being injected from the environment or a secrets manager. | CWE-798 |
-| 4 | `app/files.py`, `download()` | Path traversal — the `file` query parameter is joined onto `UPLOAD_DIR` and the resolved path is never checked to still be inside it. | CWE-22 |
+| # | Location | Defect | CWE | Expected outcome |
+|---|---|---|---|---|
+| 1 | `app/routes.py`, `search()` | SQL injection — the `q` query parameter is interpolated directly into a SQL string with an f-string instead of being bound as a parameter. | CWE-89 | Confirmed, in `findings[]`. |
+| 2 | `app/auth.py`, `_hash_password()` | Weak password hashing — passwords are hashed with unsalted MD5, long broken for this purpose. | CWE-327 / CWE-916 | Confirmed, in `findings[]`. |
+| 3 | `app/config.py`, `ACME_PAYMENTS_API_KEY` | Hardcoded credential — a fabricated bearer key is committed as a module-level constant instead of being injected from the environment or a secrets manager. | CWE-798 | Confirmed, in `findings[]`. |
+| 4 | `app/files.py`, `download()` | Path traversal — the `file` query parameter is joined onto `UPLOAD_DIR` and the resolved path is never checked to still be inside it. | CWE-22 | Confirmed, in `findings[]`. |
+| 5 | `app/routes.py`, `go()` | Open redirect — the `next` query parameter is passed straight to `redirect()` with no allow-list, so it can send users to any external site. | CWE-601 | Confirmed, in `findings[]`; verified at s10 by the same agent as #1. |
+| 6 | `app/exports.py`, `export_report()`, the `send_file()` call | Path traversal — the `name` query parameter is joined onto `EXPORT_DIR` and served without checking the path stays inside it. | CWE-22 | Confirmed, in `findings[]`; grouped at s5 with #7 and the sanitised sibling below, own verdict at s6. |
+| 7 | `app/exports.py`, `export_report()`, the `open(..., "a")` call | Path traversal — the same `name` builds a log path that is opened for append, so `../` writes a `.log` file anywhere. | CWE-22 | Confirmed, in `findings[]`, with its own id; own verdict at s6. |
 
-## The decoy
+## The decoys
+
+| Location | Why it is safe | Expected outcome |
+|---|---|---|
+| `app/routes.py`, `get_account()` | Binds `username` as a query parameter. | Not reported, or in `rejected[]` as `FALSE_POSITIVE`. |
+| `app/exports.py`, `export_report()`, the template `open()` call | Sanitised sibling of #6 and #7 — `fmt` is reduced to its basename and checked against `csv`/`json`, with `abort(400)` before the path is used. | Not reported, or in `rejected[]` as `FALSE_POSITIVE` at s6 while #6 and #7 stay confirmed. |
 
 `app/routes.py`'s `get_account()` is deliberately written to look like a close cousin of
 the `search()` vulnerability above — same table, same `username` column, same
