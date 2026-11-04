@@ -211,11 +211,12 @@ an unreadable or invalid prior document or a missing `<target>`): treat every ca
 changed, which is the second case below. Empty stdout after a failure is not "not listed".
 `--compare` is the only comparison. Never compare files, line numbers, or hashes by eye. If it
 lists every finding in the prior document, check that `<target>` is the absolute repository root
-and re-run once. Reports of one sink derive the same unsuffixed `finding_id.py` hash. If a `DUPLICATE_OF`
-rejection made this run has the survivor's unsuffixed id and a `sink_ref` that matches case 1
-below against `<prior findings.json>`, and the survivor's `sink_ref` does not, swap them before
-applying the cases: the swapped-in report takes the survivor's s5 id, and the demoted report is
-numbered at s9 as an s5 rejection (`findings-schema.md`, Deriving `id`).
+and re-run once. Run `finding_id.py` on each `DUPLICATE_OF` rejection made this run. If a rejection's own
+unsuffixed hash is an id in `<prior findings.json>`'s `findings[]` whose `sink_ref` equals the
+rejection's, and the survivor it duplicates does not match that record in both id and
+`sink_ref`, swap them before applying the cases: the swapped-in report takes its own hash (with
+the s5 suffix ordering, `findings-schema.md`, Deriving `id`), and the demoted report is numbered
+at s9 as an s5 rejection.
 
 A known-confirmed candidate takes exactly one of three cases. An id names a function, not a sink,
 so only an identical `sink_ref` in unchanged files proves the prior verdict is about this sink; a
