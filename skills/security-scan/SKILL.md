@@ -44,9 +44,9 @@ paths and the target root, told to reply `BRIEF NOT READ` and stop if a brief, l
 fails to Read; fix it, re-dispatch once; a second failure is handled per
 `references/stage-prompts.md`'s opening (s10: stop before s11).
 
-Run `python --version` (or `python3`, then use that name in every command below). Without
-Python 3, stop and tell the user this skill needs it: every id, hash, pre-check, validation and
-report comes from its assets scripts.
+Run `python --version` (or `python3`, or `py -3` on Windows; use that name in every command
+below). Without Python 3.7+, stop and tell the user this skill needs it: ids, hashes, checks,
+validation and reports all come from its scripts.
 
 Also check the repo's rough size (`git ls-files | wc -l`) — 20 files vs. 20,000 need different
 chunking, see s3.

@@ -268,7 +268,9 @@ Check, in order:
    alike.
 2. Every cited line number matches the described code — `line_start`,
    `line_end`, and the line numbers inside `source_ref` and `sink_ref` alike.
-3. `sink_symbol`, the enclosing scope or function name at `sink_ref`, is correct.
+3. `sink_symbol` is right for `sink_ref`: the innermost named function or method enclosing it;
+   outside any function, the sink API with its receiver; for a non-call constant or config
+   entry, the assigned name.
 4. `description` accurately reflects what the code does.
 5. The `root_cause` defect actually exists at the cited location.
 6. The exploit entry point that `exploit_scenario` claims — the route, CLI
