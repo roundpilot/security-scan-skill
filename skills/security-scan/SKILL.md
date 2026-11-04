@@ -44,6 +44,10 @@ paths and the target root, told to reply `BRIEF NOT READ` and stop if a brief, l
 fails to Read; fix it, re-dispatch once; a second failure is handled per
 `references/stage-prompts.md`'s opening (s10: stop before s11).
 
+Run `python --version` (or `python3`, then use that name in every command below). Without
+Python 3, stop and tell the user this skill needs it: every id, hash, pre-check, validation and
+report comes from its assets scripts.
+
 Also check the repo's rough size (`git ls-files | wc -l`) — 20 files vs. 20,000 need different
 chunking, see s3.
 
@@ -222,10 +226,6 @@ render, not invented ones. Then validate and fix every violation before continui
 ```bash
 python skills/security-scan/assets/validate_findings.py <output-dir>/findings.json
 ```
-
-No Python: perform the structural self-check in `references/findings-schema.md`'s "Validating"
-section, and record `coverage.truncation_notes += ["schema validated inline; python
-unavailable"]`.
 
 ## 10. Fact-verification (s10)
 

@@ -4,7 +4,7 @@
 
 <p align="center">
   <strong>An 11-stage agentic SAST pipeline that runs entirely inside Claude Code.</strong><br>
-  No pip install, no npm install, no scanner binary, no second API key — just your agent's own Read, Glob, Grep, Bash, and Agent tools, plus a Python 3 interpreter (standard library only) for deriving finding ids.
+  No pip install, no npm install, no scanner binary, no second API key — just your agent's own Read, Glob, Grep, Bash, and Agent tools, plus a Python 3 interpreter (standard library only) for the skill's helper scripts (ids, file hashes, validation, report rendering).
 </p>
 
 <p align="center">
