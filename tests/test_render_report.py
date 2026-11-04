@@ -570,6 +570,31 @@ class TestRenderReport(unittest.TestCase):
         self.assertIn('<div class="mini-stat carried"><div class="mini-stat-value">8<', page)
         self.assertNotIn("badge-status new", mod.render_html(_load(RUNS[0]), _template()))
 
+    def test_symlinked_out_dir_or_report_is_refused(self):
+        stem = mod.report_basename(_load(VALID))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = _write_json(tmp, _load(VALID))
+            real, linked, out = (os.path.join(tmp, name) for name in ("real", "linked", "out"))
+            os.makedirs(real)
+            os.makedirs(out)
+            victim = os.path.join(tmp, "victim.txt")
+            with open(victim, "w", encoding="utf-8") as fh:
+                fh.write("keep")
+            try:
+                os.symlink(real, linked, target_is_directory=True)
+                os.symlink(victim, os.path.join(out, stem + "_report.html"))
+            except (OSError, NotImplementedError) as exc:
+                self.skipTest("this platform cannot create symlinks (%s)" % exc)
+            for label, out_dir in (("symlinked out dir", linked), ("symlinked report file", out)):
+                with self.subTest(label):
+                    proc = _cli([path, "--template-dir", ASSETS, "--out-dir", out_dir])
+                    self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+                    self.assertIn("error:", proc.stderr)
+            self.assertEqual(os.listdir(real), [])
+            self.assertEqual(os.listdir(out), [stem + "_report.html"])  # the Markdown was not written either
+            with open(victim, encoding="utf-8") as fh:
+                self.assertEqual(fh.read(), "keep")
+
     def test_report_matches_json_passes(self):
         for path in RUNS:
             stem = os.path.basename(path)[: -len("_findings.json")]

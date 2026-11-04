@@ -585,6 +585,10 @@ def main(argv):
         print("error: %s" % exc, file=sys.stderr)
         return 2
     try:
+        # a scanned repo can commit a symlink at the output path to redirect these writes
+        for path in (os.path.normpath(args.out_dir), stem + "_report.md", stem + "_report.html"):
+            if os.path.islink(path):
+                raise OSError("refusing to write through the symlink %s" % path)
         os.makedirs(args.out_dir, exist_ok=True)
         for path, text in ((stem + "_report.md", markdown), (stem + "_report.html", page)):
             data = text.encode("utf-8", "backslashreplace")  # a lone surrogate is escaped, not fatal

@@ -386,7 +386,7 @@ class TestSnippetMatching(unittest.TestCase):
 
 
 class TestRedactedCredential(unittest.TestCase):
-    """A snippet line may stand `[REDACTED]` in for the contents of each quoted credential literal."""
+    """A snippet line may stand `[REDACTED]` in for each quoted credential literal's contents, or last, after `=` or `:`, an unquoted value."""
 
     def test_redacted_fixture_key_line_matches(self):
         with open(RUNS[0], encoding="utf-8") as fh:
@@ -412,6 +412,25 @@ class TestRedactedCredential(unittest.TestCase):
                     leaked = value in fh.read()
                 self.assertFalse(leaked, name)  # a bool, so a failure names the file, not the value
 
+    def test_no_tracked_file_holds_part_of_the_credential(self):
+        with open(os.path.join(FIXTURE, "app", "config.py"), encoding="utf-8") as fh:
+            value = fh.read().split("\n")[14].split('"')[1]  # line 15, read at run time and never printed
+        self.assertTrue(value)
+        try:
+            listed = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, capture_output=True, check=True).stdout
+        except (OSError, subprocess.CalledProcessError):
+            self.skipTest("git is not available or this is not a checkout")
+        parts = {value[i:i + 8].encode("utf-8") for i in range(len(value) - 7)}
+        leaked = []
+        for name in filter(None, listed.decode("utf-8").split("\0")):
+            if name == "tests/fixtures/vulnerable-app/app/config.py":
+                continue
+            with open(os.path.join(ROOT, name), "rb") as fh:
+                data = fh.read()
+            if any(part in data for part in parts):
+                leaked.append(name)
+        self.assertEqual(leaked, [])  # file names only, never the value
+
     def test_marker_matches_only_with_its_context_and_a_value(self):
         cases = [('KEY = "abc123"', 'KEY = "[REDACTED]"', True),
                  ('KEY = "abc123"  # nosec', 'KEY = "[REDACTED]"', True),  # with a pragma left out
@@ -421,9 +440,20 @@ class TestRedactedCredential(unittest.TestCase):
                  ('ab', 'ab[REDACTED]b', False),  # prefix and suffix would overlap
                  ('KEY = "abc123"', '[REDACTED]', False),  # a bare marker line
                  ('os.system(cmd)', 'os.system([REDACTED])', False),  # code, not a literal
-                 ('KEY = abc123', 'KEY = [REDACTED]', False),  # an unquoted gap
+                 ('KEY = abc123', 'KEY = [REDACTED]', True),  # an unquoted value after `=` and spaces
+                 ('STRIPE_KEY=abc123', 'STRIPE_KEY=[REDACTED]', True),  # a .env line
+                 ('API_KEY=abc123  # live', 'API_KEY=[REDACTED]', True),  # before a trailing comment
+                 ('token: abc123', 'token: [REDACTED]', True),  # YAML
+                 ('KEY=', 'KEY=[REDACTED]', False),  # no value after `=`
+                 ('ENV SECRET_KEY abc123', 'ENV SECRET_KEY [REDACTED]', False),  # unquoted, not after `=` or `:`
+                 ('KEY=abc123;run(x)', 'KEY=[REDACTED];run(x)', False),  # an unquoted marker that is not last
+                 ('URL = "postgres://u:pw@h/db"', 'URL = "[REDACTED]"', True),  # the whole literal
+                 ('URL = "postgres://u:pw@h/db"', 'URL = "postgres://u:[REDACTED]@h/db"', False),  # part of it
+                 ('H = {"Authorization": "Bearer abc123"}', 'H = {"Authorization": "Bearer [REDACTED]"}', False),
                  ("KEY = 'abc123\"", "KEY = '[REDACTED]\"", False),  # quotes that do not pair
                  ('KEY = "a" + run(x) + "b"', 'KEY = "[REDACTED]"', False),  # a gap spanning code between literals
+                 ('run("a" + cmd + "b")', 'run("[REDACTED]"[REDACTED]"[REDACTED]")', False),  # a lone quote bridging code
+                 ("x = 'a' + shlex.quote(cmd) + 'b'", "x = '[REDACTED]'[REDACTED]'[REDACTED]'", False),
                  ('KEY = "a\\"b"', 'KEY = "[REDACTED]"', True),  # an escaped quote inside the value
                  ('PAIR = ("k1", "k2")', 'PAIR = ("[REDACTED]", "[REDACTED]")', True),  # two values on one line
                  ("PAIR = ('k1', 'k2')  # nosec", "PAIR = ('[REDACTED]', '[REDACTED]')", True),

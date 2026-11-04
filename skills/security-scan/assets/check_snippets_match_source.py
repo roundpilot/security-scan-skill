@@ -9,8 +9,9 @@ the file." A snippet that splices together two lines that are not actually
 adjacent in the source (e.g. a function's signature spliced onto its last
 statement, skipping the body in between) describes code that does not
 exist, and must fail here even though every individual line it quotes is
-real. A `[REDACTED]` in a snippet line stands for the contents of one quoted
-literal (a credential value); a line may hold several.
+real. A `[REDACTED]` in a snippet line stands for the whole contents of one
+quoted literal (a credential value; a line may hold several), or, as the last
+thing on the line after `=` or `:`, for an unquoted value running to the end.
 
 Usage: python check_snippets_match_source.py <findings.json> <target-repo-root> [--windows [N]]
 Exit:  0 clean | 1 with one line per violation (finding id, field, and what
@@ -89,7 +90,8 @@ def _line_matches(source_line, snippet_line):
     trailing comment, never rewrites a snippet line, so it cannot paper
     over missing or extra code -- only a trailing comment. Each REDACTED
     marker in the snippet line stands for the non-empty contents of a
-    literal quoted on both sides of it."""
+    literal quoted on both sides of it, or, last on the line after `=` or
+    `:`, for a non-empty unquoted value."""
     if _same_line(source_line, snippet_line):
         return True
     comment_at = source_line.find(" #")
@@ -99,14 +101,20 @@ def _line_matches(source_line, snippet_line):
 
 
 def _same_line(source_line, snippet_line):
-    """True if the lines are equal, or each REDACTED marker covers the non-empty contents of a quoted literal."""
+    """True if the lines are equal, or each REDACTED marker covers a quoted literal's contents or, last, an unquoted value."""
     pieces = snippet_line.split(REDACTED)
     if len(pieces) == 1:
         return source_line == snippet_line
     pattern = re.escape(pieces[0])
-    for before, after in zip(pieces, pieces[1:]):
+    last = len(pieces) - 1
+    for index, (before, after) in enumerate(zip(pieces, pieces[1:]), start=1):
+        if index == last and not after and re.search(r"[=:] *$", before):
+            pattern += ".+"  # an unquoted value to the end of the (stripped) line
+            continue
         quote = before[-1:]
         if quote not in ("'", '"') or not after.startswith(quote):
+            return False
+        if index < last and len(after) < 2:  # a middle piece needs its own closing and opening quote
             return False
         # one or more characters other than the closing quote, a backslash escape counting as one
         pattern += r"(?:[^%s\\]|\\.)+" % quote + re.escape(after)
