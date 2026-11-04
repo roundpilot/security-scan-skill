@@ -116,6 +116,10 @@ validated.
 
 ## What `s0` derives from run history
 
+Before `s1`, `s0` records `run.commit` (`git rev-parse HEAD`, null outside git) and `run.dirty`
+(true when `git status --porcelain` lists anything outside `<target-repo>/security-scan/`,
+untracked files included); `s5` compares them with the prior run's.
+
 `s0` loads every prior `run-N/findings.json` under this target's memory directory and derives
 three sets of finding ids. All three are scoped to *finding* ids only — chain continuity is a
 separate, simpler mechanism, covered below.
@@ -211,16 +215,19 @@ an unreadable or invalid prior document or a missing `<target>`): treat every ca
 changed, which is the second case below. Empty stdout after a failure is not "not listed".
 `--compare` is the only comparison. Never compare files, line numbers, or hashes by eye. If it
 lists every finding in the prior document, check that `<target>` is the absolute repository root
-and re-run once. Run `finding_id.py` on each `DUPLICATE_OF` rejection made this run. If a rejection's own
+and re-run once.
+
+Every `s5` report, candidate or `DUPLICATE_OF` rejection, whose `file`, `sink_symbol`, `sink_ref`
+and `vuln_class` equal a known-confirmed record's but whose `cwe` differs takes that record's
+`cwe` and re-derives its id with `finding_id.py` (with the s5 suffix ordering,
+`findings-schema.md`, Deriving `id`). Do this before the swap check below.
+
+Run `finding_id.py` on each `DUPLICATE_OF` rejection made this run. If a rejection's own
 unsuffixed hash is an id in `<prior findings.json>`'s `findings[]` whose `sink_ref` equals the
 rejection's, and the survivor it duplicates does not match that record in both id and
 `sink_ref`, swap them before applying the cases: the swapped-in report takes its own hash (with
 the s5 suffix ordering, `findings-schema.md`, Deriving `id`), and the demoted report is numbered
 at s9 as an s5 rejection.
-
-A candidate whose `file`, `sink_symbol`, `sink_ref` and `vuln_class` equal a known-confirmed
-record's but whose `cwe` differs takes that record's `cwe` and re-derives its id with
-`finding_id.py`.
 
 A known-confirmed candidate takes exactly one of three cases. An id names a function, not a sink,
 so only an identical `sink_ref` in unchanged files proves the prior verdict is about this sink; a
@@ -231,8 +238,11 @@ purpose: there a carried finding in a changed file kept its old verdict; now it 
    `findings[]`; that record's `sink_ref` equals the candidate's `sink_ref` exactly; `--compare` does **not** list
    the id; and the record's `verification.verified_by` contains `"s10"` or
    `"s10-skipped-unchanged"`. Restore the entire prior record — every field, with `status` set to
-   `carried` — and nothing more. `s6` is skipped. `s10` skips it, subject to the snippet
-   pre-check, only when the target is also unchanged as a whole: the prior run's `run.commit`
+   `carried` — and nothing more, except that before it enters `findings[]` every credential
+   value in it becomes `[REDACTED]` (`code_snippet`, `verification.corrections[].was` and
+   `.now`, and any prose field that quotes one), so a record from a run made before the
+   redaction rule stops leaking on its next carry-forward. `s6` is skipped. `s10` skips it,
+   subject to the snippet pre-check, only when the target is also unchanged as a whole: the prior run's `run.commit`
    equals this run's and both runs have `dirty: false` (`findings-schema.md`). Otherwise (no
    commit, a different one, or a dirty tree) the record is still restored whole and skips `s6`, as
    v1.0 did, but is not in the skip set and goes to `s10`: reachability and preconditions can

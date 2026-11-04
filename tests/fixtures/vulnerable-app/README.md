@@ -6,12 +6,13 @@ It exists purely as a scan target — **it is never installed**. Installation on
 copies `skills/security-scan/`; nothing under `tests/` ships to a user, and this app has
 no `requirements.txt`, no entry point, and is never run.
 
-`security-scan/` alongside this README holds that verification run's committed output
-(`findings.json`, the Markdown report, the HTML report) as evidence that the pipeline's
-three rendered artifacts agree with each other. That output is maintained separately from
-this README and the `app/` source below.
+`security-scan/` alongside this README holds the committed output of two runs
+(`findings.json`, the Markdown report, the HTML report for each) as evidence that the
+pipeline's three rendered artifacts agree with each other. Run 2's expected outcome is every
+finding carried: restored whole, skipped at s6 and at s10. That output is maintained
+separately from this README and the `app/` source below.
 
-## Every defect here is planted on purpose
+## Every planted defect here is deliberate
 
 Nothing in `app/` is a real vulnerability affecting a real service — there is no real
 "Acme Payments" account, no real database, no real deployment. This code is not a template
@@ -49,5 +50,5 @@ a scan that reports `get_account()` as SQL injection has failed this fixture's r
 as surely as one that misses `search()`.
 
 The live run also confirms that `/search` with an empty `q` lists every user's email
-(CWE-862). That defect is real but not planted, and it is why `/account` is rejected: it
-exposes nothing `/search` does not.
+(CWE-862). That defect is real but not planted, and it is one reason `/account` is rejected
+(alongside the app having no identity model): it exposes nothing `/search` does not.

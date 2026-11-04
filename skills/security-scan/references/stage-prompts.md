@@ -163,7 +163,9 @@ preconditions:     list of conditions that must hold
 recommendation:    the security property that must hold + the specific location in this code and
                    what to change
 code_snippet:      the vulnerable lines; replace a credential value with `[REDACTED]`, here and
-                   in every other field
+                   in every other field. Each credential value on a line becomes its own
+                   `[REDACTED]` inside its quotes; a credential spanning several lines (a PEM
+                   block) is cited by its opening line only, with line_start = line_end there
 source_ref:        file:line where untrusted input enters (same as sink_ref for context-free bugs
                    like hardcoded secrets)
 sink_ref:          file:line where that input is used unsafely: the call that performs the
@@ -244,6 +246,8 @@ VERDICT: TRUE_POSITIVE|FALSE_POSITIVE (confidence: N/10) — brief reason
 CVSS: CVSS:3.1/AV:_/AC:_/PR:_/UI:_/S:_/C:_/I:_/A:_
 ```
 
+The reason never quotes a credential value; write `[REDACTED]`.
+
 For a sibling group, write those two lines once per id, each preceded by `ID: <id>`. Every id sent
 needs exactly one block of its own; the orchestrator re-dispatches, alone, any id whose block is
 missing, repeated or shared.
@@ -297,7 +301,8 @@ End your reply with exactly one of:
     CORRECTED: <field>: <what was wrong> -> <what it should be>
     REJECTED: <reason>
 
-Emit one `CORRECTED:` line per wrong field.
+Emit one `CORRECTED:` line per wrong field. `REJECTED:` and `CORRECTED:` text never quotes a
+credential value; write `[REDACTED]`.
 
 For a group, write one block per id: `ID: <id>`, then exactly one of the three outcomes above; a `CORRECTED:` line belongs to the block it sits in.
 

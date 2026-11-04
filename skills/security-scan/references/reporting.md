@@ -57,8 +57,8 @@ Exit codes:
   `{{S10_TILE}}` and `{{REPORT_FILENAME}}`. Besides an absent key, exit 1 means an unknown
   `status`, an unknown severity tier, a chain step that is not a finding id, `DUPLICATE_OF`
   without `duplicate_of`, `poc_generated: true` with an empty `poc_path`, `s10_skipped_unchanged`
-  above the finding count, a `run.date` not of the form `YYYY-MM-DD…`, a `run.target_path` with no
-  final name, or a template slot with no mapped `findings.json` field.
+  above the finding count, a `run.date` not of the form `YYYY-MM-DD…`, a `run.target_path` whose
+  final name is empty or holds a control character, or a template slot with no mapped `findings.json` field.
 - **2** — usage, I/O or malformed input, with `error: …` on stderr. That includes a non-finite
   number where the renderer prints an integer (`1e999` in `run.n` or `s10_skipped_unchanged`) and a
   template that does not hold the S10 tile text exactly once (see the S10 tile below).

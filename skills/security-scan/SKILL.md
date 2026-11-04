@@ -162,8 +162,8 @@ each exclusion moves to `rejected[]` with the stated `reason_code`, `rejected_at
   `references/findings-schema.md` — Deriving `id` (its three inputs are in the s4 record) and use
   it for the known-confirmed match and as the `ID:` label each sibling carries into s6.
 - **Carry forward** known-confirmed candidates per `references/cross-run.md` §`s5` —
-  carry-forward: its exit-status check, its same-sink whole restore (else a fresh s6, history
-  only) and the contested exception.
+  carry-forward: its exit-status check, CWE pinning, its same-sink whole restore (else a fresh
+  s6, history only) and the contested exception.
   Its `--compare` runs once per scan, here.
 - Group the remaining candidates by `(file, sink_symbol, vuln_class)`; a group of two or more goes
   to one s6 agent that verifies each on its own and returns one verdict per id — a sanitiser on one
