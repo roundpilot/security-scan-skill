@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Assert SKILL.md stays within budget and every `references/...`/`assets/...`
-citation, in SKILL.md itself or in any references/*.md file, points at a path
-that actually exists."""
+citation and every `skills/security-scan/(references|assets)/...` path, in
+SKILL.md itself or in any references/*.md file, points at a path that
+actually exists."""
 import glob
 import os
 import re
@@ -14,6 +15,8 @@ SKILL = os.path.join(SKILL_DIR, "SKILL.md")
 BUDGET = 18432
 
 REF = re.compile(r"`((?:references|assets)/[A-Za-z0-9_./-]+)`")
+# rooted paths sit mid-span or in fenced commands; the last char is never a dot, so prose punctuation stays out
+ROOTED = re.compile(r"skills/security-scan/((?:references|assets)/[A-Za-z0-9_./-]*[A-Za-z0-9_/-])")
 
 
 def check_refs(path, problems):
@@ -23,7 +26,7 @@ def check_refs(path, problems):
     with open(path, encoding="utf-8") as fh:
         text = fh.read()
     label = os.path.relpath(path, SKILL_DIR).replace(os.sep, "/")
-    for rel in sorted(set(REF.findall(text))):
+    for rel in sorted(set(REF.findall(text)) | set(ROOTED.findall(text))):
         if not os.path.exists(os.path.join(SKILL_DIR, rel)):
             problems.append("%s cites a path that does not exist: %s" % (label, rel))
     return text

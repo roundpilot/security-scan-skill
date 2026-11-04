@@ -39,7 +39,9 @@ Confirm two things with the user if either is unclear from context:
    URL, a repo merely mentioned in passing).
 
 A `skills/security-scan/...`-rooted command runs from the skill's install location; others run
-against the confirmed target.
+against the confirmed target. Hand agents absolute paths (install directory for
+`skills/security-scan/`), told to reply `BRIEF NOT READ` and stop if a Read fails; re-dispatch on
+that reply.
 
 Also check the repo's rough size (`git ls-files | wc -l`) — 20 files vs. 20,000 need different
 chunking, see s3.
@@ -125,7 +127,7 @@ precision. In short: trace data flow concretely (no traced flow = no finding), c
 protections before reporting, require a concrete exploit for every finding, and don't stop at one
 finding per chunk.
 
-**For Java chunks**, also fold in the matching framework block(s) from
+**For Java chunks**, also point the agent at the matching framework block(s) in
 `references/framework-hints-java.md` — a chunk can match several of its blocks.
 
 **Positive controls**: only-bad-news is a less trustworthy report, so record controls held —
@@ -135,9 +137,9 @@ parameterized queries, CSRF protection, output encoding, an authz gate that bloc
 **How to execute**: beyond a handful of chunks, delegate to `Agent` — one agent per chunk or
 sweep, in parallel, in a single message. Brief each agent by path, not by content: its first
 instruction is `Read skills/security-scan/references/stage-prompts.md §s4 in full before anything else and apply it verbatim`
-— plus `references/lenses/<name>.md` for a sweep — then the chunk's files/hypothesis and s0's
-prior-run context (skip known-confirmed, settle contested). Identical bytes reach the agent as
-input instead of your output. For a small repo, inline is fine; use judgment on scale.
+— plus `skills/security-scan/references/lenses/<name>.md` for a sweep — then the chunk's
+files/hypothesis and s0's prior-run context (skip known-confirmed, settle contested). For a small
+repo, inline is fine; use judgment on scale.
 
 ## 5. Pre-filter (s5)
 
@@ -149,7 +151,8 @@ each exclusion moves to `rejected[]` with the stated `reason_code`, `rejected_at
 - Citing a file that doesn't exist in the repo (hallucinated path) → `HALLUCINATED_REF`.
 - Confidence below 0.5, or missing both `source_ref` and `sink_ref` → `LOW_CONFIDENCE`.
 - Same-file + same-vuln-class within ~10 lines: keep one, move the rest to `rejected[]` as
-  `DUPLICATE_OF`, `duplicate_of` naming the survivor.
+  `DUPLICATE_OF`, `duplicate_of` naming the survivor. `sink_ref`s at different sink calls make
+  siblings, not duplicates.
 - Derive each surviving candidate's id now with `assets/finding_id.py` per
   `references/findings-schema.md` — Deriving `id` (its three inputs are in the s4 record) and use
   it for the known-confirmed match and as the `ID:` label each sibling carries into s6.
@@ -211,8 +214,7 @@ survivors, `rejected[]` from what s5–s6 set aside (s10 adds more next). Derive
 `id` — findings, rejected, chains (`--chain`, over s8's ordered `steps`) — with
 `assets/finding_id.py`, never by hand. Compute each finding's `cited_file_hashes` with
 `assets/file_hash.py` (see `references/findings-schema.md`) over its `file`, `source_ref`,
-`sink_ref` and `also_seen_at` files. Set `run.apparently_fixed` to the known-confirmed ids not in
-this run's `findings[]`; `run.date` is ISO 8601 beginning `YYYY-MM-DD`. Also record
+`sink_ref` and `also_seen_at` files. `run.date` is ISO 8601 beginning `YYYY-MM-DD`. Also record
 `coverage.stage_counts` (`raw`/`filtered`/`verified`/`deduped` from the s4/s5/s6/s7 finding
 counts; `s10_skipped_unchanged` 0 until s10 runs, s10 updates it) so s11 has real numbers to
 render, not invented ones. Then validate and fix every violation before continuing:
@@ -251,8 +253,8 @@ chain); a recomputed `id` needs its `steps` entry updated. Either way, re-derive
 `id` with `assets/finding_id.py --chain` over the updated `steps` — a stale hash is well-formed
 and the validator won't catch it. A `CORRECTED:` that changes `file`, `source_ref`, `sink_ref` or
 `also_seen_at` re-runs `assets/file_hash.py` for that finding so `cited_file_hashes` stays
-complete. An id recompute uses the finding's s4 `sink_symbol` (see `references/findings-schema.md`
-— Deriving `id`); keep the s4 records until s10 ends. Re-run
+complete. An id recompute uses the s4 `sink_symbol`, re-derived per §s4 if the sink moved to
+another function; keep the s4 records until s10 ends. Re-run
 `assets/validate_findings.py` and fix every violation before continuing — only then is
 `findings.json` final.
 
@@ -261,8 +263,8 @@ complete. An id recompute uses the finding's s4 `sink_symbol` (see `references/f
 Run
 `python skills/security-scan/assets/render_report.py <output-dir>/findings.json --template-dir skills/security-scan/assets --out-dir <output-dir>`;
 it writes the Markdown and HTML from `findings.json` alone and exits 1 naming any slot it cannot
-fill — fix the JSON, never the output. PoC pages remain yours, per `references/reporting.md`. Exit
-codes, pseudo-slots and the fixed copy are in `references/reporting.md`.
+fill — fix the JSON and re-validate, never the output. PoC pages remain yours, per
+`references/reporting.md`.
 
 Then persist state per `references/cross-run.md`: copy `findings.json` into a new `run-N/`
 directory under `~/.claude/security-scan/<repo-slug>/` and append this run's summary to

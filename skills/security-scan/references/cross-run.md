@@ -221,14 +221,19 @@ changed, which is the second case below. Empty stdout after a failure is not "no
   violation lines `<id>: <field>: <message>`, a blank line and `N violation(s)`, or for a pass the
   single line `OK: N finding(s) checked against source under <target>`; then, after a blank line,
   the `--windows` section, a `## <id>` block of `### <path>:<start>-<end>` windows for **every**
-  finding. Key pass/fail on the violation lines only. The skip set holds only records this run
+  finding. Key pass/fail on the violation lines only. Proceed only on exit 0 (no violations) or 1
+  (violations listed); any other exit means nothing was checked, so fix the invocation and re-run
+  before writing any pre-check line or finalising the skip set. Empty output after a failure is
+  never a pass. The skip set holds only records this run
   restored whole. After that check, `s10` appends
   `"s10-skipped-unchanged"` to `verification.verified_by` (once, if absent) on each finding it
   finally skips and on no other, because the mark asserts a fact only `s10` knows.
 - The same candidate when `--compare` **lists** the id, or the prior run has no
   `cited_file_hashes` (it predates schema 1.1): restore only `first_seen_run`, `cvss_vector`, and
   `verification.verdict`; `verified_by` and `corrections` accumulate fresh this run. It goes
-  through `s10` like any other finding.
+  through `s10` like any other finding. If that id is in a sibling set (it carries a `-2`, `-3`,
+  ... suffix, or a sibling does this run), it also gets a fresh `s6` pass: an edit to its file may
+  have reordered the siblings and moved the suffixes.
 
 "Don't re-hunt known-confirmed" (`s3`, above) means don't dedicate a chunk whose sole purpose is
 re-proving something already proven — it does not make that location invisible. If no chunk
@@ -244,11 +249,9 @@ of `s3`'s dedicated resolving chunk is to earn an independently verified verdict
 `s5` carried the old verdict forward regardless, the resolving chunk would produce a fresh
 candidate that never actually gets re-verified, and "resolve definitively" would not be true.
 
-This document does not take a position on whether a `regressed` finding (see the `status`
-semantics in `findings-schema.md`) skips `s6` the way a `carried` one does. A regressed id has no
-unbroken carried record from the immediately preceding run to lean on — it was absent then and
-is back now — so treating it as a fresh `s4` candidate that earns its own `s6` verdict is the more
-conservative default, but that is this document's default, not a spec-stated rule.
+A known-confirmed id absent from the latest prior run's `findings[]` fits neither case above: it is
+`regressed` (see the `status` semantics in `findings-schema.md`), keeps its `first_seen_run`, and
+gets a full `s6` and `s10`.
 
 ### `s11` — "Since last run"
 
@@ -332,12 +335,12 @@ all; without a shared derivation there would be nothing to compare across `findi
 
 **A repeated id within one run is a collision; a repeated id across runs is the signal this whole
 document exists to enable — the two are not the same thing.** Within a single run's
-`findings[]` + `rejected[]` combined, ids must be unique; on the rare occasion two genuinely
-distinct findings hash to the same 16 characters, the second gets a `-2`/`-3` suffix and the
-collision is noted in `coverage.truncation_notes`. Across runs, the *same* id reappearing is
-expected and is exactly how a finding is recognized as `carried`/`regressed` or how a chain is
-recognized as recurring — never "fix" a repeated cross-run id by suffixing it, that would break
-the very matching this document describes.
+`findings[]` + `rejected[]` combined, ids must be unique; distinct findings that derive the same id
+(same-function siblings) get the `-2`/`-3` suffixes `findings-schema.md`'s "Deriving `id`" section
+assigns, and the collision is noted in `coverage.truncation_notes`. Across runs, the *same* id
+reappearing is expected and is exactly how a finding is recognized as `carried`/`regressed` or how
+a chain is recognized as recurring — never "fix" a repeated cross-run id by suffixing it, that
+would break the very matching this document describes.
 
 **Never compute either hash by hand.** A language model attempting SHA-256 mentally produces a
 wrong-but-plausible-looking id, which is worse than an obviously missing one — it silently breaks

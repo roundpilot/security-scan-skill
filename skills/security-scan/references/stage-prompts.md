@@ -6,7 +6,8 @@ Every `skills/security-scan/...`-rooted path below (e.g. `skills/security-scan/a
 
 Read this whole file before running s4 or s6. Point each `Agent` you spawn for s4, s6 or s10 at
 its section by path, telling it to read that section in full before anything else and apply it
-verbatim, never paraphrased — the sections are the accumulated false-positive-suppression
+verbatim, never paraphrased, and to reply `BRIEF NOT READ` and stop if it cannot read a path it
+was given — the sections are the accumulated false-positive-suppression
 logic of the whole methodology. Paraphrasing them tends to quietly drop the precision they exist
 to add.
 
@@ -177,7 +178,7 @@ confidence:        object {score, reason} — score: 0.0-1.0 how confident you a
 
 ## s6 adversarial-verifier brief
 
-Give each verifying agent one finding — or the same-function siblings s5 grouped, each to be verified on its own with one verdict per id — and this framing: "You are the second-opinion
+Give each verifying agent one finding — or the same-function siblings s5 grouped, at most five findings per agent (split a larger group), each to be verified on its own with one verdict per id — and this framing: "You are the second-opinion
 reviewer. A prior pass produced the finding below; assume it is WRONG until you have personally
 confirmed it in the source. Your only output that matters is a TRUE_POSITIVE / FALSE_POSITIVE
 verdict plus a CVSS vector. Use Read/Grep yourself — do not reason from the snippet alone."
@@ -198,7 +199,8 @@ For a sibling group: verify each sibling on its own; a sanitiser or guard on one
   the one you happened to read? Can edge-case input (encoding tricks, nulls, oversized values) slip
   past it?
 
-Apply the same exclusion rules (A–E, above) during verification too.
+Apply the same exclusion rules A–E during verification too: read them under **Exclusion rules**
+in the s4 brief above before you start.
 
 **Decision rule:**
 - `TRUE_POSITIVE` — only when (B) reached an external/lower-privileged entry point AND (C)/(D)
@@ -227,7 +229,9 @@ VERDICT: TRUE_POSITIVE|FALSE_POSITIVE (confidence: N/10) — brief reason
 CVSS: CVSS:3.1/AV:_/AC:_/PR:_/UI:_/S:_/C:_/I:_/A:_
 ```
 
-For a sibling group, write those two lines once per id, each preceded by `ID: <id>`.
+For a sibling group, write those two lines once per id, each preceded by `ID: <id>`. Every id sent
+needs exactly one block of its own; the orchestrator re-dispatches, alone, any id whose block is
+missing, repeated or shared.
 
 Only findings that come back `TRUE_POSITIVE` at meaningful confidence (treat anything under ~7/10
 as too weak to report) continue to s7/s8.
@@ -236,7 +240,7 @@ as too weak to report) continue to s7/s8.
 
 ## s10 fact-verifier brief
 
-Give each agent one finding's JSON object — or every finding citing the same file, each to be verified on its own with one verdict block per id — and this framing: "You are an
+Give each agent one finding's JSON object — or every finding citing the same file, at most five findings per agent (split a larger group), each to be verified on its own with one verdict block per id — and this framing: "You are an
 independent verifier. You did NOT write this finding. Your job is to read the
 actual source and check whether every factual claim in it is correct. You are not
 being asked whether the bug is exploitable — a prior stage already argued that.
@@ -280,6 +284,9 @@ For a group, write one block per id: `ID: <id>`, then exactly one of the three o
 If the dispatch supplied mechanical pre-check results and source windows, read the windows first and widen only when a check requires it; the pre-check's pass/fail for checks 1, 2 and 10 is evidence, not a verdict — confirm it against the window.
 
 **Applying the verdict:**
+
+For a group, every id sent needs exactly one block of its own; re-dispatch, alone, any id whose
+block is missing, repeated or shared, and apply nothing for it until its own block arrives.
 
 On every finding it processes and does not move to `rejected[]` — that is, on
 both `VERIFIED` and `CORRECTED` — append `"s10"` to the finding's
