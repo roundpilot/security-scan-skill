@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Assert SKILL.md stays within budget and every `references/...`/`assets/...`
-citation, in SKILL.md itself or in any references/*.md file, points at a path
-that actually exists."""
+citation and every `skills/security-scan/...` path, in
+SKILL.md itself or in any references/*.md file, points at a path that
+actually exists."""
 import glob
 import os
 import re
@@ -10,14 +11,12 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 SKILL_DIR = os.path.join(os.path.dirname(HERE), "skills", "security-scan")
 SKILL = os.path.join(SKILL_DIR, "SKILL.md")
-# Raised from 15360 by 192 bytes (15360 -> 15552) to accommodate the
-# Apache-2.0 Section 4(b) "modified from upstream, see NOTICE" line required
-# under the H1 -- see NOTICE at the repo root. Not a budget for new
-# methodology content; the 57-byte margin below the notice's actual
-# footprint is preserved unchanged from before this increase.
-BUDGET = 15552
+# 18432: raised for the token-optimisation orchestration text (brief-by-path, hash-gated s10, renderer); never for methodology content.
+BUDGET = 18432
 
 REF = re.compile(r"`((?:references|assets)/[A-Za-z0-9_./-]+)`")
+# rooted paths, any first segment and bare directories included; the greedy run ends at a path boundary and never on a dot
+ROOTED = re.compile(r"skills/security-scan/([A-Za-z0-9_./-]*[A-Za-z0-9_/-])")
 
 
 def check_refs(path, problems):
@@ -27,7 +26,7 @@ def check_refs(path, problems):
     with open(path, encoding="utf-8") as fh:
         text = fh.read()
     label = os.path.relpath(path, SKILL_DIR).replace(os.sep, "/")
-    for rel in sorted(set(REF.findall(text))):
+    for rel in sorted(set(REF.findall(text)) | set(ROOTED.findall(text))):
         if not os.path.exists(os.path.join(SKILL_DIR, rel)):
             problems.append("%s cites a path that does not exist: %s" % (label, rel))
     return text

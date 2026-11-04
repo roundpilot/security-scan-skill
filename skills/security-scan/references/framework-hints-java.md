@@ -2,10 +2,11 @@
 
 *Modified from [visa/visa-vulnerability-agentic-harness](https://github.com/visa/visa-vulnerability-agentic-harness) (Apache License 2.0, Copyright 2026 Visa, Inc.). See NOTICE for details.*
 
-Framework-specific detection blocks for Java chunks. Append a block to a Java chunk's deep-dive
-brief **only when that chunk's source matches the block's markers** — this keeps the brief small on
-chunks the framework doesn't touch, and adds the framework's characteristic bug classes on chunks it
-does. A chunk can match more than one block (e.g. Spring + JPA); append all that match. If a chunk
+Framework-specific detection blocks for Java chunks. Point a Java chunk's agent at a block, by this
+file's absolute path and the block's heading, **only when that chunk's source matches the block's
+markers**, instead of appending the block to its brief — this keeps the brief small on chunks the
+framework doesn't touch, and adds the framework's characteristic bug classes on chunks it does. A
+chunk can match more than one block (e.g. Spring + JPA); point it at all that match. If a chunk
 matches none, use the generic s4 quality bar alone.
 
 These are additive to — not a replacement for — the quality-bar / exclusion-rules / self-verification

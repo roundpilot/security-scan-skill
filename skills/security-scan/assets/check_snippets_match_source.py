@@ -1,0 +1,367 @@
+#!/usr/bin/env python3
+"""Verify every findings[] entry's code_snippet, line range, and
+source_ref/sink_ref actually match the target repo's real source text.
+
+This is the mechanical check behind stage-prompts.md's s10 check #10:
+`code_snippet` must match the actual source at the cited lines -- "not a
+paraphrase, not reformatted, not reconstructed from a different version of
+the file." A snippet that splices together two lines that are not actually
+adjacent in the source (e.g. a function's signature spliced onto its last
+statement, skipping the body in between) describes code that does not
+exist, and must fail here even though every individual line it quotes is
+real. A `[REDACTED]` in a snippet line stands for the whole contents of one
+quoted literal (a credential value; a line may hold several), or, as the last
+thing on the line after an `=` or `:` outside any quoted literal, for a single
+unquoted token (a trailing comment aside).
+
+Usage: python check_snippets_match_source.py <findings.json> <target-repo-root> [--windows [N]]
+Exit:  0 clean | 1 with one line per violation (finding id, field, and what
+       was wrong) | 2 on execution error.
+
+--windows [N] changes no exit code: after the check output it prints, per
+finding, `## <id>` and the lines within N (default 30) of source_ref, sink_ref and
+every line from line_start to line_end, as `### <path>:<first>-<last>` blocks
+(overlapping or touching windows merged, lines capped at 500 characters).
+
+Standard library only.
+"""
+import json
+import os
+import re
+import sys
+
+DEFAULT_RADIUS = 30
+USAGE = "usage: check_snippets_match_source.py <findings.json> <target-repo-root> [--windows [N]]"
+MAX_LINE = 500
+REDACTED = "[REDACTED]"  # stands for a credential value in a snippet line
+UNQUOTED_TOKEN = r"[^\s\"'`()\[\]{}#][^\s\"'`()\[\]{}]*"  # one value token, not a comment or code
+CONTROLS = {code: 0xFFFD for code in range(32) if code != 9}  # C0 controls other than tab
+
+
+def _read_source(path):
+    """Return the text of a source file; bytes that are not UTF-8 become U+FFFD instead of raising."""
+    with open(path, "rb") as fh:
+        return fh.read().decode("utf-8", errors="replace")
+
+
+def _split_lines(text):
+    """Split text on CRLF, LF or lone CR, as file_hash does, so numbers match an editor (splitlines also breaks on FF, VT, NEL)."""
+    lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    if lines[-1] == "":
+        lines.pop()
+    return lines
+
+
+def _real_under(root, rel):
+    """Return the real path of rel if it lies under root, else None."""
+    # shortcut: copy of file_hash._real_under to stay standalone, share it if a third script needs it
+    # drive and UNC forms are refused before realpath, which can open a UNC host
+    if os.path.isabs(rel) or os.path.splitdrive(rel)[0]:
+        return None
+    try:
+        root = os.path.realpath(root)
+        full = os.path.realpath(os.path.join(root, rel))
+        return full if os.path.commonpath([root, full]) == root else None
+    except ValueError:  # a NUL in the path, or paths on different drives
+        return None
+
+
+def _normalised_lines(text):
+    """Return [(line_no, stripped_text), ...] for every non-blank line in
+    text (1-based line numbers). Blank lines are dropped and each kept
+    line has its leading/trailing whitespace stripped -- this is the
+    normalisation the comparison runs on, so legitimate re-indentation and
+    blank-line differences are never flagged, only real content
+    differences."""
+    kept = []
+    for line_no, raw in enumerate(_split_lines(text), start=1):
+        stripped = raw.strip()
+        if stripped:
+            kept.append((line_no, stripped))
+    return kept
+
+
+def _line_matches(source_line, snippet_line):
+    """True if a (normalised) snippet line matches a (normalised) source
+    line: either they're identical, or the source line is the snippet
+    line plus a trailing inline `# ...` comment. Tool-suppression pragmas
+    (`# nosec`, `# nosemgrep`, and similar) are routinely left out when a
+    finding quotes "the vulnerable lines" -- that omission is not a
+    fabrication. The exact match is always tried first; the
+    comment-tolerant form only ever narrows a SOURCE line by stripping a
+    trailing comment, never rewrites a snippet line, so it cannot paper
+    over missing or extra code -- only a trailing comment. Each REDACTED
+    marker in the snippet line stands for the non-empty contents of a
+    literal quoted on both sides of it, or, last on the line after an `=` or
+    `:` outside any literal, for one unquoted token that is not a comment."""
+    if _same_line(source_line, snippet_line):
+        return True
+    comment_at = source_line.find(" #")
+    if comment_at > 0:
+        return _same_line(source_line[:comment_at].rstrip(), snippet_line)
+    return False
+
+
+def _same_line(source_line, snippet_line):
+    """True if the lines are equal, or each REDACTED marker covers a quoted literal's contents or, last, an unquoted token."""
+    pieces = snippet_line.split(REDACTED)
+    if len(pieces) == 1:
+        return source_line == snippet_line
+    pattern = re.escape(pieces[0])
+    last = len(pieces) - 1
+    head = "".join(pieces[:last])  # the text before the last marker, to see if it sits outside any literal
+    for index, (before, after) in enumerate(zip(pieces, pieces[1:]), start=1):
+        if (index == last and not after and re.search(r"[=:] *$", before)
+                and all(head.count(q) % 2 == 0 for q in "\"'`")):
+            pattern += UNQUOTED_TOKEN
+            continue
+        quote = before[-1:]
+        if quote not in ("'", '"') or not after.startswith(quote):
+            return False
+        if index < last and len(after) < 2:  # a middle piece needs its own closing and opening quote
+            return False
+        # one or more characters other than the closing quote, a backslash escape counting as one
+        pattern += r"(?:[^%s\\]|\\.)+" % quote + re.escape(after)
+    return re.fullmatch(pattern, source_line) is not None
+
+
+def _find_occurrences(source_kept, snippet_kept):
+    """Return [(first_line_no, last_line_no), ...] for every place the
+    ordered, non-blank, normalised snippet lines occur as a CONTIGUOUS run
+    within source_kept. Contiguity (after blank lines are dropped from
+    both sides) is what catches a snippet that splices together lines
+    that are not actually adjacent in the source: each individual line
+    may be real, but if other non-blank source lines fall between them,
+    no contiguous window matches and this returns no occurrence.
+    """
+    if not snippet_kept:
+        return []
+    snippet_texts = [text for _, text in snippet_kept]
+    source_texts = [text for _, text in source_kept]
+    n = len(snippet_texts)
+    occurrences = []
+    for start in range(0, len(source_texts) - n + 1):
+        window = source_texts[start:start + n]
+        if all(_line_matches(window[i], snippet_texts[i]) for i in range(n)):
+            occurrences.append((source_kept[start][0], source_kept[start + n - 1][0]))
+    return occurrences
+
+
+def _check_ref(fid, field, ref, target_root, problems):
+    """Verify a `path:line` ref (source_ref/sink_ref) cites a file that
+    exists under target_root, at a line number that exists in that file."""
+    if not isinstance(ref, str) or ":" not in ref:
+        problems.append("%s: %s: missing or not a `path:line` string (got %r)" % (fid, field, ref))
+        return
+    ref_path, _, ref_line_text = ref.rpartition(":")
+    try:
+        ref_line = int(ref_line_text)
+    except ValueError:
+        problems.append("%s: %s: %r has a non-integer line number" % (fid, field, ref))
+        return
+    ref_abs = _real_under(target_root, ref_path)
+    if ref_abs is None or not os.path.isfile(ref_abs):
+        problems.append("%s: %s: cited file %r does not exist under target root" % (fid, field, ref_path))
+        return
+    line_count = len(_split_lines(_read_source(ref_abs)))
+    if ref_line < 1 or ref_line > line_count:
+        problems.append(
+            "%s: %s: line %d does not exist in %r (%d lines)"
+            % (fid, field, ref_line, ref_path, line_count)
+        )
+
+
+def check_finding(finding, target_root, problems):
+    fid = finding.get("id") if isinstance(finding.get("id"), str) else "<missing id>"
+
+    file_rel = finding.get("file")
+    if not isinstance(file_rel, str):
+        problems.append("%s: file: missing or not a string" % fid)
+        return
+    file_abs = _real_under(target_root, file_rel)
+    if file_abs is None or not os.path.isfile(file_abs):
+        problems.append("%s: file: %r does not exist under target root" % (fid, file_rel))
+        return
+
+    source_text = _read_source(file_abs)
+    source_line_count = len(_split_lines(source_text))
+    source_kept = _normalised_lines(source_text)
+
+    snippet = finding.get("code_snippet")
+    line_start = finding.get("line_start")
+    line_end = finding.get("line_end")
+    if not isinstance(snippet, str) or not snippet.strip():
+        problems.append("%s: code_snippet: missing, empty, or not a string" % fid)
+    else:
+        occurrences = _find_occurrences(source_kept, _normalised_lines(snippet))
+        if not occurrences:
+            problems.append(
+                "%s: code_snippet: does not appear verbatim (whitespace/blank-line normalised) "
+                "anywhere in %s -- it may splice together lines that are not contiguous in the source"
+                % (fid, file_rel)
+            )
+        elif isinstance(line_start, int) and isinstance(line_end, int):
+            bracketed = [o for o in occurrences if line_start <= o[0] and o[1] <= line_end]
+            if not bracketed:
+                problems.append(
+                    "%s: line_start/line_end: cited range %s-%s does not bracket the actual "
+                    "occurrence of code_snippet in %s (found at line(s) %s)"
+                    % (fid, line_start, line_end, file_rel,
+                       ", ".join("%d-%d" % o for o in occurrences))
+                )
+
+    for field, value in (("line_start", line_start), ("line_end", line_end)):
+        if isinstance(value, int) and (value < 1 or value > source_line_count):
+            problems.append(
+                "%s: %s: %d is out of range for %s (%d lines)"
+                % (fid, field, value, file_rel, source_line_count)
+            )
+
+    for field in ("source_ref", "sink_ref"):
+        _check_ref(fid, field, finding.get(field), target_root, problems)
+
+
+def _read_lines(target_root, rel):
+    """Return the lines of rel under target_root, or None if it is outside the root or unreadable."""
+    try:
+        full = _real_under(target_root, rel)
+        if full is None or not os.path.isfile(full):
+            return None
+        return _split_lines(_read_source(full))
+    except OSError:
+        return None
+
+
+def _split_ref(ref):
+    """Return (path, line) for a `path:line` string, else None."""
+    if not isinstance(ref, str) or ":" not in ref:
+        return None
+    path, _, line_text = ref.rpartition(":")
+    try:
+        return path, int(line_text)
+    except ValueError:
+        return None
+
+
+def _merged(ranges):
+    """Return the (first, last) ranges in order, with any that overlap or touch joined."""
+    out = []
+    for first, last in sorted(ranges):
+        if out and first <= out[-1][1] + 1:
+            out[-1][1] = max(out[-1][1], last)
+        else:
+            out.append([first, last])
+    return out
+
+
+def _printable(text):
+    """Return a source line fit for an agent brief: C0 controls except tab become U+FFFD, a line past MAX_LINE is cut."""
+    text = text.translate(CONTROLS)
+    if len(text) > MAX_LINE:
+        # chr(0x2026) is an ellipsis, spelled out so this file stays ASCII
+        text = "%s%s[+%d chars]" % (text[:MAX_LINE], chr(0x2026), len(text) - MAX_LINE)
+    return text
+
+
+def windows_for_finding(finding: dict, target_root: str, radius: int = DEFAULT_RADIUS) -> str:
+    """Return numbered windows around source_ref, sink_ref and the line_start..line_end span, overlapping or touching ones merged."""
+    points = filter(None, (_split_ref(finding.get("source_ref")), _split_ref(finding.get("sink_ref"))))
+    cited = [(path, line, line) for path, line in points]
+    file_rel = finding.get("file")
+    ends = [n for n in (finding.get("line_start"), finding.get("line_end")) if isinstance(n, int)]
+    if isinstance(file_rel, str) and ends:
+        cited.append((file_rel, min(ends), max(ends)))
+    # shortcut: files are keyed by cited path with backslashes read as separators, so ./a.py and a.py stay apart; key by real path if that matters
+    files = {}
+    for path, first, last in cited:
+        key = path.replace(chr(92), "/")
+        if key not in files:
+            files[key] = (_read_lines(target_root, key), [])
+        lines, ranges = files[key]
+        if lines is None:
+            continue
+        # the checks already report a line past the end: clip the citation to the file, or skip it if none of it is there
+        first, last = max(first, 1), min(last, len(lines))
+        if first <= last:
+            ranges.append((max(1, first - radius), min(len(lines), last + radius)))
+    blocks = []
+    for path, (lines, ranges) in files.items():
+        for first, last in _merged(ranges):
+            numbered = ["%5d| %s" % (n, _printable(lines[n - 1])) for n in range(first, last + 1)]
+            blocks.append("\n".join(["### %s:%d-%d" % (path, first, last)] + numbered))
+    return "\n\n".join(blocks)
+
+
+def _window_section(finding, target_root, radius):
+    """Return the `## <id>` header followed by the finding's windows."""
+    fid = finding.get("id") if isinstance(finding.get("id"), str) else "<missing id>"
+    text = windows_for_finding(finding, target_root, radius)
+    return "## %s\n%s" % (fid, text) if text else "## %s" % fid
+
+
+def _parse_args(argv):
+    """Return (findings_path, target_root, radius or None); ValueError on bad usage."""
+    if len(argv) < 3:
+        raise ValueError("missing arguments")
+    flags = argv[3:]
+    if not flags:
+        return argv[1], argv[2], None
+    if flags[0] != "--windows" or len(flags) > 2:
+        raise ValueError("unknown arguments")
+    if len(flags) == 1:
+        return argv[1], argv[2], DEFAULT_RADIUS
+    if not (flags[1].isascii() and flags[1].isdigit()):
+        raise ValueError("radius must be a non-negative integer")
+    return argv[1], argv[2], int(flags[1])
+
+
+def main(argv):
+    try:
+        findings_path, target_root, radius = _parse_args(argv)
+    except ValueError:
+        print(USAGE, file=sys.stderr)
+        return 2
+    # a narrow stdout (cp1252 on a Windows pipe) cannot carry arbitrary ids, paths or source text
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    try:
+        with open(findings_path, encoding="utf-8") as fh:
+            doc = json.load(fh)
+    except (OSError, ValueError, RecursionError) as exc:
+        print("error: %s" % exc, file=sys.stderr)
+        return 2
+
+    if not isinstance(doc, dict) or not isinstance(doc.get("findings"), list):
+        print("error: %s has no findings[] array" % findings_path, file=sys.stderr)
+        return 2
+    findings = doc["findings"]
+
+    problems = []
+    sections = []
+    try:
+        for finding in findings:
+            if not isinstance(finding, dict):
+                problems.append("<unknown>: finding entry is not an object")
+                continue
+            check_finding(finding, target_root, problems)
+            if radius is not None:
+                sections.append(_window_section(finding, target_root, radius))
+    except OSError as exc:
+        print("error: %s" % exc, file=sys.stderr)
+        return 2
+
+    if problems:
+        for line in problems:
+            print(line)
+        print("\n%d violation(s)" % len(problems))
+        status = 1
+    else:
+        print("OK: %d finding(s) checked against source under %s" % (len(findings), target_root))
+        status = 0
+    if sections:
+        print("\n" + "\n\n".join(sections))
+    return status
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

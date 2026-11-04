@@ -40,9 +40,10 @@ scope for this run; file the finding there instead of here so the same defect is
 A hardcoded value that functions as cryptographic key material — a signing key, an encryption
 key, an HMAC secret, a TLS/JWT private-key PEM block — is `crypto.md`'s finding; keep this
 checklist to hardcoded secrets that aren't doing cryptographic work (a database password, a
-third-party API key, a bearer token). An open redirect and a permissive CORS policy are both
-`client-side.md`'s findings — that lens carries the detection pattern and the false-positive gate
-for each. If the other lens genuinely isn't running on this scan, file the finding here instead of
+third-party API key, a bearer token). A client-side open redirect (`location.href`,
+`location.assign`, `window.open`) and a permissive CORS policy are `client-side.md`'s findings —
+that lens carries the detection pattern and the false-positive gate for each. A server-side
+redirect that sets a `Location` header from a request parameter stays in this checklist. If the other lens genuinely isn't running on this scan, file the finding here instead of
 dropping it — the goal is one citation per defect, not zero.
 
 Where to look first (non-exhaustive — reason beyond this list):
@@ -100,8 +101,8 @@ Where to look first (non-exhaustive — reason beyond this list):
   preference or analytics cookies the gate exists to filter out.
 - CORS and open redirects: `Access-Control-Allow-Origin: *` or a reflected `Origin`, and an
   unvalidated `redirect`/`return`/`next`/`url`/`goto`/`continue` param feeding a `Location` header
-  or `location.href`/`window.location`. Grep for both here, but file what you find under
-  `client-side.md` per the lens boundary above.
+  or `location.href`/`window.location`. Grep for both here; file CORS and client-side redirects
+  under `client-side.md` per the lens boundary above, and keep server-side `Location` redirects here.
 - Plaintext HTTP for anything sensitive: `http://` (not `https://`) as a login-form action, an API
   base URL, a webhook target, or anywhere else that will carry a credential, session token, or PII
   — not `http://` in a comment, a link to public docs, or an XML namespace/schema URI (`xmlns`,

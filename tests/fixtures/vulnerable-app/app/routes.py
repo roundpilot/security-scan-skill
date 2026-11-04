@@ -1,7 +1,7 @@
 """Search and account-lookup routes for the vulnerable-app fixture."""
 import sqlite3
 
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, jsonify, redirect, request
 
 from .config import ACME_PAYMENTS_API_KEY, DATABASE_PATH
 
@@ -59,3 +59,13 @@ def get_account():
         return jsonify({"error": "not found"}), 404
 
     return jsonify(_row_to_dict(row))
+
+
+@bp.route("/go")
+def go():
+    """Post-login redirect, e.g. /go?next=/account.
+
+    Meant to send users back to a page on this site, but follows any
+    `next` value it is given, including an absolute URL on another host.
+    """
+    return redirect(request.args.get("next", "/"))  # nosemgrep -- planted defect, see tests/fixtures/vulnerable-app/README.md

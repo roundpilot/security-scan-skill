@@ -10,10 +10,11 @@ judgment call (the schema's enum inevitably has boundary cases where two
 buckets both plausibly fit), and a hash input that a later run can
 legitimately relabel makes the id unstable: the same unchanged defect would
 then be reported simultaneously as a "new" finding under the new label and
-as "apparently fixed" under the old one. `path`, `cwe`, and `sink_symbol`
-are objective facts about the code, not judgment calls, so the id stays
-stable across relabeling. `vuln_class` remains in the schema as a display
-and grouping field -- a debatable bucket there is merely cosmetic.
+as "apparently fixed" under the old one. `path` and `sink_symbol` are facts
+about the code; the CWE choice can vary for one defect, and cross-run.md
+s5 pins it to the known-confirmed record's, so the id stays stable across
+relabeling. Limit: the pin needs an equal vuln_class and sink_ref, else a new cwe mints a new id.
+`vuln_class` remains in the schema as a display and grouping field.
 
 Usage:
     finding_id.py <path> <cwe|-> <sink_symbol>

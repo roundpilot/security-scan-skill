@@ -1,13 +1,24 @@
-# Stage prompts — s4 deep-dive brief, s6 verifier brief, finding schema
+# Stage prompts — s4 deep-dive brief, s6 verifier brief, s10 fact-verifier brief, finding schema
 
 *Modified from [visa/visa-vulnerability-agentic-harness](https://github.com/visa/visa-vulnerability-agentic-harness) (Apache License 2.0, Copyright 2026 Visa, Inc.). See NOTICE for details.*
 
 Every `skills/security-scan/...`-rooted path below (e.g. `skills/security-scan/assets/finding_id.py`) resolves from wherever the skill is installed, such as `~/.claude/skills/security-scan/...` — not from this literal repo layout.
 
-Read this whole file before running s4 or s6, and pass the relevant sections verbatim into any
-`Agent` calls you spawn for those stages — they're the accumulated false-positive-suppression
-logic of the whole methodology. Paraphrasing them tends to quietly drop the precision they exist
-to add.
+Read this whole file before running s4, s6 or s10. Point each `Agent` you spawn for s4, s6 or s10 at
+its section by path, telling it to read that section in full before anything else and apply it
+verbatim, never paraphrased, and to reply `BRIEF NOT READ` and stop if it cannot read a section,
+lens or hints path it was pointed at (any other failed Read is evidence for its task, not a reason
+to stop) — the sections are the accumulated false-positive-suppression logic of the whole
+methodology. Paraphrasing them tends to quietly drop the precision they exist to add. Every
+dispatch includes the absolute target root, and repo-relative paths in the records resolve
+against it.
+
+The orchestrator fixes the path and re-dispatches once. After a second `BRIEF NOT READ`: an
+**s4** chunk or sweep is recorded in `coverage` as not examined (a chunk is left out of
+`chunks_completed`, a sweep's lens moves from `lenses_run` to `lenses_skipped`); an **s6**
+candidate is verified inline, which s6 allows; an **s10** dispatch stops the scan before s11
+and is reported to the user, because s10 never runs inline and the s10 stage as a whole is never skipped. Nothing is
+rendered from a document with unchecked findings.
 
 ---
 
@@ -47,7 +58,8 @@ Cross-cutting (applies to docs/config/non-code files in scope too):
 
 **A. No real attacker**
 - Code that is unreachable in production: tests, fixtures, samples, dead branches, build/tooling
-  scripts run only on a developer's own workstation.
+  scripts run only on a developer's own workstation. Exception: a hardcoded credential or secret
+  committed under a test or fixture path is in scope (s5 keeps it).
 - Inputs that can only be set by someone who already has shell or deploy access to the same host
   (local argv, local env). Exception: if the value crosses a boundary — CI/CD job parameters,
   scheduler args, shared config in a repo or mount that a different team or service can write —
@@ -151,10 +163,29 @@ exploit_scenario:  max 5 sentences — the specific input the attacker sends and
 preconditions:     list of conditions that must hold
 recommendation:    the security property that must hold + the specific location in this code and
                    what to change
-code_snippet:      the vulnerable lines
+code_snippet:      the vulnerable lines; replace a credential value with `[REDACTED]`, here and
+                   in every other field, in one of two forms: the whole contents of the quoted
+                   literal holding it (`URL = "[REDACTED]"` for a URL with a password in it,
+                   never `"Bearer [REDACTED]"`), one marker per literal; or, for an unquoted
+                   value, the rest of the line after an `=` or `:` outside any quoted literal,
+                   standing for a single token (`KEY=[REDACTED]`, `token: [REDACTED]`). A value
+                   that fits neither form is cited by a line that names it without the value. A
+                   credential spanning several lines (a PEM block) is cited by its opening line
+                   only, with line_start = line_end there
 source_ref:        file:line where untrusted input enters (same as sink_ref for context-free bugs
                    like hardcoded secrets)
-sink_ref:          file:line where that input is used unsafely
+sink_ref:          file:line where that input is used unsafely: the call that performs the
+                   dangerous operation (runs the query, opens the file, runs the command,
+                   writes the response), its first line if it spans several; never the line
+                   that only builds the value. A single-site finding with no data flow (a
+                   hardcoded secret, a weak algorithm or cipher choice, a config entry) uses
+                   the line that defines or makes that choice
+sink_symbol:       the enclosing function/method name at sink_ref, or the sink API name (e.g. Files.write) when there is no enclosing function
+                   — innermost named function or method, bare name (no class qualifier, no
+                   parameter list; a lambda or anonymous function takes the nearest named one);
+                   outside any function, the sink API as written at the call site with its receiver
+                   (Files.write, os.system); for a constant or config entry that is not a call, the
+                   assigned name. Same finding, same symbol, every run.
 intended_behavior: what the code is *supposed* to do (from its docstring, naming, or surrounding
                    context) — the baseline the bug deviates from
 root_cause:        the defect itself, in one sentence — distinct from `description`'s full
@@ -170,10 +201,12 @@ confidence:        object {score, reason} — score: 0.0-1.0 how confident you a
 
 ## s6 adversarial-verifier brief
 
-Give each verifying agent exactly one finding and this framing: "You are the second-opinion
+Give each verifying agent one finding — or the same-function siblings s5 grouped, at most five findings per agent (split a larger group), each to be verified on its own with one verdict per id — and this framing: "You are the second-opinion
 reviewer. A prior pass produced the finding below; assume it is WRONG until you have personally
 confirmed it in the source. Your only output that matters is a TRUE_POSITIVE / FALSE_POSITIVE
 verdict plus a CVSS vector. Use Read/Grep yourself — do not reason from the snippet alone."
+
+For a sibling group: verify each sibling on its own; a sanitiser or guard on one path clears only that sibling; return one verdict per id.
 
 **Workflow:**
 - **A.** Open the cited file at the cited line. Establish what the code really does (the original
@@ -189,7 +222,8 @@ verdict plus a CVSS vector. Use Read/Grep yourself — do not reason from the sn
   the one you happened to read? Can edge-case input (encoding tricks, nulls, oversized values) slip
   past it?
 
-Apply the same exclusion rules (A–E, above) during verification too.
+Apply the same exclusion rules A–E during verification too: read them under **Exclusion rules**
+in the s4 brief above before you start.
 
 **Decision rule:**
 - `TRUE_POSITIVE` — only when (B) reached an external/lower-privileged entry point AND (C)/(D)
@@ -218,26 +252,38 @@ VERDICT: TRUE_POSITIVE|FALSE_POSITIVE (confidence: N/10) — brief reason
 CVSS: CVSS:3.1/AV:_/AC:_/PR:_/UI:_/S:_/C:_/I:_/A:_
 ```
 
+The reason never quotes a credential value; write `[REDACTED]`.
+
+For a sibling group, write those two lines once per id, each preceded by `ID: <id>`. Every id sent
+needs exactly one block of its own; the orchestrator re-dispatches, alone, any id whose block is
+missing, repeated or shared.
+
 Only findings that come back `TRUE_POSITIVE` at meaningful confidence (treat anything under ~7/10
-as too weak to report) continue to s7/s8.
+as too weak to report) continue to s7/s8; a weaker `TRUE_POSITIVE` moves to `rejected[]` as
+`LOW_CONFIDENCE`, `rejected_at_stage: "s6"`.
 
 ---
 
 ## s10 fact-verifier brief
 
-Give each agent exactly one finding's JSON object and this framing: "You are an
+Give each agent one finding's JSON object — or every finding citing the same file, at most five findings per agent (split a larger group), each to be verified on its own with one verdict block per id — and this framing: "You are an
 independent verifier. You did NOT write this finding. Your job is to read the
 actual source and check whether every factual claim in it is correct. You are not
 being asked whether the bug is exploitable — a prior stage already argued that.
 You are being asked whether the finding describes code that actually exists."
 
+Prefix each record with `ID: <id>`.
+
 Check, in order:
 
-1. Every cited file exists at that path — `file`, `source_ref`, and `sink_ref`
-   alike.
+1. Every cited file exists at that path — `file`, `source_ref`, `sink_ref`, and
+   every `also_seen_at` path alike.
 2. Every cited line number matches the described code — `line_start`,
-   `line_end`, and the line numbers inside `source_ref` and `sink_ref` alike.
-3. The enclosing scope or function name at `sink_ref` is correct.
+   `line_end`, and the line numbers inside `source_ref`, `sink_ref`, and every
+   `also_seen_at` entry alike.
+3. `sink_symbol` is right for `sink_ref`: the innermost named function or method enclosing it;
+   outside any function, the sink API with its receiver; for a non-call constant or config
+   entry, the assigned name.
 4. `description` accurately reflects what the code does.
 5. The `root_cause` defect actually exists at the cited location.
 6. The exploit entry point that `exploit_scenario` claims — the route, CLI
@@ -251,7 +297,11 @@ Check, in order:
    evidence — do not leave a high score on a claim you could not fully trace.
 10. `code_snippet` matches the actual source at the cited lines — not a
     paraphrase, not reformatted, not reconstructed from a different version of
-    the file.
+    the file. A `[REDACTED]` credential value is not a mismatch when it fills the
+    whole contents of a quoted literal, or the rest of the line after an `=` or `:`
+    outside any quoted literal, standing for a single token; any other redaction
+    is a mismatch, and a value that fits neither form is cited by a line that
+    names it without the value.
 11. Concrete specifics asserted in `exploit_scenario` — named columns, routes,
     parameters, files — actually exist; a plausible-sounding detail you did not
     confirm is a fabrication, not color.
@@ -262,9 +312,17 @@ End your reply with exactly one of:
     CORRECTED: <field>: <what was wrong> -> <what it should be>
     REJECTED: <reason>
 
-Emit one `CORRECTED:` line per wrong field.
+Emit one `CORRECTED:` line per wrong field. `REJECTED:` and `CORRECTED:` text never quotes a
+credential value; write `[REDACTED]`.
+
+For a group, write one block per id: `ID: <id>`, then exactly one of the three outcomes above; a `CORRECTED:` line belongs to the block it sits in.
+
+If the dispatch supplied mechanical pre-check results and source windows, read the windows first and widen only when a check requires it; the pre-check's pass/fail for checks 1 and 10 is evidence, not a verdict — confirm it against the window.
 
 **Applying the verdict:**
+
+For a group, every id sent needs exactly one block of its own; re-dispatch, alone, any id whose
+block is missing, repeated or shared, and apply nothing for it until its own block arrives.
 
 On every finding it processes and does not move to `rejected[]` — that is, on
 both `VERIFIED` and `CORRECTED` — append `"s10"` to the finding's
@@ -277,19 +335,31 @@ stage ever looked at the finding, so it is never skipped.
   "s10"}` entry to the finding's `verification.corrections[]` array (`was` and `now`
   hold that field's value before and after the fix), overwrite the field itself
   with the corrected value, and append `"s10"` to `verification.verified_by` as
-  above. The finding stays in `findings[]`. If any `CORRECTED:` line changed
-  `file`, `cwe`, or the enclosing symbol at `sink_ref` — the three inputs the
+  above. The finding stays in `findings[]`. A correction never writes a credential
+  value back into a field (`was`/`now` included); keep `[REDACTED]`.
+  A corrected `sink_symbol` uses the form
+  `skills/security-scan/references/findings-schema.md`, Deriving `id`, defines. If
+  any `CORRECTED:` line changed `file`, `cwe`, or `sink_symbol` — the three inputs the
   finding's `id` is derived from, see
   `skills/security-scan/references/findings-schema.md` — recompute `id` by
   running `skills/security-scan/assets/finding_id.py` with the corrected values
-  and overwrite the finding's `id` with the result. A `CORRECTED:` line that
+  and overwrite the finding's `id` with the result (an id already held takes
+  a suffix per that file's collision rule). A `CORRECTED:` line that
   changes only `vuln_class` does not change `id` — `vuln_class` is a
   display/grouping field, deliberately not one of the three id inputs. Never
   compute the hash by hand: a wrong-but-plausible-looking id fails silently
   instead of loudly. A changed `id` here is the correct outcome, not a defect —
   the old id was derived from a file, CWE, or enclosing symbol that has just
   been shown to be wrong, so the id must move with the correction or cross-run
-  `carried`/`regressed` matching silently breaks.
+  `carried`/`regressed` matching silently breaks. After a recompute, set `status`
+  and `first_seen_run` for the new id as s5 would (`cross-run.md` §`s5`, case 2's
+  history rules; an id that is not known-confirmed is `new` with this run's `n`),
+  and recompute `run.apparently_fixed` (`cross-run.md` §`s11`). A `CORRECTED:` to
+  `file`, `sink_ref`, `cwe` or `sink_symbol` on a record restored whole
+  this run voids the restore: apply its s10 corrections (id recompute included),
+  then send the corrected record to a fresh s6; it inherits nothing (`cross-run.md`
+  §`s5`, case 2), and a `FALSE_POSITIVE` there moves it to `rejected[]` with
+  `rejected_at_stage: "s6"`.
 - `REJECTED` — move the finding out of `findings[]` and into `rejected[]` with
   `rejected_at_stage: "s10"`, `reason` set to the agent's `<reason>` text,
   `duplicate_of` set to `null` (s10 never assigns `reason_code: DUPLICATE_OF`,

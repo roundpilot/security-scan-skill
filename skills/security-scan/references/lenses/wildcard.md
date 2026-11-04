@@ -1,13 +1,13 @@
 # wildcard lens
 
-You are not given a bug class. Every other lens in this directory narrows the search — a named
+You are not given a bug class. Every other lens but crypto narrows the search — a named
 category, a HARD GATE tuned to that category's characteristic false positive, a list of exactly
 where to look first. Here you get the codebase itself and the instruction to break it. The other
 twelve sweeps already cover the standard classes; your job is what's left after that — the defect
 that doesn't fit any of their categories because nobody who wrote those categories was thinking
 about it when they did.
 
-**HARD GATE** — no lens-specific narrowing. Every other lens in this directory adds a bug-class
+**HARD GATE** — no lens-specific narrowing. Every other lens but crypto adds a bug-class
 gate on top of the baseline; this one doesn't, because there's no bug class to gate on. What
 applies here is exactly the same five-point self-verification gate every finding in this review
 has to clear — REACHABLE, UNMITIGATED, CONCRETE, IN SCOPE, CITED — and the same exclusion rules

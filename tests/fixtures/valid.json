@@ -1,5 +1,5 @@
 {
-  "schema_version": "1.0",
+  "schema_version": "1.1",
   "run": {
     "id": "demo-a1b2c3d4-run-1",
     "n": 1,
@@ -11,11 +11,12 @@
     "file_count": 42,
     "tech_stack": ["python", "flask"],
     "mode": "additive",
-    "prior_runs": []
+    "prior_runs": [],
+    "apparently_fixed": []
   },
   "findings": [
     {
-      "id": "0123456789abcdef",
+      "id": "6a05a67fa6d67cab",
       "title": "Unauthenticated SQL injection in user lookup",
       "vuln_class": "injection",
       "cwe": "CWE-89",
@@ -23,6 +24,7 @@
       "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",
       "confidence": {"score": 0.9, "reason": "Traced request param to raw cursor.execute with no intervening validation."},
       "file": "app/routes.py",
+      "cited_file_hashes": [{"path": "app/routes.py", "sha256": "f67826701212aab477be0634a23fdcd7ffdfe748b8ce35eb27b8f690d334c732"}],
       "line_start": 40,
       "line_end": 42,
       "source_ref": "app/routes.py:38",
@@ -40,7 +42,8 @@
       "threat_ids": ["T1"],
       "verification": {"verdict": "TRUE_POSITIVE", "verified_by": ["s6", "s10"], "corrections": []},
       "first_seen_run": 1,
-      "status": "new"
+      "status": "new",
+      "sink_symbol": "get_user"
     }
   ],
   "rejected": [
@@ -60,7 +63,7 @@
     {
       "id": "aaaabbbbccccdddd",
       "title": "Unauth SQLi to full table read",
-      "steps": ["0123456789abcdef"],
+      "steps": ["6a05a67fa6d67cab"],
       "severity": "high",
       "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",
       "blocking_controls": [],
@@ -84,6 +87,6 @@
     "files_in_scope": 42,
     "files_examined": 42,
     "truncation_notes": [],
-    "stage_counts": {"raw": 2, "filtered": 1, "verified": 1, "deduped": 1}
+    "stage_counts": {"raw": 2, "filtered": 1, "verified": 1, "deduped": 1, "s10_skipped_unchanged": 0}
   }
 }

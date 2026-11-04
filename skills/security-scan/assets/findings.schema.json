@@ -1,5 +1,5 @@
 {
-  "x-known-versions": ["1.0"],
+  "x-known-versions": ["1.1"],
   "type": "object",
   "additionalProperties": false,
   "required": ["schema_version", "run", "findings", "rejected", "chains", "positive_controls", "coverage"],
@@ -8,7 +8,7 @@
     "run": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "n", "target_path", "repo_slug", "commit", "dirty", "date", "file_count", "tech_stack", "mode", "prior_runs"],
+      "required": ["id", "n", "target_path", "repo_slug", "commit", "dirty", "date", "file_count", "tech_stack", "mode", "prior_runs", "apparently_fixed"],
       "properties": {
         "id": {"type": "string"},
         "n": {"type": "integer", "minimum": 1},
@@ -32,7 +32,8 @@
               "findings_count": {"type": "integer", "minimum": 0}
             }
           }
-        }
+        },
+        "apparently_fixed": {"type": "array", "items": {"type": "string", "pattern": "^[0-9a-f]{16}(-[0-9]+)?$"}}
       }
     },
     "findings": {
@@ -42,10 +43,10 @@
         "additionalProperties": false,
         "required": [
           "id", "title", "vuln_class", "cwe", "severity", "cvss_vector", "confidence",
-          "file", "line_start", "line_end", "source_ref", "sink_ref", "intended_behavior",
+          "file", "cited_file_hashes", "line_start", "line_end", "source_ref", "sink_ref", "intended_behavior",
           "root_cause", "description", "impact", "exploit_scenario", "preconditions",
           "recommendation", "code_snippet", "also_seen_at", "lens", "threat_ids",
-          "verification", "first_seen_run", "status"
+          "verification", "first_seen_run", "status", "sink_symbol"
         ],
         "properties": {
           "id": {"type": "string", "pattern": "^[0-9a-f]{16}(-[0-9]+)?$"},
@@ -102,6 +103,18 @@
             }
           },
           "file": {"type": "string"},
+          "cited_file_hashes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["path", "sha256"],
+              "properties": {
+                "path": {"type": "string"},
+                "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+              }
+            }
+          },
           "line_start": {"type": "integer", "minimum": 1},
           "line_end": {"type": "integer", "minimum": 1},
           "source_ref": {"type": "string", "pattern": "^[^:]+:[0-9]+$"},
@@ -141,7 +154,8 @@
             }
           },
           "first_seen_run": {"type": "integer", "minimum": 1},
-          "status": {"type": "string", "enum": ["new", "carried", "regressed"]}
+          "status": {"type": "string", "enum": ["new", "carried", "regressed"]},
+          "sink_symbol": {"type": "string", "minLength": 1}
         }
       }
     },
@@ -240,12 +254,13 @@
         "stage_counts": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["raw", "filtered", "verified", "deduped"],
+          "required": ["raw", "filtered", "verified", "deduped", "s10_skipped_unchanged"],
           "properties": {
             "raw": {"type": "integer", "minimum": 0},
             "filtered": {"type": "integer", "minimum": 0},
             "verified": {"type": "integer", "minimum": 0},
-            "deduped": {"type": "integer", "minimum": 0}
+            "deduped": {"type": "integer", "minimum": 0},
+            "s10_skipped_unchanged": {"type": "integer", "minimum": 0}
           }
         }
       }

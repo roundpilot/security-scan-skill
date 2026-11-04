@@ -7,14 +7,16 @@ Every `skills/security-scan/...`-rooted path below (e.g. `skills/security-scan/a
 The pipeline runs against the same repository repeatedly over time, and each run should build
 on the last one rather than repeat it: skip what an earlier run already confirmed, spend effort
 where earlier runs didn't look, and settle findings earlier runs disagreed about. This document
-is what `s0`, `s3`, `s5`, and `s11` read to make that work — `s0` resolves run context and loads
-history at the very start of a scan, `s3` uses history to rank and target chunks, `s5` uses it to
-decide what to carry forward instead of re-verifying, and `s11` uses it to render the "Since last
-run" section and to persist this run's own memory for the next one.
+is what `s0`, `s3`, `s5`, `s10`, and `s11` read to make that work — `s0` resolves run context and
+loads history at the very start of a scan, `s3` uses history to rank and target chunks, `s5` uses
+it to decide what to carry forward instead of re-verifying, the end of `s10` uses it to fill
+`run.apparently_fixed`, and `s11` renders that list in the "Since last run" section and persists
+this run's own memory for the next one.
 
 It assumes `findings-schema.md`'s treatment of the `findings.json` contract — this file only
 restates the parts of that contract cross-run memory specifically depends on (`run.mode`,
-`run.prior_runs`, `findings[].verification.verdict`, `rejected[].reason_code`, `coverage`), and
+`run.prior_runs`, `run.apparently_fixed`, `findings[].verification.verdict`,
+`findings[].cited_file_hashes`, `rejected[].reason_code`, `coverage`), and
 adds the machine-state layer that lives outside `findings.json` entirely: `runs.json` and the
 per-run `findings.json` snapshots it indexes.
 
@@ -25,7 +27,7 @@ they are today, inside the target repository. Machine state that the pipeline re
 later run lives user-level, outside the target repository entirely:
 
 ```
-<target-repo>/security-scan/                 <- unchanged: MD, HTML, PoC
+<target-repo>/security-scan/                 <- unchanged: MD, HTML, PoC, findings.json
 ~/.claude/security-scan/<repo-slug>/
     runs.json
     run-1/findings.json
@@ -40,7 +42,8 @@ index across all of them for this one repository.
 
 `s0` reads this tree at the start of every run. `s11` writes to it at the end of every run: it
 copies this run's finished `findings.json` into a new `run-N/` directory and appends this run's
-summary to `runs.json`. Nothing in between touches it.
+summary to `runs.json`. Nothing in between writes to it; `s5` reads a prior `findings.json` for the
+hash comparison below.
 
 ## Deriving `repo-slug`
 
@@ -59,10 +62,19 @@ non-alphanumeric character becomes exactly one `-` (no collapsing of runs of the
 `My Cool App!` lowercases to `my cool app!`, and replacing each of its three non-alphanumeric
 characters (two spaces, one `!`) one for one gives `my-cool-app-`.
 
-The hash half is not something to reason about by hand — compute it:
+The hash input is one canonical form of the target path, and `run.target_path` stores the same
+string: the resolved absolute path with forward slashes and no trailing slash, on Windows in the
+drive-letter form (`C:/...`, never `/c/...`) with the on-disk case, whatever shell ran it or case
+the user typed. Produce it with:
 
 ```bash
-python -c "import hashlib,sys;print(hashlib.sha256(sys.argv[1].encode()).hexdigest()[:8])" "<abs-target-path>"
+python -c "import os,sys;print(os.path.realpath(sys.argv[1]).replace(chr(92),'/'))" "<target-path>"
+```
+
+The hash half is not something to reason about by hand — compute it from that string:
+
+```bash
+python -c "import hashlib,sys;print(hashlib.sha256(sys.argv[1].encode()).hexdigest()[:8])" "<run.target_path>"
 ```
 
 Worked example, run for real against `C:/dev/demo`:
@@ -82,7 +94,7 @@ One `runs.json` per `repo-slug`, holding the full run history for that repositor
 
 ```json
 {
-  "schema_version": "1.0",
+  "schema_version": "1.1",
   "target_path": "...",
   "runs": [
     {
@@ -113,13 +125,18 @@ validated.
 
 ## What `s0` derives from run history
 
+Before `s1`, `s0` records `run.commit` (`git rev-parse HEAD`, null outside git) and `run.dirty`
+(true when `git status --porcelain` lists anything outside `<target-repo>/security-scan/`,
+untracked files included, and true outside git, since unknown counts as changed, so no `s10`
+skip happens there); `s5` compares them with the prior run's.
+
 `s0` loads every prior `run-N/findings.json` under this target's memory directory and derives
 three sets of finding ids. All three are scoped to *finding* ids only — chain continuity is a
 separate, simpler mechanism, covered below.
 
 | Set | Derivation | Consumed by |
 |---|---|---|
-| known-confirmed | ids with `verification.verdict == TRUE_POSITIVE` in `findings[]` of any prior run | `s3` (don't re-hunt), `s5` (carry forward), `s11` (new / carried / apparently-fixed) |
+| known-confirmed | ids with `verification.verdict == TRUE_POSITIVE` in `findings[]` of any prior run | `s3` (don't re-hunt), `s5` (carry forward), end of `s10` (`run.apparently_fixed`) |
 | coverage gaps | union, across prior runs, of `coverage.lenses_skipped` entries and any lens in the skill's roster that never appears in a prior `coverage.lenses_run`, plus any prior run where `coverage.chunks_planned` exceeded `coverage.chunks_completed` | `s3` (weight chunk ranking toward these) |
 | contested | ids that are `TRUE_POSITIVE` in `findings[]` of some prior run **and** appear in `rejected[]` of some prior run — same run or different run, either order, doesn't matter | `s3` (add a chunk to resolve each one definitively) |
 
@@ -182,42 +199,126 @@ mistaken for a bug when it keeps recurring.
 "Carry forward" does not mean `s5` injects a historical record into this run's `findings[]`
 without anything happening this run — `s4` still has to produce a matching candidate first, from
 whatever chunk actually covers that code (a chunk targeted at it, or an unrelated chunk that
-happens to pass over the same file). What carry-forward skips is the full `s6`
-adversarial-verification pass for that candidate: because the id already carries a trusted
-verdict from a prior run, `s5` stamps it `status: carried`, restores its original
-`first_seen_run`, and lets it through without spinning up a fresh adversarial agent.
+happens to pass over the same file). What carry-forward can skip is the full `s6`
+adversarial-verification pass for that candidate, and only when the prior verdict provably
+describes this same sink in unchanged files (the first case below); every other known-confirmed
+candidate inherits history, never a verdict.
+
+`assets/file_hash.py` decides that. Every finding in a schema 1.1 `findings.json` carries
+`cited_file_hashes` (see `findings-schema.md`). `s5` runs:
+
+```bash
+python skills/security-scan/assets/file_hash.py --compare <prior findings.json> <target>
+```
+
+`<prior findings.json>` is the highest-numbered `run-N/findings.json` under this target's memory
+directory; `<target>` is the repository root. Stdout is one finding id per line: every finding in
+that document that is not provably unchanged. A finding counts as changed when it has no
+`cited_file_hashes`, when any entry is malformed or its hash differs from the file's current hash
+(or the file is gone), or when a file it cites — `file`, `source_ref`, `sink_ref` or
+`also_seen_at` — has no entry. On Windows each line ends in CRLF: strip the CR before matching
+ids.
+
+Check the exit status of `--compare` before reading its stdout. Exit 0 with empty stdout means
+nothing changed. Any non-zero exit means the comparison failed (it exits 2, with empty stdout, on
+an unreadable or invalid prior document or a missing `<target>`): treat every carried finding as
+changed, which is the second case below. Empty stdout after a failure is not "not listed".
+`--compare` is the only comparison. Never compare files, line numbers, or hashes by eye. If it
+lists every finding in the prior document, check that `<target>` is the absolute repository root
+and re-run once.
+
+Every `s5` report, candidate or `DUPLICATE_OF` rejection, whose `file`, `sink_symbol`, `sink_ref`
+and `vuln_class` equal a known-confirmed record's but whose `cwe` differs takes that record's
+`cwe` and re-derives its id with `finding_id.py` (with the s5 suffix ordering,
+`findings-schema.md`, Deriving `id`). Do this before the swap check below.
+
+Run `finding_id.py` on each `DUPLICATE_OF` rejection made this run. If a rejection's own
+unsuffixed hash equals an id in `<prior findings.json>`'s `findings[]` with its collision suffix
+(`-2`, `-3`, ...) stripped, and that prior record's `sink_ref` equals the rejection's, and the
+survivor it duplicates does not match that record in both id and `sink_ref`, swap them before applying the cases: the swapped-in report takes its own hash (with
+the s5 suffix ordering, `findings-schema.md`, Deriving `id`), and the demoted report is numbered
+at s9 as an s5 rejection.
+
+A known-confirmed candidate takes exactly one of three cases. An id names a function, not a sink,
+so only an identical `sink_ref` in unchanged files proves the prior verdict is about this sink; a
+differing `sink_ref` costs a fresh verification, never a wrong verdict. This changes v1.0 on
+purpose: there a carried finding in a changed file kept its old verdict; now it gets a fresh `s6`.
+
+1. **Same sink, unchanged.** The candidate is not contested; its id is in that document's
+   `findings[]`; that record's `sink_ref` equals the candidate's `sink_ref` exactly; `--compare` does **not** list
+   the id; and the record's `verification.verified_by` contains `"s10"` or
+   `"s10-skipped-unchanged"`. Restore the entire prior record — every field, with `status` set to
+   `carried` — and nothing more, except that before it enters `findings[]` every credential
+   value in it becomes `[REDACTED]` (`code_snippet`, `verification.corrections[].was` and
+   `.now`, and any prose field that quotes one), so a record from a run made before the
+   redaction rule stops leaking on its next carry-forward. `s6` is skipped. `s10` skips it,
+   subject to the snippet pre-check, only when the target is also unchanged as a whole: the prior run's `run.commit`
+   equals this run's and both runs have `dirty: false` (`findings-schema.md`). Otherwise (no
+   commit, a different one, or a dirty tree) the record is still restored whole and skips `s6`, as
+   v1.0 did, but is not in the skip set and goes to `s10`: reachability and preconditions can
+   change in files a finding does not cite (middleware, route registration), and `s10` is what
+   re-checks them. The mechanical snippet check, `assets/check_snippets_match_source.py`, still runs on
+   a restored record: a violation line (`<id>: <field>: ...`) that names a skipped finding removes
+   it from the skip set, and `s10` examines it like any other finding. Strip the CR from every
+   line of its output: violation lines `<id>: <field>: <message>`, a blank line and
+   `N violation(s)`, or for a pass the single line
+   `OK: N finding(s) checked against source under <target>`; then, after a blank line, the
+   `--windows` section, a `## <id>` block of `### <path>:<start>-<end>` windows for **every**
+   finding. Key pass/fail on the violation lines only. Proceed only on exit 0 (no violations) or 1
+   (violations listed); any other exit (2) means nothing was checked, so fix the invocation and
+   re-run it **once** before writing any pre-check line or finalising the skip set. If every
+   finding has a `file:` violation line saying its file does not exist under target root, the
+   `<target>` argument is wrong:
+   fix it and re-run (this counts as the one re-run). If the re-run also exits other than 0 or 1,
+   empty the skip set and dispatch every finding to `s10` without pre-check lines or windows, as a
+   failed `--compare` treats every carried finding as changed; a second failure is never retried,
+   whatever its `error:` line names. Empty output after a failure is never a pass. The skip set
+   holds only records this run restored whole in an unchanged tree; a restored record that `s7`
+   gave an `also_seen_at` entry is not in it. After that check, `s10` appends
+   `"s10-skipped-unchanged"` to `verification.verified_by` (once, if absent) on each finding it
+   finally skips and on no other, because the mark asserts a fact only `s10` knows.
+2. **Anything else** that is not contested: `--compare` lists the id (or failed), the prior run
+   has no `cited_file_hashes` (it predates schema 1.1), the `sink_ref`s differ, the prior record's
+   `verified_by` has neither `"s10"` nor `"s10-skipped-unchanged"`, or the id is absent from that
+   document. **Nothing about the verdict is inherited**: `verification.verdict`, `cvss_vector`,
+   `verified_by` and `corrections` come only from this run's `s6` and `s10`, which it goes through
+   like a new finding. Only history is kept: `status` is `regressed` if the id is absent from that
+   document's `findings[]`, otherwise `carried`; `first_seen_run` is the prior record's (from the
+   latest prior run that confirmed the id).
+3. **Contested:** the carve-out below.
+
+A skipped finding keeps the verdict of the skill version that last verified it; a methodology
+change is a reason to scan in `fresh` mode.
 
 "Don't re-hunt known-confirmed" (`s3`, above) means don't dedicate a chunk whose sole purpose is
 re-proving something already proven — it does not make that location invisible. If no chunk
 covers it this run at all, `s4` produces nothing there, `s5` has nothing to stamp, and the id is
-simply absent from this run's `findings[]`. That absence is exactly what feeds `s11`'s
-apparently-fixed list below, and exactly why that list needs a caveat: absence is consistent with
-"genuinely fixed" and with "nobody looked this run," and only `coverage` can tell them apart.
+simply absent from this run's `findings[]`. That absence is exactly what feeds
+`run.apparently_fixed` (filled after `s10`, rendered by `s11`, below), and exactly why that list needs
+a caveat: absence is consistent with "genuinely fixed" and with "nobody looked this run," and only
+`coverage` can tell them apart.
 
 Per the precedence established above, a contested id is the carve-out: it is not carried forward
-with verification skipped, even though it qualifies as known-confirmed, because the entire point
+with `s6` or `s10` skipped, even though it qualifies as known-confirmed, because the entire point
 of `s3`'s dedicated resolving chunk is to earn an independently verified verdict this run — if
 `s5` carried the old verdict forward regardless, the resolving chunk would produce a fresh
 candidate that never actually gets re-verified, and "resolve definitively" would not be true.
 
-This document does not take a position on whether a `regressed` finding (see the `status`
-semantics in `findings-schema.md`) skips `s6` the way a `carried` one does. A regressed id has no
-unbroken carried record from the immediately preceding run to lean on — it was absent then and
-is back now — so treating it as a fresh `s4` candidate that earns its own `s6` verdict is the more
-conservative default, but that is this document's default, not a spec-stated rule.
-
 ### `s11` — "Since last run"
 
-Renders new / carried / apparently-fixed by comparing this run's finding ids against the
-known-confirmed set from history.
+Reports new / carried / regressed from each finding's `status`, and the apparently-fixed list from
+`run.apparently_fixed`. That field is filled after `s10`, immediately before the final
+validation, so `s10` rejections and id recomputes are reflected: every known-confirmed id (from
+`s0`) that is not in this run's `findings[]`. `s11` reads it from `findings.json` and never diffs
+ids itself.
 
 **A known-confirmed id absent from this run is not a claim that the bug is fixed.** The tool
 cannot make that claim — absence is equally consistent with "the run didn't look there," per the
-carry-forward mechanics above. Report it hedged — "no longer detected" or equivalent, never
-"fixed" — and always alongside the specific coverage facts that bear on it: whether the lens that
-would have found it appears in `coverage.lenses_skipped`, and whether any chunk was planned but
-not completed this run. An apparently-fixed list rendered without that cross-reference is not
-reporting a result, it's reporting a guess dressed as one.
+carry-forward mechanics above, and an id can also be absent because its sink is now reported under
+a different suffix. The report words it "No longer detected", never "fixed", and prints
+beside the list the coverage facts that bear on it: the chunks completed out of those planned, and
+the lenses skipped (exact text in `reporting.md`). An apparently-fixed list reported without that
+cross-reference is not reporting a result, it's reporting a guess dressed as one.
 
 ## Chain continuity
 
@@ -233,7 +334,7 @@ looks at "the entire surviving finding set together," unchanged in shape from be
 memory feature existed) to re-notice the link. This is exactly what carry-forward guarantees:
 because a known-confirmed finding is carried into `findings[]` with `status: carried` rather than
 silently dropped, it is still there for `s8` to see and re-assemble into the same chain this run,
-even on a run where `s3` sent no chunk anywhere near it.
+whenever some chunk passes over it, even one `s3` did not aim at it.
 
 Chains have no `rejected[]` counterpart and no `verification` field of their own — every entry in
 `chains[].steps` must already resolve to a live id in `findings[]` (see `findings-schema.md`'s
@@ -259,15 +360,13 @@ to the memory directory exactly as an `additive` run would. What `fresh` actuall
 narrower: it stops history from *influencing* this run. Concretely, `s3` does not weight chunk
 ranking toward coverage gaps or add contested-resolution chunks, and `s5` does not carry anything
 forward — every finding in a `fresh` run's output goes through `s4` and a full `s6` pass and comes
-back `status: new`, regardless of what any prior run found. Whether `s0` still bothers computing
-the three sets in `fresh` mode is an implementation detail; the contract is only that `s3` and
-`s5` must not act differently because of them.
+back `status: new` with `first_seen_run` = `run.n`, regardless of what any prior run found.
+Whether `s0` still bothers computing the three sets in `fresh` mode is an implementation detail;
+the contract is only that `s3`, `s5` and the end of `s10` must not act differently because of them.
 
-Spec ties the mode switch to `s3` and `s5` only and says nothing about `s11`. This document's
-default, not a spec-stated rule: treat "Since last run" as a reporting function rather than a
-hunting-influence function, so it keeps comparing and reporting under `fresh` too — a user who
-asked the scan not to lean on history for efficiency did not ask the report to pretend history
-doesn't exist, and burying it would contradict the point of still recording `prior_runs` at all.
+The mode rule above covers `s11` too: in `fresh` mode `run.apparently_fixed` is `[]`, because
+fresh mode ignores history, so "Since last run" lists every finding as new and nothing as no
+longer detected. The run is still recorded for the next one, as above.
 
 ## ID stability
 
@@ -287,12 +386,14 @@ all; without a shared derivation there would be nothing to compare across `findi
 
 **A repeated id within one run is a collision; a repeated id across runs is the signal this whole
 document exists to enable — the two are not the same thing.** Within a single run's
-`findings[]` + `rejected[]` combined, ids must be unique; on the rare occasion two genuinely
-distinct findings hash to the same 16 characters, the second gets a `-2`/`-3` suffix and the
-collision is noted in `coverage.truncation_notes`. Across runs, the *same* id reappearing is
-expected and is exactly how a finding is recognized as `carried`/`regressed` or how a chain is
-recognized as recurring — never "fix" a repeated cross-run id by suffixing it, that would break
-the very matching this document describes.
+`findings[]` + `rejected[]` combined, ids must be unique; distinct findings that derive the same id
+(two sinks in one function with one CWE) get the `-2`/`-3` suffixes `findings-schema.md`'s
+"Deriving `id`" section assigns, and the collision is noted in `coverage.truncation_notes`. A
+suffix can shift between runs, which is why `s5` inherits a verdict only for an identical
+`sink_ref` (§`s5`). Across runs, the *same* id
+reappearing is expected and is exactly how a finding is recognized as `carried`/`regressed` or how
+a chain is recognized as recurring — never "fix" a repeated cross-run id by suffixing it, that
+would break the very matching this document describes.
 
 **Never compute either hash by hand.** A language model attempting SHA-256 mentally produces a
 wrong-but-plausible-looking id, which is worse than an obviously missing one — it silently breaks

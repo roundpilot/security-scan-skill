@@ -9,6 +9,9 @@ import os
 import re
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from finding_id import finding_id  # noqa: E402
+
 TYPES = {
     "string": str,
     "object": dict,
@@ -47,6 +50,8 @@ def walk(value, spec, ptr, errs):
     if "pattern" in spec and isinstance(value, str):
         if not re.fullmatch(spec["pattern"], value):
             errs.append((ptr, "%r does not match pattern %s" % (value, spec["pattern"])))
+    if "minLength" in spec and isinstance(value, str) and len(value) < spec["minLength"]:
+        errs.append((ptr, "%r is shorter than minLength %s" % (value, spec["minLength"])))
     if isinstance(value, (int, float)) and not isinstance(value, bool):
         if "minimum" in spec and value < spec["minimum"]:
             errs.append((ptr, "%s below minimum %s" % (value, spec["minimum"])))
@@ -138,6 +143,31 @@ def cross_checks(doc, errs):
             errs.append(("/rejected/%d/duplicate_of" % index,
                          "must reference an existing finding id, got %r" % target))
 
+    for index, item in enumerate(findings):
+        if not isinstance(item, dict) or not isinstance(item.get("file"), str):
+            continue
+        hashes = item.get("cited_file_hashes")
+        if not isinstance(hashes, list) or not any(
+                isinstance(h, dict) and h.get("path") == item["file"] for h in hashes):
+            errs.append(("/findings/%d/cited_file_hashes" % index,
+                         "cited_file_hashes does not include file %r" % item["file"]))
+
+    for index, item in enumerate(findings):
+        if not isinstance(item, dict):
+            continue
+        fid, path, cwe, symbol = (item.get(k) for k in ("id", "file", "cwe", "sink_symbol"))
+        if not (isinstance(fid, str) and re.fullmatch(r"[0-9a-f]{16}(-[0-9]+)?", fid) and isinstance(path, str)
+                and isinstance(cwe, (str, type(None))) and isinstance(symbol, str) and symbol):
+            continue  # walk() reports the malformed field
+        try:
+            expected = finding_id(path, cwe or "", symbol)
+        except UnicodeError as exc:
+            errs.append(("/findings/%d/id" % index, "id inputs cannot be hashed: %s" % exc))
+            continue
+        if fid[:16] != expected:
+            errs.append(("/findings/%d/id" % index, "%r does not recompute from (file, cwe, sink_symbol): expected %r"
+                         % (fid, expected)))
+
     coverage = doc.get("coverage")
     if isinstance(coverage, dict):
         planned = coverage.get("chunks_planned")
@@ -148,6 +178,9 @@ def cross_checks(doc, errs):
 
 
 def main(argv):
+    # a narrow stdout (cp1252 on a Windows pipe) cannot carry arbitrary ids or paths
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     if len(argv) < 2:
         print("usage: validate_findings.py <findings.json> [schema.json]", file=sys.stderr)
         return 2

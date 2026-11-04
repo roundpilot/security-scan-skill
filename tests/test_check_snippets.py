@@ -1,0 +1,539 @@
+#!/usr/bin/env python3
+"""Test suite for assets/check_snippets_match_source.py."""
+import contextlib
+import io
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+ASSETS = os.path.join(ROOT, "skills", "security-scan", "assets")
+sys.path.insert(0, ASSETS)
+
+import check_snippets_match_source as mod  # noqa: E402
+
+CLI = os.path.join(ASSETS, "check_snippets_match_source.py")
+FIXTURE = os.path.join(HERE, "fixtures", "vulnerable-app")
+RUNS = [
+    os.path.join(FIXTURE, "security-scan", "vulnerable-app_2026-11-04_run-%d_findings.json" % n)
+    for n in (1, 2)
+]
+NUMBERED = re.compile(r" *(\d+)\| ")
+BS = chr(92)  # backslash, spelled out so the UNC path below is unambiguous
+UNC = BS * 2 + "localhost" + BS + "share" + BS + "x.txt"  # this PC only
+CRLF = bytes([13, 10])
+
+
+def _write(root, name, data):
+    # binary, so Windows does not translate line endings
+    with open(os.path.join(root, name), "wb") as fh:
+        fh.write(data)
+
+
+def _lines(count):
+    return "".join("line %d\n" % n for n in range(1, count + 1)).encode("utf-8")
+
+
+def _finding(**fields):
+    base = {"id": "f1", "file": "app.py", "line_start": 5, "line_end": 5,
+            "code_snippet": "line 5", "source_ref": "app.py:5", "sink_ref": "app.py:5"}
+    base.update(fields)
+    return base
+
+
+def _doc(root, findings):
+    path = os.path.join(root, "findings.json")
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump({"findings": findings}, fh)
+    return path
+
+
+def _run(args, env=None):
+    return subprocess.run([sys.executable, CLI] + args, capture_output=True,
+                          encoding="utf-8", env=env)
+
+
+def _numbers(text):
+    return [int(m.group(1)) for m in map(NUMBERED.match, text.splitlines()) if m]
+
+
+def _headings(text):
+    return [l for l in text.splitlines() if l.startswith("### ")]
+
+
+def _main_quiet(argv):
+    """Run main() in this process; return (exit code, stdout text)."""
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        code = mod.main(["check_snippets_match_source.py"] + argv)
+    return code, out.getvalue()
+
+
+class TestCheckSnippets(unittest.TestCase):
+    def test_existing_checks_still_pass_on_fixture(self):
+        for findings in RUNS:
+            with self.subTest(findings=os.path.basename(findings)):
+                proc = _run([findings, FIXTURE])
+                self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+                self.assertTrue(proc.stdout.startswith("OK:"), proc.stdout)
+
+    def test_windows_contains_cited_line(self):
+        with tempfile.TemporaryDirectory() as d:
+            _write(d, "app.py", _lines(10))
+            out = mod.windows_for_finding({"source_ref": "app.py:5"}, d)
+        self.assertEqual(out.splitlines()[0], "### app.py:1-10")
+        self.assertIn("    5| line 5", out.splitlines())
+
+    def test_window_clamps_at_file_bounds(self):
+        with tempfile.TemporaryDirectory() as d:
+            _write(d, "app.py", _lines(10))
+            out = mod.windows_for_finding({"source_ref": "app.py:1", "sink_ref": "app.py:10"}, d, radius=3)
+        first, last = out.split("\n\n")
+        self.assertEqual(first, "### app.py:1-4\n    1| line 1\n    2| line 2\n    3| line 3\n    4| line 4")
+        self.assertEqual(last, "### app.py:7-10\n    7| line 7\n    8| line 8\n    9| line 9\n   10| line 10")
+
+    def test_windows_dedupes_identical_refs(self):
+        same = {"file": "app.py", "line_start": 5, "source_ref": "app.py:5", "sink_ref": "app.py:5"}
+        # far apart at radius 2, so nothing merges and each of the three sources must add its own block
+        apart = {"file": "app.py", "line_start": 50, "source_ref": "app.py:10", "sink_ref": "app.py:30"}
+        # the same line number in two files is two refs, not one
+        cross = {"source_ref": "a.py:5", "sink_ref": "b.py:5"}
+        with tempfile.TemporaryDirectory() as d:
+            _write(d, "app.py", _lines(100))
+            _write(d, "a.py", _lines(10))
+            _write(d, "b.py", _lines(10))
+            found = [_headings(mod.windows_for_finding(f, d, radius=2)) for f in (same, apart, cross)]
+        self.assertEqual(found, [["### app.py:3-7"],
+                                 ["### app.py:8-12", "### app.py:28-32", "### app.py:48-52"],
+                                 ["### a.py:3-7", "### b.py:3-7"]])
+
+    def test_windows_flag_does_not_change_exit_code(self):
+        with tempfile.TemporaryDirectory() as d:
+            _write(d, "app.py", _lines(10))
+            fabricated = _doc(d, [_finding(code_snippet="this line is not in the file")])
+            plain = _run([fabricated, d])
+            self.assertEqual(plain.returncode, 1, plain.stdout)
+            for extra in (["--windows"], ["--windows", "2"]):
+                with self.subTest(extra=extra):
+                    proc = _run([fabricated, d] + extra)
+                    self.assertEqual(proc.returncode, 1, proc.stderr)
+                    self.assertEqual(proc.stderr, "")
+                    self.assertTrue(proc.stdout.startswith(plain.stdout), proc.stdout)
+        clean = _run([RUNS[0], FIXTURE, "--windows"])
+        self.assertEqual(clean.returncode, 0, clean.stderr)
+
+
+class TestMergedWindows(unittest.TestCase):
+    """Windows in one file that overlap or touch print once, as a single range."""
+
+    def test_overlapping_refs_merge_into_one_window(self):
+        with tempfile.TemporaryDirectory() as d:
+            _write(d, "app.py", _lines(60))
+            out = mod.windows_for_finding({"source_ref": "app.py:27", "sink_ref": "app.py:31"}, d)
+        self.assertEqual(_headings(out), ["### app.py:1-60"])
+        self.assertNotIn("\n\n", out)
+        self.assertEqual(_numbers(out), list(range(1, 61)))  # every line once, none repeated
+
+    def test_distant_refs_stay_separate(self):
+        with tempfile.TemporaryDirectory() as d:
+            _write(d, "app.py", _lines(200))
+            # the later line is cited first, so the blocks must still come out in file order
+            out = mod.windows_for_finding({"source_ref": "app.py:150", "sink_ref": "app.py:5"}, d)
+        self.assertEqual(_headings(out), ["### app.py:1-35", "### app.py:120-180"])
+        self.assertEqual(len(out.split("\n\n")), 2)
+        self.assertEqual(_numbers(out), list(range(1, 36)) + list(range(120, 181)))
+
+    def test_touching_windows_merge_but_a_gap_keeps_them_apart(self):
+        def headings(first, second):
+            finding = {"source_ref": "app.py:%d" % first, "sink_ref": "app.py:%d" % second}
+            return _headings(mod.windows_for_finding(finding, d, radius=2))
+
+        with tempfile.TemporaryDirectory() as d:
+            _write(d, "app.py", _lines(40))
+            touching = headings(10, 15)  # 8-12 then 13-17: no line between them
+            gapped = headings(10, 16)  # 8-12 then 14-18: line 13 sits between them
+        self.assertEqual(touching, ["### app.py:8-17"])
+        self.assertEqual(gapped, ["### app.py:8-12", "### app.py:14-18"])
+
+    def test_line_end_is_windowed(self):
+        with tempfile.TemporaryDirectory() as d:
+            _write(d, "app.py", _lines(200))
+            span = mod.windows_for_finding({"file": "app.py", "line_start": 10, "line_end": 80}, d)
+            inverted = mod.windows_for_finding({"file": "app.py", "line_start": 80, "line_end": 10}, d)
+            end_only = mod.windows_for_finding({"file": "app.py", "line_end": 80}, d)
+        # lines 41-49 are cited too but fall between the two ends own windows, so the span is one block
+        self.assertEqual(_headings(span), ["### app.py:1-110"])
+        self.assertEqual(_numbers(span), list(range(1, 111)))
+        self.assertEqual(inverted, span)
+        self.assertEqual(_headings(end_only), ["### app.py:50-110"])
+
+    def test_span_running_past_the_end_is_clipped(self):
+        with tempfile.TemporaryDirectory() as d:
+            _write(d, "app.py", _lines(10))
+            out = mod.windows_for_finding({"file": "app.py", "line_start": 5, "line_end": 99}, d)
+        self.assertEqual(_headings(out), ["### app.py:1-10"])
+
+    def test_backslash_and_slash_spellings_share_one_block(self):
+        slash, back = "sub/dir/deep.py", "sub" + BS + "dir" + BS + "deep.py"
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, "sub", "dir"))
+            _write(d, slash, _lines(100))
+            found = [mod.windows_for_finding({"source_ref": slash + ":10", "sink_ref": back + ":12"}, d),
+                     mod.windows_for_finding({"source_ref": back + ":10", "sink_ref": slash + ":12"}, d)]
+        for out in found:
+            self.assertEqual(_headings(out), ["### sub/dir/deep.py:1-42"])
+
+
+class TestWindowsRobustness(unittest.TestCase):
+    """Behaviour added beyond the brief: --windows prints file contents named by findings.json, and sources need not be UTF-8."""
+
+    def test_refs_that_cannot_be_read_are_skipped(self):
+        with tempfile.TemporaryDirectory() as d:
+            repo = os.path.join(d, "repo")
+            os.mkdir(repo)
+            _write(repo, "app.py", _lines(10))
+            _write(d, "secret.txt", b"TOP-SECRET\n")  # exists, so only the containment check can reject it
+            refs = ["missing.py:3", "app.py:99", "app.py:0", "app.py:x", "app.py", None, 7,
+                    "app" + chr(0) + ".py:3",
+                    "../secret.txt:1", os.path.join(d, "secret.txt") + ":1"]
+            if os.name == "nt":
+                refs.append(UNC + ":1")
+            cases = [{"source_ref": r} for r in refs]
+            cases += [{"file": "../secret.txt", "line_start": 1}, {"file": "app.py", "line_start": 99},
+                      {}, {"file": "app.py"}, {"line_start": 5}]
+            for case in cases:
+                with self.subTest(case=case):
+                    self.assertEqual(mod.windows_for_finding(case, repo), "")
+            # a bad ref costs only its own block
+            out = mod.windows_for_finding({"source_ref": "../secret.txt:1", "sink_ref": "app.py:5"}, repo)
+            self.assertEqual(out.splitlines()[0], "### app.py:1-10")
+            self.assertNotIn("TOP-SECRET", out)
+
+    def test_non_utf8_source_does_not_traceback(self):
+        with tempfile.TemporaryDirectory() as d:
+            _write(d, "legacy.c", b"int a;\n/* caf" + bytes([0xE9]) + b" */\nint b;\n")  # Latin-1, not UTF-8
+            doc = _doc(d, [_finding(file="legacy.c", line_start=3, line_end=3, code_snippet="int b;",
+                                    source_ref="legacy.c:2", sink_ref="legacy.c:3")])
+            plain = _run([doc, d])
+            windows = _run([doc, d, "--windows"])
+        for proc in (plain, windows):
+            self.assertNotIn("Traceback", proc.stdout + proc.stderr)
+            self.assertIn(proc.returncode, (0, 1))
+            self.assertTrue(proc.stdout.startswith("OK:"), proc.stdout)  # the cited lines are intact: a clean pass
+        self.assertIn("    3| int b;", windows.stdout.splitlines())
+
+    def test_cli_windows_prints_id_header_and_blocks_in_utf8(self):
+        text = "# %s %s %s" % (chr(0x142), chr(0x2192), chr(0x4E2D))  # l-stroke, arrow, CJK: none fit in cp1252
+        with tempfile.TemporaryDirectory() as d:
+            _write(d, "u.py", ("x = 1\n" + text + "\n").encode("utf-8"))
+            doc = _doc(d, [_finding(file="u.py", line_start=2, line_end=2, code_snippet=text,
+                                    source_ref="u.py:2", sink_ref="u.py:2")])
+            narrow = dict(os.environ, PYTHONIOENCODING="cp1252")  # a narrow stdout, as on a Windows pipe
+            proc = _run([doc, d, "--windows"], env=narrow)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(proc.stdout.splitlines()[1:],
+                         ["", "## f1", "### u.py:1-2", "    1| x = 1", "    2| " + text])
+
+    def test_cli_radius_argument_default_explicit_and_invalid(self):
+        with tempfile.TemporaryDirectory() as d:
+            _write(d, "app.py", _lines(100))
+            doc = _doc(d, [_finding(line_start=50, line_end=50, code_snippet="line 50",
+                                    source_ref="app.py:50", sink_ref="app.py:50")])
+
+            def shown(extra):
+                proc = _run([doc, d] + extra)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                return _numbers(proc.stdout)
+
+            self.assertEqual(shown(["--windows"]), list(range(20, 81)))
+            self.assertEqual(shown(["--windows", "2"]), [48, 49, 50, 51, 52])
+            self.assertEqual(shown(["--windows", "0"]), [50])
+            self.assertEqual(_numbers(mod.windows_for_finding({"source_ref": "app.py:50"}, d)),
+                             list(range(20, 81)))
+            for bad in (["--windows", "abc"], ["--windows", "-1"], ["--windows", "2", "3"], ["--bogus"]):
+                with self.subTest(args=bad):
+                    proc = _run([doc, d] + bad)
+                    self.assertEqual(proc.returncode, 2, proc.stdout)
+                    self.assertIn("usage:", proc.stderr)
+
+
+    def test_plain_form_non_ascii_path_no_traceback(self):
+        name = "%s%s.py" % (chr(0x142), chr(0x4E2D))  # l-stroke and CJK: neither fits in cp1252
+        with tempfile.TemporaryDirectory() as d:
+            doc = _doc(d, [_finding(id=chr(0x142) + "1", file=name, source_ref=name + ":1")])
+            narrow = dict(os.environ, PYTHONIOENCODING="cp1252")  # a narrow stdout, as on a Windows pipe
+            proc = _run([doc, d], env=narrow)
+        self.assertNotIn("Traceback", proc.stderr)
+        self.assertEqual(proc.returncode, 1, proc.stderr)
+        self.assertIn(chr(0x142) + "1: file: '" + name + "' does not exist", proc.stdout)
+
+    def test_deeply_nested_findings_exit_2_without_traceback(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "findings.json")
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write("[" * 200000)
+            proc = _run([path, d])
+        self.assertEqual(proc.returncode, 2, proc.stdout)
+        self.assertNotIn("Traceback", proc.stderr)
+
+
+
+class TestCheckPhaseConfinement(unittest.TestCase):
+    """The check phase, like the window phase, only touches files under the target root."""
+
+    def test_out_of_root_ref_is_a_violation(self):
+        with tempfile.TemporaryDirectory() as d:
+            repo = os.path.join(d, "repo")
+            os.mkdir(repo)
+            _write(repo, "app.py", _lines(10))
+            _write(d, "secret.txt", _lines(10))  # a snippet from it would match, if it were read
+            secret = os.path.join(d, "secret.txt")
+            doc = _doc(d, [_finding(id="f1", source_ref="../secret.txt:1"),
+                           _finding(id="f2", sink_ref=secret + ":1"),
+                           _finding(id="f3", file="../secret.txt")])
+            touched = []
+            real_open, real_isfile = open, os.path.isfile
+
+            def spy_open(path, *args, **kwargs):
+                touched.append(os.fspath(path))
+                return real_open(path, *args, **kwargs)
+
+            def spy_isfile(path):
+                touched.append(os.fspath(path))
+                return real_isfile(path)
+
+            with mock.patch("builtins.open", spy_open):
+                with mock.patch("os.path.isfile", spy_isfile):
+                    code, out = _main_quiet([doc, repo])
+            plain = _run([doc, repo])
+        self.assertEqual(code, 1, out)
+        self.assertEqual(plain.returncode, 1, plain.stdout)
+        self.assertIn("f1: source_ref: cited file '../secret.txt' does not exist under target root", out)
+        self.assertIn("f2: sink_ref: cited file", out)
+        self.assertIn("f3: file: '../secret.txt' does not exist under target root", out)
+        self.assertIn("3 violation(s)", out)
+        seen = {os.path.normcase(os.path.realpath(p)) for p in touched}
+        self.assertNotIn(os.path.normcase(os.path.realpath(secret)), seen)
+
+    @unittest.skipUnless(os.name == "nt", "UNC paths are a Windows form")
+    def test_unc_ref_never_reaches_isfile_or_realpath(self):
+        seen = []
+        real_isfile, real_realpath = os.path.isfile, os.path.realpath
+
+        def stub(real, unc_answer):
+            def call(path, *args, **kwargs):
+                seen.append(path)
+                return unc_answer if "localhost" in path else real(path, *args, **kwargs)
+            return call
+
+        with tempfile.TemporaryDirectory() as d:
+            _write(d, "app.py", _lines(10))
+            doc = _doc(d, [_finding(id="f1", file=UNC), _finding(id="f2", source_ref=UNC + ":1"),
+                           _finding(id="f3", sink_ref=UNC + ":2")])
+            for extra in ([], ["--windows"]):
+                with mock.patch("os.path.isfile", stub(real_isfile, False)):
+                    with mock.patch("os.path.realpath", stub(real_realpath, UNC)):
+                        code, out = _main_quiet([doc, d] + extra)
+                self.assertEqual(code, 1, out)
+        self.assertEqual([p for p in seen if "localhost" in p], [])
+
+
+
+class TestSnippetMatching(unittest.TestCase):
+    """Failing cases for the checks that catch a fabricated or misplaced snippet."""
+
+    def _check(self, source, finding):
+        with tempfile.TemporaryDirectory() as d:
+            _write(d, "app.py", source)
+            return _run([_doc(d, [finding]), d])
+
+    def test_splice_of_non_adjacent_lines_is_a_snippet_violation(self):
+        proc = self._check(_lines(10), _finding(line_start=4, line_end=6, code_snippet="line 4\nline 6"))
+        self.assertEqual(proc.returncode, 1, proc.stdout)
+        self.assertIn("f1: code_snippet: does not appear verbatim", proc.stdout)
+        self.assertIn("\n1 violation(s)", proc.stdout)
+
+    def test_range_that_does_not_bracket_the_snippet_is_a_line_violation(self):
+        cases = {"range after it": (_finding(line_start=7, line_end=8), "7-8", "5-5"),
+                 "range covering half": (_finding(code_snippet="line 4\nline 5"), "5-5", "4-5"),
+                 "range ending early": (_finding(line_start=4, line_end=5, code_snippet="line 5\nline 6"), "4-5", "5-6")}
+        for label, (finding, cited, found) in cases.items():
+            with self.subTest(label):
+                proc = self._check(_lines(10), finding)
+                self.assertEqual(proc.returncode, 1, proc.stdout)
+                self.assertIn("f1: line_start/line_end: cited range %s does not bracket the actual occurrence "
+                              "of code_snippet in app.py (found at line(s) %s)" % (cited, found), proc.stdout)
+                self.assertIn("\n1 violation(s)", proc.stdout)
+
+    def test_trailing_comment_is_tolerated_only_on_the_source_side(self):
+        one = dict(line_start=1, line_end=1, source_ref="app.py:1", sink_ref="app.py:1")
+        cases = [(b"x = 1  # nosec\n", "x = 1", 0),  # a pragma left out of the snippet
+                 (b"x = 1  # y = 2\n", "y = 2", 1),  # code that only exists inside a comment
+                 (b"x = 1\n", "x = 1  # nosec", 1),  # a comment the source does not have
+                 (b"url = base#frag\n", "url = base", 1)]  # a # with no space before it is code
+        for source, snippet, code in cases:
+            with self.subTest(source=source, snippet=snippet):
+                proc = self._check(source, _finding(code_snippet=snippet, **one))
+                self.assertEqual(proc.returncode, code, proc.stdout)
+                if code:
+                    self.assertIn("f1: code_snippet: does not appear verbatim", proc.stdout)
+
+
+class TestRedactedCredential(unittest.TestCase):
+    """A snippet line may stand `[REDACTED]` in for each quoted credential literal's contents, or last, after `=` or `:` outside any literal, an unquoted token."""
+
+    def test_redacted_fixture_key_line_matches(self):
+        with open(RUNS[0], encoding="utf-8") as fh:
+            finding = next(f for f in json.load(fh)["findings"] if f["file"] == "app/config.py")
+        with open(os.path.join(FIXTURE, "app", "config.py"), encoding="utf-8") as fh:
+            source = fh.read().split("\n")[finding["line_start"] - 1]
+        # the value is never written here or printed: the redacted line is built from the source at run time
+        before, value, after = source.split('"', 2)
+        self.assertTrue(value)
+        redacted = '%s"[REDACTED]"%s' % (before, after)
+        self.assertFalse(value in redacted)  # not assertNotIn, whose message would print the value
+        with tempfile.TemporaryDirectory() as d:
+            proc = _run([_doc(d, [dict(finding, code_snippet=redacted)]), FIXTURE])
+        self.assertEqual(proc.returncode, 0, proc.stdout)
+
+    def test_committed_evidence_holds_no_credential(self):
+        with open(os.path.join(FIXTURE, "app", "config.py"), encoding="utf-8") as fh:
+            value = fh.read().split("\n")[14].split('"')[1]  # line 15, read at run time and never printed
+        self.assertTrue(value)
+        for parent, _, names in os.walk(os.path.join(FIXTURE, "security-scan")):
+            for name in names:
+                with open(os.path.join(parent, name), encoding="utf-8") as fh:
+                    leaked = value in fh.read()
+                self.assertFalse(leaked, name)  # a bool, so a failure names the file, not the value
+
+    def test_no_tracked_file_holds_part_of_the_credential(self):
+        with open(os.path.join(FIXTURE, "app", "config.py"), encoding="utf-8") as fh:
+            value = fh.read().split("\n")[14].split('"')[1]  # line 15, read at run time and never printed
+        self.assertTrue(value)
+        try:
+            listed = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, capture_output=True, check=True).stdout
+        except (OSError, subprocess.CalledProcessError):
+            self.skipTest("git is not available or this is not a checkout")
+        parts = {value[i:i + 8].encode("utf-8") for i in range(len(value) - 7)}
+        leaked = []
+        for name in filter(None, listed.decode("utf-8").split("\0")):
+            if name == "tests/fixtures/vulnerable-app/app/config.py":
+                continue
+            with open(os.path.join(ROOT, name), "rb") as fh:
+                data = fh.read()
+            if any(part in data for part in parts):
+                leaked.append(name)
+        self.assertEqual(leaked, [])  # file names only, never the value
+
+    def test_marker_matches_only_with_its_context_and_a_value(self):
+        cases = [('KEY = "abc123"', 'KEY = "[REDACTED]"', True),
+                 ('KEY = "abc123"  # nosec', 'KEY = "[REDACTED]"', True),  # with a pragma left out
+                 ('KEY = "abc123"', 'TOKEN = "[REDACTED]"', False),  # missing prefix
+                 ('KEY = "abc123"', 'KEY = "[REDACTED]";', False),  # missing suffix
+                 ('KEY = ""', 'KEY = "[REDACTED]"', False),  # empty gap
+                 ('ab', 'ab[REDACTED]b', False),  # prefix and suffix would overlap
+                 ('KEY = "abc123"', '[REDACTED]', False),  # a bare marker line
+                 ('os.system(cmd)', 'os.system([REDACTED])', False),  # code, not a literal
+                 ('KEY = abc123', 'KEY = [REDACTED]', True),  # an unquoted value after `=` and spaces
+                 ('STRIPE_KEY=abc123', 'STRIPE_KEY=[REDACTED]', True),  # a .env line
+                 ('API_KEY=abc123  # live', 'API_KEY=[REDACTED]', True),  # before a trailing comment
+                 ('token: abc123', 'token: [REDACTED]', True),  # YAML
+                 ('KEY=', 'KEY=[REDACTED]', False),  # no value after `=`
+                 ('ENV SECRET_KEY abc123', 'ENV SECRET_KEY [REDACTED]', False),  # unquoted, not after `=` or `:`
+                 ('KEY=abc123;run(x)', 'KEY=[REDACTED];run(x)', False),  # an unquoted marker that is not last
+                 ('URL = "postgres://u:pw@h/db"', 'URL = "[REDACTED]"', True),  # the whole literal
+                 ('URL = "postgres://u:pw@h/db"', 'URL = "postgres://u:[REDACTED]@h/db"', False),  # part of it
+                 ('H = {"Authorization": "Bearer abc123"}', 'H = {"Authorization": "Bearer [REDACTED]"}', False),
+                 ("KEY = 'abc123\"", "KEY = '[REDACTED]\"", False),  # quotes that do not pair
+                 ('KEY = "a" + run(x) + "b"', 'KEY = "[REDACTED]"', False),  # a gap spanning code between literals
+                 ('run("a" + cmd + "b")', 'run("[REDACTED]"[REDACTED]"[REDACTED]")', False),  # a lone quote bridging code
+                 ("x = 'a' + shlex.quote(cmd) + 'b'", "x = '[REDACTED]'[REDACTED]'[REDACTED]'", False),
+                 ('KEY = "a\\"b"', 'KEY = "[REDACTED]"', True),  # an escaped quote inside the value
+                 ('PAIR = ("k1", "k2")', 'PAIR = ("[REDACTED]", "[REDACTED]")', True),  # two values on one line
+                 ("PAIR = ('k1', 'k2')  # nosec", "PAIR = ('[REDACTED]', '[REDACTED]')", True),
+                 ('PAIR = ("k1", "")', 'PAIR = ("[REDACTED]", "[REDACTED]")', False),  # the second gap empty
+                 ('PAIR = ("k1", "k2")', 'PAIR = ("[REDACTED]", "k2", "[REDACTED]")', False),  # pieces out of order
+                 ('cursor.execute("SELECT * FROM users WHERE id=" + uid + "")',
+                  'cursor.execute("SELECT * FROM users WHERE id=[REDACTED]', False),  # `=` inside a literal
+                 ('safe = shlex.quote(cmd)', 'safe = [REDACTED]', False),  # code, not a single token
+                 ('KEY = "a" + run(x) + "b"', 'KEY = [REDACTED]', False),
+                 ('if user.is_admin: os.system(cmd)', 'if user.is_admin: [REDACTED]', False),
+                 ('password:  # set from vault', 'password: [REDACTED]', False),  # a comment, not a value
+                 ('KEY=  # empty', 'KEY=[REDACTED]', False),
+                 ('URL = "postgres://u:pw@h/db"', 'URL = "postgres://u:[REDACTED]', False),  # `:` inside a literal
+                 ('H = {"Authorization": "Bearer abc123"}', 'H = {"Authorization": [REDACTED]', False),
+                 ('KEY=abc123', 'KEY=[REDACTED]', True),  # .env
+                 ('token: abc123', 'token: [REDACTED]', True),  # YAML
+                 ('KEY=abc123  # rotate', 'KEY=[REDACTED]', True),
+                 ('token: abc123  # rotate', 'token: [REDACTED]', True),
+                 # a template literal is a quoted literal too, so its = is not a delimiter
+                 ('q = `SELECT * FROM t WHERE id=`+uid', 'q = `SELECT * FROM t WHERE id=[REDACTED]', False)]
+        for source, snippet, expected in cases:
+            with self.subTest(source=source, snippet=snippet):
+                self.assertIs(mod._line_matches(source, snippet), expected)
+
+
+class TestWindowContent(unittest.TestCase):
+    """What a window line may hold: numbered by CRLF, LF or lone CR (not FF, VT, NEL), no control characters, a length cap."""
+
+    def test_form_feed_does_not_skew_line_numbers(self):
+        # FF, VT, NEL and U+2028 all break lines for str.splitlines() but not for an editor
+        odd = (bytes([0x0C]) + b"b" + bytes([0x0B]) + b"c" + bytes([0xC2, 0x85]) + b"d"
+               + bytes([0xE2, 0x80, 0xA8]) + b"e")
+        with tempfile.TemporaryDirectory() as d:
+            _write(d, "app.py", b"line 1\nline 2\nline 3a" + odd + b"\nline 4\nline 5\nline 6\n")
+            window = mod.windows_for_finding({"source_ref": "app.py:5"}, d, radius=0)
+            cited = _run([_doc(d, [_finding()]), d])
+            past_end = _run([_doc(d, [_finding(id="f2", line_end=8, sink_ref="app.py:8")]), d])
+        self.assertEqual(window, "### app.py:5-5\n    5| line 5")
+        self.assertEqual(cited.returncode, 0, cited.stdout)
+        self.assertEqual(past_end.returncode, 1, past_end.stdout)
+        self.assertIn("f2: line_end: 8 is out of range for app.py (6 lines)", past_end.stdout)
+        self.assertIn("f2: sink_ref: line 8 does not exist in 'app.py' (6 lines)", past_end.stdout)
+
+    def test_crlf_source_keeps_numbering_and_prints_clean_lines(self):
+        with tempfile.TemporaryDirectory() as d:
+            _write(d, "app.py", CRLF.join([b"line 1", b"line 2", b"line 3", b""]))
+            window = mod.windows_for_finding({"source_ref": "app.py:3"}, d)
+            doc = _doc(d, [_finding(line_start=3, line_end=3, code_snippet="line 3",
+                                    source_ref="app.py:3", sink_ref="app.py:3")])
+            plain = _run([doc, d])
+        self.assertEqual(window, "### app.py:1-3\n    1| line 1\n    2| line 2\n    3| line 3")
+        self.assertEqual(plain.returncode, 0, plain.stdout)
+
+    def test_cr_only_source_breaks_lines_like_an_editor(self):
+        with tempfile.TemporaryDirectory() as d:
+            _write(d, "app.py", b"import os\rdef f(x):\r    os.system(x)\r")
+            doc = _doc(d, [_finding(line_start=2, line_end=3, code_snippet="def f(x):\n    os.system(x)",
+                                    source_ref="app.py:2", sink_ref="app.py:3")])
+            plain = _run([doc, d])
+            window = mod.windows_for_finding({"source_ref": "app.py:2"}, d, radius=0)
+        self.assertEqual(plain.returncode, 0, plain.stdout)
+        self.assertEqual(window, "### app.py:2-2\n    2| def f(x):")
+
+    def test_long_lines_are_capped(self):
+        with tempfile.TemporaryDirectory() as d:
+            _write(d, "min.js", b"\n".join([b"x" * 500, b"y" * 501, b"z" * 2000]) + b"\n")
+            out = mod.windows_for_finding({"source_ref": "min.js:2"}, d)
+        cut = chr(0x2026)
+        self.assertEqual(out.splitlines()[1:], ["    1| " + "x" * 500,
+                                                 "    2| " + "y" * 500 + cut + "[+1 chars]",
+                                                 "    3| " + "z" * 500 + cut + "[+1500 chars]"])
+
+    def test_control_characters_are_replaced_in_windows(self):
+        raw = b"a" + bytes([0]) + b"b" + bytes([0x1B]) + b"[31mc" + bytes([9]) + b"d"  # NUL and ESC go; the tab stays
+        with tempfile.TemporaryDirectory() as d:
+            _write(d, "app.py", b"line 1\n" + raw + b"\nline 3\n")
+            out = mod.windows_for_finding({"source_ref": "app.py:2"}, d, radius=0)
+        bad = chr(0xFFFD)
+        self.assertEqual(out, "### app.py:2-2\n    2| a" + bad + "b" + bad + "[31mc" + chr(9) + "d")
+
+
+if __name__ == "__main__":
+    unittest.main()

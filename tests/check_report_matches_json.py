@@ -18,15 +18,20 @@ def main(argv):
     problems = []
     total = len(doc["findings"])
     tiers = collections.Counter(f["severity"]["overall"] for f in doc["findings"])
+    info = ", %d informational" % tiers["informational"] if tiers["informational"] else ""
+    # the exact strings render_report.py emits, so a stray digit elsewhere cannot pass
+    expected = [("markdown", md, "\n%d finding(s): %d critical, %d high, %d medium, %d low%s; %d exploit chain(s); "
+                 "%d candidate(s) rejected" % (total, tiers["critical"], tiers["high"], tiers["medium"],
+                                               tiers["low"], info, len(doc["chains"]), len(doc["rejected"]))),
+                ("html", html, 'id="stat-total">%d<' % total)]
+    expected += [("html", html, 'id="stat-%s">%d<' % (tier, tiers[tier])) for tier in ("critical", "high", "medium", "low")]
 
     for name, text in (("markdown", md), ("html", html)):
         if "{{" in text:
             problems.append("%s still contains an unreplaced {{PLACEHOLDER}}" % name)
-        if str(total) not in text:
-            problems.append("%s does not state the total finding count (%d)" % (name, total))
-        for tier, count in tiers.items():
-            if str(count) not in text:
-                problems.append("%s does not state the %s count (%d)" % (name, tier, count))
+    for name, text, want in expected:
+        if want not in text:
+            problems.append("%s does not contain %r" % (name, want))
 
     if problems:
         for line in problems:

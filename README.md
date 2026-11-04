@@ -4,7 +4,7 @@
 
 <p align="center">
   <strong>An 11-stage agentic SAST pipeline that runs entirely inside Claude Code.</strong><br>
-  No pip install, no npm install, no scanner binary, no second API key — just your agent's own Read, Glob, Grep, Bash, and Agent tools, plus a Python 3 interpreter (standard library only) for deriving finding ids.
+  No pip install, no npm install, no scanner binary, no second API key — just your agent's own Read, Glob, Grep, Bash, and Agent tools, plus a Python 3.7+ interpreter (standard library only) for the skill's helper scripts (ids, file hashes, validation, report rendering).
 </p>
 
 <p align="center">
@@ -25,11 +25,11 @@
 
 security-scan reads a codebase the way a careful human auditor would, not the way a linter does. It starts by mapping the surface — the languages in play, where untrusted input enters, which dangerous operations that input could reach — before it commits to reading a single line in anger. Only once it has that mental model does it decide, deliberately, what's worth attacking: which chunks of code sit on a plausible path from an entry point to a sink, ranked by how directly the two connect.
 
-Then it attacks. Every chunk gets read in full, data flow traced first and guessed at never — no confirmed flow, no finding. But a bug this pipeline found is also the bug it's most motivated to believe, so nothing that comes out of a deep-dive is trusted yet. The pipeline spends as much effort trying to *kill* each finding as it spent producing it, and it does that twice, from two angles, in two passes that never share context with the stage that made the original claim.
+Then it attacks. Every chunk gets read in full, data flow traced first and guessed at never — no confirmed flow, no finding. But a bug this pipeline found is also the bug it's most motivated to believe, so nothing that comes out of a deep-dive is trusted yet. The pipeline spends as much effort trying to *kill* each finding as it spent producing it, and it does that twice, from two angles, in two passes that do not share context with the stage that made the original claim (stage 6 may verify inline on a very small run; stage 10 never does).
 
 The first pass, stage 6, asks whether a finding is actually exploitable. A fresh agent reopens the cited file itself — the earlier description is a claim, not evidence — walks the call chain outward looking for a real external entry point, and hunts specifically for whatever would defeat it: validation, framework encoding, an auth gate, a feature flag, code that's simply never called. Only a finding that survives being actively disbelieved earns a `TRUE_POSITIVE` verdict.
 
-The second pass, stage 10, asks a stranger and much less common question: does this code even exist? A different fresh agent checks every citation against the actual source — the file, the line, the function name at the sink, the route the exploit scenario claims, the code snippet itself — independent of what stage 6 decided about exploitability. This is the anti-hallucination gate. It exists because an LLM-driven pipeline that skips it will, sooner or later, confidently write up a vulnerability in a function that was refactored out of existence three commits ago, and nothing downstream would ever catch it.
+The second pass, stage 10, asks a stranger and much less common question: does this code even exist? A different fresh agent checks every citation against the actual source — the file, the line, the function name at the sink, the route the exploit scenario claims, the code snippet itself — independent of what stage 6 decided about exploitability (carried findings in an unchanged tree keep their prior check; see Cross-Run Memory). This is the anti-hallucination gate. It exists because an LLM-driven pipeline that skips it will, sooner or later, confidently write up a vulnerability in a function that was refactored out of existence three commits ago, and nothing downstream would ever catch it.
 
 Whatever survives both passes gets written to exactly one document, `findings.json` — and that document is the only thing allowed to know the truth. The Markdown report, the interactive HTML dashboard, and any proof-of-concept pages are all rendered *from* it, never written independently — that's what stops them disagreeing with each other.
 
@@ -50,11 +50,11 @@ Whatever survives both passes gets written to exactly one document, `findings.js
 3. **Decompose** — turn the survey and threat model into a risk-ranked hunting plan of chunks, plus repo-wide specialist-lens sweeps.
 4. **Deep-dive** — read every file in scope in full, trace data flow concretely, and write a finding only where there's a concrete exploit.
 5. **Prefilter** — mechanically drop test-path noise, hallucinated file references, low-confidence findings, and near-duplicates.
-6. **Adversarial verify** — a fresh agent per finding tries to prove it wrong: real entry point, no defeating control, real impact.
+6. **Adversarial verify** — a fresh agent per finding, or per same-function sibling group (inline on a very small run), tries to prove each wrong: real entry point, no defeating control, real impact.
 7. **Dedup** — collapse findings that describe the same underlying defect into one, keeping "also seen at" locations.
 8. **Chain analysis** — look at the whole surviving finding set together and connect bugs that are worse combined than alone.
 9. **Emit + validate JSON** — assemble `findings.json`, derive every id mechanically, and validate it against the schema.
-10. **Fact-verify** — a second, independent fresh agent checks every citation and claim against the actual source, regardless of stage 6's verdict.
+10. **Fact-verify** — a second, independent fresh agent checks every citation and claim against the actual source, regardless of stage 6's verdict; carried findings restored whole (same sink, unchanged cited files, previously fact-checked) skip stage 6; when the whole tree is also unchanged they skip stage 10 too, unless the snippet pre-check flags them, and the report discloses the skip count.
 11. **Render** — write the Markdown report, HTML dashboard, and any PoC pages from `findings.json` alone, then persist run history.
 
 ## 📦 Installation
@@ -147,7 +147,7 @@ To update later, run the same commands again — the `rm -rf` / `Remove-Item` li
 
 ## 🔬 Attack Coverage
 
-Beyond the per-chunk deep-dive, stages 3 and 4 also run repo-wide specialist sweeps — one per bug class, each gated on whether matching surface actually exists in this repo (no Terraform or CI config, no `iac` sweep; every gate decision, run or skip, gets recorded). Eleven of the thirteen lenses carry a HARD GATE — a specific citation the lens must produce before it's allowed to file anything — tuned to suppress that bug class's single most common false positive. The remaining two skip that tuning for different reasons: `wildcard`'s HARD GATE deliberately adds no narrowing, since an open mandate has no single characteristic false positive to gate on, while `crypto` has no HARD GATE at all — both fall back to the same baseline five-point self-verification gate every other finding in the review has to clear.
+Beyond the per-chunk deep-dive, stages 3 and 4 also run repo-wide specialist sweeps — one per bug class, each gated on whether matching surface actually exists in this repo (no Terraform or CI config, no `iac` sweep; every gate decision, run or skip, gets recorded). Eleven of the thirteen lenses carry a narrowing HARD GATE — a specific citation the lens must produce before it's allowed to file anything — tuned to suppress that bug class's single most common false positive. The remaining two skip that tuning for different reasons: `wildcard`'s HARD GATE deliberately adds no narrowing, since an open mandate has no single characteristic false positive to gate on, while `crypto` has no HARD GATE at all — both fall back to the same baseline five-point self-verification gate every other finding in the review has to clear.
 
 | Lens | When it runs | What it hunts |
 |---|---|---|
@@ -167,7 +167,7 @@ Beyond the per-chunk deep-dive, stages 3 and 4 also run repo-wide specialist swe
 
 ## 🧠 Cross-Run Memory
 
-Runs are additive by default. Point the skill at the same repo again and it loads every prior run's `findings.json` from `~/.claude/security-scan/<repo-slug>/`, then uses that history three ways: it won't spend a chunk re-proving something already confirmed, it weights the next hunting plan toward lenses and areas a prior run skipped or ran out of budget for, and it adds a dedicated chunk for every id that's been called both a true and a false positive across runs, so a contested verdict gets settled instead of left to disagree with itself indefinitely.
+Runs are additive by default. Point the skill at the same repo again and it loads every prior run's `findings.json` from `~/.claude/security-scan/<repo-slug>/`, then uses that history three ways: it won't spend a chunk re-proving something already confirmed, it weights the next hunting plan toward lenses and areas a prior run skipped or ran out of budget for, and it adds a dedicated chunk for every id that's been called both a true and a false positive across runs, so a contested verdict gets settled instead of left to disagree with itself indefinitely. Carried findings restored whole (same sink, unchanged cited files, previously fact-checked) skip stage 6; when the whole tree is also unchanged they skip stage 10 too, unless the snippet pre-check flags them, and the report discloses the skip count.
 
 Because each run is a non-deterministic pass over the same code — different chunks get read in a different order, different agents land on different judgment calls at the margin — a single run typically turns up only part of what several accumulated runs would find between them. That's the reason cross-run memory exists, not a gap it's papering over: re-running the same target repeatedly, and letting the pipeline skip what it already knows, is how coverage compounds instead of restarting from zero every time.
 
@@ -176,7 +176,7 @@ To ignore history and start clean, ask for a **fresh scan**. Every finding goes 
 ## 🛡️ Design Principles
 
 - **Only report what you can exploit.** A concrete payload and a concrete effect, stated in one sentence — "could potentially" isn't a finding, it's a hunch that hasn't finished being checked.
-- **The agent that checks a finding is never the agent that found it.** Stages 6 and 10 are both fresh agents with no context from, and no stake in, the pass that produced the original claim.
+- **The agent that fact-checks a finding is never the agent that found it.** Stage 10 always uses fresh agents with no context from, and no stake in, the pass that produced the original claim; stage 6 does too, except on a very small run where the orchestrator may verify inline.
 - **Severity requires impact, not a scary bug-class name.** "SQL injection" isn't a severity; "unauthenticated SQL injection reachable from the internet" is. Preconditions, access level, and blast radius get written down before a tier gets assigned.
 - **Defense-in-depth gaps are not vulnerabilities.** Code that works as designed, or that's already covered by a control elsewhere on the path, doesn't become a finding just because some other layer is theoretically absent.
 - **Every claim is checked against source before it reaches you.** Not just whether a finding is exploitable — whether the file, the line, the function name, and the code snippet it cites actually exist. That's what stage 10 is for.
