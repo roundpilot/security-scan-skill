@@ -6,10 +6,12 @@ Every `skills/security-scan/...`-rooted path below (e.g. `skills/security-scan/a
 
 Read this whole file before running s4 or s6. Point each `Agent` you spawn for s4, s6 or s10 at
 its section by path, telling it to read that section in full before anything else and apply it
-verbatim, never paraphrased, and to reply `BRIEF NOT READ` and stop if it cannot read a path it
-was given — the sections are the accumulated false-positive-suppression
-logic of the whole methodology. Paraphrasing them tends to quietly drop the precision they exist
-to add.
+verbatim, never paraphrased, and to reply `BRIEF NOT READ` and stop if it cannot read a section,
+lens or hints path it was pointed at (any other failed Read is evidence for its task, not a reason
+to stop) — the sections are the accumulated false-positive-suppression logic of the whole
+methodology. Paraphrasing them tends to quietly drop the precision they exist to add. Every
+dispatch includes the absolute target root, and repo-relative paths in the records resolve
+against it.
 
 ---
 
@@ -299,7 +301,9 @@ stage ever looked at the finding, so it is never skipped.
   "s10"}` entry to the finding's `verification.corrections[]` array (`was` and `now`
   hold that field's value before and after the fix), overwrite the field itself
   with the corrected value, and append `"s10"` to `verification.verified_by` as
-  above. The finding stays in `findings[]`. If any `CORRECTED:` line changed
+  above. The finding stays in `findings[]`. A `CORRECTED:` line about the
+  enclosing symbol writes no field (`findings.json` has none); it only feeds
+  the id recompute. If any `CORRECTED:` line changed
   `file`, `cwe`, or the enclosing symbol at `sink_ref` — the three inputs the
   finding's `id` is derived from, see
   `skills/security-scan/references/findings-schema.md` — recompute `id` by

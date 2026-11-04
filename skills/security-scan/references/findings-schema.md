@@ -47,7 +47,7 @@ One `run` object per scan invocation.
 | `tech_stack` | string[] | from s1 |
 | `mode` | enum | `additive` or `fresh` |
 | `prior_runs` | object[] | one entry per earlier run |
-| `apparently_fixed` | string[] | known-confirmed ids (see `cross-run.md`) absent from this run's `findings[]`; s9 writes it, s11 renders it as "No longer detected"; `[]` when there are none |
+| `apparently_fixed` | string[] | known-confirmed ids (see `cross-run.md`) absent from this run's `findings[]`, never a suffixed id or the bare id of a sibling set (`cross-run.md` §`s5`) while any id with the same base is in `findings[]`; s9 writes it, s11 renders it as "No longer detected"; `[]` when there are none |
 
 Each entry in `prior_runs` is its own object with three required fields: `n` (that prior run's number), `date` (that run's date), and `findings_count` (how many confirmed findings it had). These reuse two of the same field names as the outer `run` object but describe a different, earlier run each time.
 
@@ -113,7 +113,7 @@ It prints `<path>`, a tab, then the hash, one line per path (on Windows each lin
 
 **`status` semantics:** `new` = first seen this run, and `first_seen_run` equals `run.n`. `carried` = confirmed in a prior run and still present. `regressed` = was absent in the immediately previous run but confirmed in one before that, and is present again now.
 
-There is deliberately no `fixed` status. A finding that is no longer present is simply absent from `findings[]`; s9 records the "apparently fixed" list in `run.apparently_fixed` (the known-confirmed ids absent from this run's `findings[]`), and s11 renders that list rather than computing it.
+There is deliberately no `fixed` status. A finding that is no longer present is simply absent from `findings[]`; s9 records the "apparently fixed" list in `run.apparently_fixed` (see the `run` table), and s11 renders that list rather than computing it.
 
 ## `rejected[]`
 
@@ -190,7 +190,7 @@ python skills/security-scan/assets/finding_id.py --chain <step_id> [<step_id> ..
 
 **Do not compute either hash yourself.** A language model cannot compute SHA-256 reliably by hand, and a wrong-but-plausible-looking id is worse than an obviously missing one — it silently breaks cross-run matching instead of failing loudly. Always run the script, for both finding ids and chain ids.
 
-The result of either form is 16 lowercase hex characters, optionally followed by a collision suffix (`-2`, `-3`, ...) — the schema enforces the pattern `^[0-9a-f]{16}(-[0-9]+)?$` for every `id` in this document, `chains[]` included. Ids must be unique across `findings[]` and `rejected[]` combined *within a single run*; when distinct candidates derive the same id, as same-function siblings with one CWE do, s5 (where ids are derived) orders every one of them, including any later rejected, by its `sink_ref` line: the first keeps the bare id and the next get `-2`, `-3`, ... in that order, and s9 keeps the s5 suffixes. Record the collision in `coverage.truncation_notes`. `chains[]` ids occupy a separate namespace from `findings[]`/`rejected[]` — the `chain:` domain separator makes a cross-family collision structurally impossible — so they are not part of that combined-uniqueness check. A repeated `findings[]`/`rejected[]` id across different runs is the intended signal, not a collision — it is how a finding is recognized as `carried` or `regressed`. A repeated `chains[]` id across runs is the analogous signal for a chain — the same ordered step sequence was rediscovered — even though `chains[]` carries no `status` field of its own to record that fact.
+The result of either form is 16 lowercase hex characters, optionally followed by a collision suffix (`-2`, `-3`, ...) — the schema enforces the pattern `^[0-9a-f]{16}(-[0-9]+)?$` for every `id` in this document, `chains[]` included. Ids must be unique across `findings[]` and `rejected[]` combined *within a single run*; when distinct candidates derive the same id, as same-function siblings with one CWE do, s5 (where ids are derived) orders its survivors that share it, including any later rejected at s6 or s10, by `sink_ref` line, ties keeping s4 record order: the first keeps the bare id and the next get `-2`, `-3`, ... in that order, and s9 keeps the s5 suffixes. s5's own rejections, `DUPLICATE_OF` included, are numbered at s9 after every survivor, in s4 record order, each taking the first id of that sequence still free; a `DUPLICATE_OF` entry never takes the id of the candidate it duplicates. Record the collision in `coverage.truncation_notes`. A suffix ranks only that run's siblings, so it can shift between runs; `cross-run.md` keeps sibling sets out of carry-forward. `chains[]` ids occupy a separate namespace from `findings[]`/`rejected[]` — the `chain:` domain separator makes a cross-family collision structurally impossible — so they are not part of that combined-uniqueness check. A repeated `findings[]`/`rejected[]` id across different runs is the intended signal, not a collision — it is how a finding is recognized as `carried` or `regressed`. A repeated `chains[]` id across runs is the analogous signal for a chain — the same ordered step sequence was rediscovered — even though `chains[]` carries no `status` field of its own to record that fact.
 
 ## Validating
 

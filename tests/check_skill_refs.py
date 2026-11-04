@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Assert SKILL.md stays within budget and every `references/...`/`assets/...`
-citation and every `skills/security-scan/(references|assets)/...` path, in
+citation and every `skills/security-scan/...` path, in
 SKILL.md itself or in any references/*.md file, points at a path that
 actually exists."""
 import glob
@@ -15,8 +15,8 @@ SKILL = os.path.join(SKILL_DIR, "SKILL.md")
 BUDGET = 18432
 
 REF = re.compile(r"`((?:references|assets)/[A-Za-z0-9_./-]+)`")
-# rooted paths sit mid-span or in fenced commands; the last char is never a dot, so prose punctuation stays out
-ROOTED = re.compile(r"skills/security-scan/((?:references|assets)/[A-Za-z0-9_./-]*[A-Za-z0-9_/-])")
+# rooted paths, any first segment and bare directories included; the greedy run ends at a path boundary and never on a dot
+ROOTED = re.compile(r"skills/security-scan/([A-Za-z0-9_./-]*[A-Za-z0-9_/-])")
 
 
 def check_refs(path, problems):

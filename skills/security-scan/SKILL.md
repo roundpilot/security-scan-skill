@@ -40,8 +40,9 @@ Confirm two things with the user if either is unclear from context:
 
 A `skills/security-scan/...`-rooted command runs from the skill's install location; others run
 against the confirmed target. Hand agents absolute paths (install directory for
-`skills/security-scan/`), told to reply `BRIEF NOT READ` and stop if a Read fails; re-dispatch on
-that reply.
+`skills/security-scan/`) and the target root, told to reply `BRIEF NOT READ` and stop if a brief,
+lens or hints path fails to Read; fix it, re-dispatch once; a second failure goes in
+`coverage.truncation_notes`, ending that dispatch.
 
 Also check the repo's rough size (`git ls-files | wc -l`) — 20 files vs. 20,000 need different
 chunking, see s3.
@@ -156,12 +157,10 @@ each exclusion moves to `rejected[]` with the stated `reason_code`, `rejected_at
 - Derive each surviving candidate's id now with `assets/finding_id.py` per
   `references/findings-schema.md` — Deriving `id` (its three inputs are in the s4 record) and use
   it for the known-confirmed match and as the `ID:` label each sibling carries into s6.
-- **Carry forward**: if a candidate matches a known-confirmed id from `references/cross-run.md`
-  and isn't also contested, stamp `status: carried` and skip a fresh s6 pass. Apply
-  `references/cross-run.md` §`s5` — carry-forward exactly: the exit-status check, which records
-  are restored whole and which get only `first_seen_run`, `cvss_vector` and
-  `verification.verdict`, and the contested carve-out. Its `--compare` command runs once per scan,
-  here.
+- **Carry forward** known-confirmed candidates per `references/cross-run.md` §`s5` —
+  carry-forward: its exit-status check, its whole or three-field restore (`first_seen_run`,
+  `cvss_vector`, `verification.verdict`), and the contested, regressed and sibling exceptions.
+  Its `--compare` runs once per scan, here.
 - Group the remaining candidates by `(file, sink_symbol, vuln_class)`; a group of two or more goes
   to one s6 agent that verifies each on its own and returns one verdict per id — a sanitiser on one
   sibling never clears another.
@@ -253,8 +252,8 @@ chain); a recomputed `id` needs its `steps` entry updated. Either way, re-derive
 `id` with `assets/finding_id.py --chain` over the updated `steps` — a stale hash is well-formed
 and the validator won't catch it. A `CORRECTED:` that changes `file`, `source_ref`, `sink_ref` or
 `also_seen_at` re-runs `assets/file_hash.py` for that finding so `cited_file_hashes` stays
-complete. An id recompute uses the s4 `sink_symbol`, re-derived per §s4 if the sink moved to
-another function; keep the s4 records until s10 ends. Re-run
+complete. An id recompute uses the corrected enclosing symbol, else the s4 `sink_symbol`
+(re-derived per §s4 if the sink moved); keep the s4 records until s10 ends. Re-run
 `assets/validate_findings.py` and fix every violation before continuing — only then is
 `findings.json` final.
 

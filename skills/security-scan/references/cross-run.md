@@ -212,28 +212,40 @@ an unreadable or invalid prior document or a missing `<target>`): treat every ca
 changed, which is the second case below. Empty stdout after a failure is not "not listed".
 `--compare` is the only comparison. Never compare files, line numbers, or hashes by eye.
 
-- A known-confirmed candidate that is not also contested, whose id is in that document and which
-  `--compare` does **not** list: the cited files are unchanged. Restore the entire prior record —
-  every field, with `status` set to `carried` — and nothing more. `s10` skips it. The mechanical
-  snippet check, `assets/check_snippets_match_source.py`, still runs on a restored record: a
-  violation line (`<id>: <field>: ...`) that names a skipped finding removes it from the skip set,
-  and `s10` examines it like any other finding. Strip the CR from every line of its output:
-  violation lines `<id>: <field>: <message>`, a blank line and `N violation(s)`, or for a pass the
-  single line `OK: N finding(s) checked against source under <target>`; then, after a blank line,
-  the `--windows` section, a `## <id>` block of `### <path>:<start>-<end>` windows for **every**
+- A known-confirmed candidate that is not also contested and not in a sibling set (below), whose
+  id is in that document and which `--compare` does **not** list: the cited files are unchanged.
+  Restore the entire prior record — every field, with `status` set to `carried` — and nothing
+  more. `s10` skips it. The mechanical snippet check, `assets/check_snippets_match_source.py`,
+  still runs on a restored record: a violation line (`<id>: <field>: ...`) that names a skipped
+  finding removes it from the skip set, and `s10` examines it like any other finding. Strip the CR
+  from every line of its output: violation lines `<id>: <field>: <message>`, a blank line and
+  `N violation(s)`, or for a pass the single line
+  `OK: N finding(s) checked against source under <target>`; then, after a blank line, the
+  `--windows` section, a `## <id>` block of `### <path>:<start>-<end>` windows for **every**
   finding. Key pass/fail on the violation lines only. Proceed only on exit 0 (no violations) or 1
   (violations listed); any other exit means nothing was checked, so fix the invocation and re-run
-  before writing any pre-check line or finalising the skip set. Empty output after a failure is
-  never a pass. The skip set holds only records this run
-  restored whole. After that check, `s10` appends
-  `"s10-skipped-unchanged"` to `verification.verified_by` (once, if absent) on each finding it
-  finally skips and on no other, because the mark asserts a fact only `s10` knows.
+  before writing any pre-check line or finalising the skip set. If its stderr `error:` line names
+  a source file rather than the invocation (the findings document or the arguments), re-running
+  cannot fix it: empty the skip set and dispatch every finding to `s10` without pre-check lines or
+  windows, as a failed `--compare` treats every carried finding as changed. Empty output after a
+  failure is never a pass. The skip set holds only records this run restored whole. After that
+  check, `s10` appends `"s10-skipped-unchanged"` to `verification.verified_by` (once, if absent)
+  on each finding it finally skips and on no other, because the mark asserts a fact only `s10`
+  knows.
 - The same candidate when `--compare` **lists** the id, or the prior run has no
   `cited_file_hashes` (it predates schema 1.1): restore only `first_seen_run`, `cvss_vector`, and
   `verification.verdict`; `verified_by` and `corrections` accumulate fresh this run. It goes
-  through `s10` like any other finding. If that id is in a sibling set (it carries a `-2`, `-3`,
-  ... suffix, or a sibling does this run), it also gets a fresh `s6` pass: an edit to its file may
-  have reordered the siblings and moved the suffixes.
+  through `s10` like any other finding.
+
+A **sibling set** is two or more entries sharing a base id (the 16 hex characters before any
+`-2`, `-3`, ... suffix), counted over this run's `s5` survivors **and** the prior document's
+`findings[]` and `rejected[]`, ignoring `DUPLICATE_OF` rejections. A suffix ranks only the
+siblings that reached `s5` that run (`findings-schema.md`, "Deriving `id`"), so it can shift
+between runs even on an unchanged file. Siblings therefore never ride carry-forward: every
+candidate in a sibling set gets a fresh `s6` pass and, where it would otherwise be carried, takes
+the second case above whatever `--compare` says. Such a candidate is never restored whole and
+never enters the `s10` skip set. An unstable suffix may cost a fresh verification, never a wrong
+verdict.
 
 "Don't re-hunt known-confirmed" (`s3`, above) means don't dedicate a chunk whose sole purpose is
 re-proving something already proven — it does not make that location invisible. If no chunk
@@ -257,7 +269,9 @@ gets a full `s6` and `s10`.
 
 Reports new / carried / regressed from each finding's `status`, and the apparently-fixed list from
 `run.apparently_fixed`. `s9` fills that field: the known-confirmed ids (from `s0`) that are not in
-this run's `findings[]`. `s11` reads it from `findings.json` and never diffs ids itself.
+this run's `findings[]`, except that it never lists a suffixed id, or the bare id of a sibling set,
+while any id with the same base is in this run's `findings[]` (its suffix may only have shifted).
+`s11` reads it from `findings.json` and never diffs ids itself.
 
 **A known-confirmed id absent from this run is not a claim that the bug is fixed.** The tool
 cannot make that claim — absence is equally consistent with "the run didn't look there," per the
