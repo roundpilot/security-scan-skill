@@ -31,8 +31,8 @@ def _finding(finding_id, path, data):
             "cited_file_hashes": [{"path": path, "sha256": mod.normalised_sha256(data)}]}
 
 
-def _run(args):
-    return subprocess.run([sys.executable, CLI] + args, capture_output=True, text=True)
+def _run(args, env=None):
+    return subprocess.run([sys.executable, CLI] + args, capture_output=True, encoding="utf-8", env=env)
 
 
 class TestNormalisedSha256(unittest.TestCase):
@@ -103,6 +103,16 @@ class TestCli(unittest.TestCase):
             "a.py\t" + mod.normalised_sha256(b"x = 1\n"),
             "b.py\t" + mod.normalised_sha256(b"y = 2\n"),
         ])
+
+    def test_cli_non_ascii_path_no_traceback(self):
+        name = "%s%s.py" % (chr(0x142), chr(0x4E2D))  # l-stroke and CJK: neither fits in cp1252
+        with tempfile.TemporaryDirectory() as d:
+            _write(d, name, b"x = 1\n")
+            narrow = dict(os.environ, PYTHONIOENCODING="cp1252")  # a narrow stdout, as on a Windows pipe
+            proc = _run([d, name], env=narrow)
+        self.assertNotIn("Traceback", proc.stderr)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(proc.stdout.splitlines(), [name + "\t" + mod.normalised_sha256(b"x = 1\n")])
 
     def test_cli_missing_path_exits_2(self):
         with tempfile.TemporaryDirectory() as d:
@@ -237,20 +247,24 @@ class TestChangedFindings(unittest.TestCase):
                     self.assertEqual(mod.changed_findings(prior, d), ["aaaa1111bbbb2222"])
 
     def test_compare_uncited_file_is_changed(self):
+        cited = {"file": "a.py", "source_ref": "b.py", "sink_ref": "c.py", "also_seen_at": "d.py"}
         with tempfile.TemporaryDirectory() as d:
-            for name in ("a.py", "b.py", "c.py", "d.py"):
+            for name in cited.values():
                 _write(d, name, b"v = 1\n")
-            refs = {"file": "a.py", "source_ref": "b.py:1", "sink_ref": "c.py:2",
-                    "also_seen_at": ["d.py:3"]}
-            hashed_all = [{"path": n, "sha256": mod.normalised_sha256(b"v = 1\n")}
-                          for n in ("a.py", "b.py", "c.py", "d.py")]
-            partial = dict(refs, id="aaaa1111bbbb2222", cited_file_hashes=hashed_all[1:2])  # b.py only
-            full = dict(refs, id="bbbb1111bbbb2222", cited_file_hashes=hashed_all)
-            prior = {"findings": [partial, full]}
-            self.assertEqual(mod.changed_findings(prior, d), ["aaaa1111bbbb2222"])
+            hashed_all = [{"path": n, "sha256": mod.normalised_sha256(b"v = 1\n")} for n in cited.values()]
+            full = {"id": "bbbb1111bbbb2222", "file": "a.py", "source_ref": "b.py:1", "sink_ref": "c.py:2",
+                    "also_seen_at": ["d.py:3"], "cited_file_hashes": hashed_all}
+            self.assertEqual(mod.changed_findings({"findings": [full]}, d), [])
+            for ref, name in cited.items():
+                with self.subTest(unhashed=ref):
+                    # every other cited file is hashed and unchanged, so only this ref can mark it changed
+                    hashes = [h for h in hashed_all if h["path"] != name]
+                    partial = dict(full, id="aaaa1111bbbb2222", cited_file_hashes=hashes)
+                    prior = {"findings": [partial, full]}
+                    self.assertEqual(mod.changed_findings(prior, d), ["aaaa1111bbbb2222"])
             for name in ("a.py", "c.py", "d.py"):
                 _write(d, name, b"v = 2\n")
-            self.assertEqual(mod.changed_findings(prior, d), ["aaaa1111bbbb2222", "bbbb1111bbbb2222"])
+            self.assertEqual(mod.changed_findings({"findings": [full]}, d), ["bbbb1111bbbb2222"])
 
 
 if __name__ == "__main__":

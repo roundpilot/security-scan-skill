@@ -99,6 +99,9 @@ def _print_usage():
 
 
 def main(argv):
+    # a narrow stdout (cp1252 on a Windows pipe) cannot carry arbitrary paths
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     if len(argv) >= 2 and argv[1] == "--compare":
         if len(argv) != 4:
             _print_usage()

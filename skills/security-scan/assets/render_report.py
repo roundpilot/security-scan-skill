@@ -83,6 +83,9 @@ def _app_name(run):
     name = PureWindowsPath(run["target_path"]).name
     if not name:
         raise MissingField(None, "run.target_path (has no directory name)")
+    # the name becomes part of the report file names
+    if re.search(r"[\x00-\x1f\x7f-\x9f]", name):
+        raise MissingField(None, "run.target_path (directory name has a control character)")
     return name
 
 

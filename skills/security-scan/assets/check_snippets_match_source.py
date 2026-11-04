@@ -9,7 +9,7 @@ the file." A snippet that splices together two lines that are not actually
 adjacent in the source (e.g. a function's signature spliced onto its last
 statement, skipping the body in between) describes code that does not
 exist, and must fail here even though every individual line it quotes is
-real.
+real. A snippet line may hold one `[REDACTED]` in place of a credential value.
 
 Usage: python check_snippets_match_source.py <findings.json> <target-repo-root> [--windows [N]]
 Exit:  0 clean | 1 with one line per violation (finding id, field, and what
@@ -29,6 +29,7 @@ import sys
 DEFAULT_RADIUS = 30
 USAGE = "usage: check_snippets_match_source.py <findings.json> <target-repo-root> [--windows [N]]"
 MAX_LINE = 500
+REDACTED = "[REDACTED]"  # stands for a credential value in a snippet line
 CONTROLS = {code: 0xFFFD for code in range(32) if code != 9}  # C0 controls other than tab
 
 
@@ -39,11 +40,11 @@ def _read_source(path):
 
 
 def _split_lines(text):
-    """Split text on LF only, dropping one trailing CR per line, so numbers match an editor (splitlines also breaks on FF, VT, NEL)."""
-    lines = text.split("\n")
+    """Split text on CRLF, LF or lone CR, as file_hash does, so numbers match an editor (splitlines also breaks on FF, VT, NEL)."""
+    lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
     if lines[-1] == "":
         lines.pop()
-    return [line[:-1] if line.endswith("\r") else line for line in lines]
+    return lines
 
 
 def _real_under(root, rel):
@@ -84,13 +85,24 @@ def _line_matches(source_line, snippet_line):
     fabrication. The exact match is always tried first; the
     comment-tolerant form only ever narrows a SOURCE line by stripping a
     trailing comment, never rewrites a snippet line, so it cannot paper
-    over missing or extra code -- only a trailing comment."""
-    if source_line == snippet_line:
+    over missing or extra code -- only a trailing comment. A single
+    REDACTED marker in the snippet line stands for a non-empty credential
+    value between the text before it and the text after it."""
+    if _same_line(source_line, snippet_line):
         return True
     comment_at = source_line.find(" #")
     if comment_at > 0:
-        return source_line[:comment_at].rstrip() == snippet_line
+        return _same_line(source_line[:comment_at].rstrip(), snippet_line)
     return False
+
+
+def _same_line(source_line, snippet_line):
+    """True if the lines are equal, or the snippet's one REDACTED marker covers a non-empty run of the source."""
+    if snippet_line.count(REDACTED) != 1:
+        return source_line == snippet_line
+    before, after = snippet_line.split(REDACTED)
+    return (len(source_line) > len(before) + len(after)
+            and source_line.startswith(before) and source_line.endswith(after))
 
 
 def _find_occurrences(source_kept, snippet_kept):

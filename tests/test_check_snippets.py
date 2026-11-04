@@ -345,6 +345,75 @@ class TestCheckPhaseConfinement(unittest.TestCase):
 
 
 
+class TestSnippetMatching(unittest.TestCase):
+    """Failing cases for the checks that catch a fabricated or misplaced snippet."""
+
+    def _check(self, source, finding):
+        with tempfile.TemporaryDirectory() as d:
+            _write(d, "app.py", source)
+            return _run([_doc(d, [finding]), d])
+
+    def test_splice_of_non_adjacent_lines_is_a_snippet_violation(self):
+        proc = self._check(_lines(10), _finding(line_start=4, line_end=6, code_snippet="line 4\nline 6"))
+        self.assertEqual(proc.returncode, 1, proc.stdout)
+        self.assertIn("f1: code_snippet: does not appear verbatim", proc.stdout)
+        self.assertIn("\n1 violation(s)", proc.stdout)
+
+    def test_range_that_does_not_bracket_the_snippet_is_a_line_violation(self):
+        cases = {"range after it": (_finding(line_start=7, line_end=8), "7-8", "5-5"),
+                 "range covering half": (_finding(code_snippet="line 4\nline 5"), "5-5", "4-5")}
+        for label, (finding, cited, found) in cases.items():
+            with self.subTest(label):
+                proc = self._check(_lines(10), finding)
+                self.assertEqual(proc.returncode, 1, proc.stdout)
+                self.assertIn("f1: line_start/line_end: cited range %s does not bracket the actual occurrence "
+                              "of code_snippet in app.py (found at line(s) %s)" % (cited, found), proc.stdout)
+                self.assertIn("\n1 violation(s)", proc.stdout)
+
+    def test_trailing_comment_is_tolerated_only_on_the_source_side(self):
+        one = dict(line_start=1, line_end=1, source_ref="app.py:1", sink_ref="app.py:1")
+        cases = [(b"x = 1  # nosec\n", "x = 1", 0),  # a pragma left out of the snippet
+                 (b"x = 1  # y = 2\n", "y = 2", 1),  # code that only exists inside a comment
+                 (b"x = 1\n", "x = 1  # nosec", 1),  # a comment the source does not have
+                 (b"url = base#frag\n", "url = base", 1)]  # a # with no space before it is code
+        for source, snippet, code in cases:
+            with self.subTest(source=source, snippet=snippet):
+                proc = self._check(source, _finding(code_snippet=snippet, **one))
+                self.assertEqual(proc.returncode, code, proc.stdout)
+                if code:
+                    self.assertIn("f1: code_snippet: does not appear verbatim", proc.stdout)
+
+
+class TestRedactedCredential(unittest.TestCase):
+    """A snippet line may stand `[REDACTED]` in for a credential value."""
+
+    def test_redacted_fixture_key_line_matches(self):
+        with open(RUNS[0], encoding="utf-8") as fh:
+            finding = next(f for f in json.load(fh)["findings"] if f["file"] == "app/config.py")
+        with open(os.path.join(FIXTURE, "app", "config.py"), encoding="utf-8") as fh:
+            source = fh.read().split("\n")[finding["line_start"] - 1]
+        # the value is never written here or printed: the redacted line is built from the source at run time
+        before, value, after = source.split('"', 2)
+        self.assertTrue(value)
+        redacted = '%s"[REDACTED]"%s' % (before, after)
+        self.assertFalse(value in redacted)  # not assertNotIn, whose message would print the value
+        with tempfile.TemporaryDirectory() as d:
+            proc = _run([_doc(d, [dict(finding, code_snippet=redacted)]), FIXTURE])
+        self.assertEqual(proc.returncode, 0, proc.stdout)
+
+    def test_marker_matches_only_with_its_context_and_a_value(self):
+        cases = [('KEY = "abc123"', 'KEY = "[REDACTED]"', True),
+                 ('KEY = "abc123"  # nosec', 'KEY = "[REDACTED]"', True),  # with a pragma left out
+                 ('KEY = "abc123"', 'TOKEN = "[REDACTED]"', False),  # missing prefix
+                 ('KEY = "abc123"', 'KEY = "[REDACTED]";', False),  # missing suffix
+                 ('KEY = ""', 'KEY = "[REDACTED]"', False),  # empty gap
+                 ('ab', 'ab[REDACTED]b', False),  # prefix and suffix would overlap
+                 ('PAIR = ("k1", "k2")', 'PAIR = ("[REDACTED]", "[REDACTED]")', False)]  # two markers
+        for source, snippet, expected in cases:
+            with self.subTest(source=source, snippet=snippet):
+                self.assertIs(mod._line_matches(source, snippet), expected)
+
+
 class TestWindowContent(unittest.TestCase):
     """What a window line may hold: numbered by LF alone, no control characters, a length cap."""
 
@@ -372,6 +441,16 @@ class TestWindowContent(unittest.TestCase):
             plain = _run([doc, d])
         self.assertEqual(window, "### app.py:1-3\n    1| line 1\n    2| line 2\n    3| line 3")
         self.assertEqual(plain.returncode, 0, plain.stdout)
+
+    def test_cr_only_source_breaks_lines_like_an_editor(self):
+        with tempfile.TemporaryDirectory() as d:
+            _write(d, "app.py", b"import os\rdef f(x):\r    os.system(x)\r")
+            doc = _doc(d, [_finding(line_start=2, line_end=3, code_snippet="def f(x):\n    os.system(x)",
+                                    source_ref="app.py:2", sink_ref="app.py:3")])
+            plain = _run([doc, d])
+            window = mod.windows_for_finding({"source_ref": "app.py:2"}, d, radius=0)
+        self.assertEqual(plain.returncode, 0, plain.stdout)
+        self.assertEqual(window, "### app.py:2-2\n    2| def f(x):")
 
     def test_long_lines_are_capped(self):
         with tempfile.TemporaryDirectory() as d:

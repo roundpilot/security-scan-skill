@@ -21,19 +21,19 @@ def load_valid():
         return json.load(fh)
 
 
-def validate_path(path):
+def validate_path(path, env=None):
     proc = subprocess.run(
-        [sys.executable, VALIDATOR, path], capture_output=True, text=True
+        [sys.executable, VALIDATOR, path], capture_output=True, encoding="utf-8", env=env
     )
     return proc.returncode, proc.stdout + proc.stderr
 
 
-def validate_doc(doc):
+def validate_doc(doc, env=None):
     fd, path = tempfile.mkstemp(suffix=".json")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             json.dump(doc, fh)
-        return validate_path(path)
+        return validate_path(path, env)
     finally:
         os.unlink(path)
 
@@ -404,6 +404,17 @@ class TestSchema11(unittest.TestCase):
                 code, out = validate_doc(doc)
                 self.assertEqual(code, 1, out)
                 self.assertNotIn("Traceback", out)
+
+    def test_non_ascii_path_on_narrow_stdout_no_traceback(self):
+        doc = load_valid()
+        name = "sub/%s.py" % chr(0x6587)  # CJK: does not fit in cp1252
+        doc["findings"][0]["file"] = name
+        narrow = dict(os.environ, PYTHONIOENCODING="cp1252")  # a narrow stdout, as on a Windows pipe
+        code, out = validate_doc(doc, env=narrow)
+        self.assertNotIn("Traceback", out)
+        self.assertEqual(code, 1, out)
+        self.assertIn("cited_file_hashes does not include file %r" % name, out)
+        self.assertIn("does not recompute", out)  # the violation after it is still printed
 
     def test_cited_file_hashes_malformed_never_raises(self):
         # Pins each isinstance guard in the cited_file_hashes cross-check: none may raise.

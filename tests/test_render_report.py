@@ -494,6 +494,21 @@ class TestRenderReport(unittest.TestCase):
         doc["chains"][0].update(poc_generated=True, poc_path="security-scan/poc_x.html")
         self.assertIn("- **PoC page:** `security-scan/poc_x.html`", mod.render_markdown(doc))
 
+    def test_control_character_in_target_name_exits_1_naming_the_field(self):
+        for name in ("a\x00b", "a\x1bb", "a\nb", "a\x7fb"):
+            doc = _load(VALID)
+            doc["run"]["target_path"] = "C:/x/" + name
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp:
+                out = os.path.join(tmp, "out")
+                proc = _cli([_write_json(tmp, doc), "--template-dir", ASSETS, "--out-dir", out])
+                self.assertNotIn("Traceback", proc.stderr)
+                self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+                self.assertIn("run.target_path (directory name has a control character)", proc.stdout)
+                self.assertFalse(os.path.exists(out), "nothing may be written on a missing field")
+        doc = _load(VALID)
+        doc["run"]["target_path"] = "C:/a\x00b/demo"  # only the name reaches a file name; the rest is escaped
+        self.assertIn("**Target:** `C:/a\\x00b/demo`", mod.render_markdown(doc))
+
     def test_s10_skip_count_rendered(self):
         doc = _load(RUNS[1])
         md, page = _render(doc)

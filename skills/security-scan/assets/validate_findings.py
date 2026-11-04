@@ -178,6 +178,9 @@ def cross_checks(doc, errs):
 
 
 def main(argv):
+    # a narrow stdout (cp1252 on a Windows pipe) cannot carry arbitrary ids or paths
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     if len(argv) < 2:
         print("usage: validate_findings.py <findings.json> [schema.json]", file=sys.stderr)
         return 2
