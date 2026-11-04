@@ -1,0 +1,815 @@
+<!DOCTYPE html>
+<!-- Modified from visa/visa-vulnerability-agentic-harness (https://github.com/visa/visa-vulnerability-agentic-harness), Apache License 2.0, Copyright 2026 Visa, Inc. See NOTICE for details. -->
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Security Scan — vulnerable-app</title>
+<style>
+  :root {
+    --bg: #0a0e1a;
+    --surface: #111827;
+    --surface2: #1a2236;
+    --border: #1e293b;
+    --text: #e2e8f0;
+    --text-muted: #94a3b8;
+    --critical: #ff3b5c;
+    --critical-bg: rgba(255,59,92,.08);
+    --high: #ff8c42;
+    --high-bg: rgba(255,140,66,.08);
+    --medium: #fbbf24;
+    --medium-bg: rgba(251,191,36,.08);
+    --low: #60a5fa;
+    --low-bg: rgba(96,165,250,.08);
+    --info: #a78bfa;
+    --info-bg: rgba(167,139,250,.08);
+    --accent: #06b6d4;
+    --positive: #34d399;
+    --chain: #e879f9;
+    --chain-bg: rgba(232,121,249,.06);
+    --header-text: #e2e8f0;
+    --header-text-muted: #94a3b8;
+    --radius: 12px;
+  }
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body { font-family:'Segoe UI',system-ui,-apple-system,sans-serif; background:var(--bg); color:var(--text); line-height:1.6; }
+  .container { max-width:1200px; margin:0 auto; padding:20px; }
+
+  /* ── Header ── */
+  .header { background:linear-gradient(135deg,#0f172a 0%,#1e1b4b 50%,#0f172a 100%); border:1px solid var(--border); border-radius:var(--radius); padding:40px; margin-bottom:24px; position:relative; overflow:hidden; }
+  .header::before { content:''; position:absolute; top:-50%; left:-50%; width:200%; height:200%; background:radial-gradient(circle at 30% 50%,rgba(6,182,212,.06) 0%,transparent 50%); pointer-events:none; }
+  .header h1 { font-size:2rem; font-weight:700; color:var(--header-text); letter-spacing:-.01em; margin-bottom:4px; }
+  .header .subtitle { color:var(--header-text-muted); font-size:.95rem; }
+  .header .meta { display:flex; gap:24px; margin-top:16px; flex-wrap:wrap; }
+  .header .meta-item { display:flex; align-items:center; gap:6px; font-size:.85rem; color:var(--header-text-muted); }
+  .header .meta-item .val { color:var(--header-text); font-weight:600; }
+
+  /* ── Stats Grid ── */
+  .stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:16px; margin-bottom:24px; }
+  .stat-card { background:var(--surface); border:1px solid var(--border); border-radius:var(--radius); padding:20px; text-align:center; transition:transform .2s,border-color .2s; }
+  .stat-card:hover { transform:translateY(-2px); border-color:var(--accent); }
+  .stat-card .stat-value { font-size:2rem; font-weight:700; }
+  .stat-card .stat-label { color:var(--text-muted); font-size:.8rem; text-transform:uppercase; letter-spacing:.05em; }
+  .stat-card.critical .stat-value { color:var(--critical); }
+  .stat-card.high .stat-value { color:var(--high); }
+  .stat-card.medium .stat-value { color:var(--medium); }
+  .stat-card.low .stat-value { color:var(--low); }
+  .stat-card.info .stat-value { color:var(--info); }
+  .stat-card.total .stat-value { color:var(--accent); }
+  .stat-card.chains .stat-value { color:var(--chain); }
+
+  /* ── Pipeline ── */
+  .pipeline { background:var(--surface); border:1px solid var(--border); border-radius:var(--radius); padding:24px; margin-bottom:24px; }
+  .pipeline h2 { font-size:1.1rem; color:var(--accent); margin-bottom:16px; }
+  .pipeline-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(120px,1fr)); gap:8px; }
+  .pipeline-stage { background:var(--surface2); border-radius:8px; padding:12px; text-align:center; border:1px solid transparent; }
+  .pipeline-stage.done { border-color:var(--positive); }
+  .pipeline-stage .stage-id { font-size:.7rem; color:var(--text-muted); text-transform:uppercase; letter-spacing:.1em; }
+  .pipeline-stage .stage-name { font-size:.85rem; font-weight:600; margin:4px 0; }
+  .pipeline-stage .stage-result { font-size:.75rem; color:var(--positive); }
+
+  /* ── Sections ── */
+  .section { margin-bottom:24px; }
+  .section-title { font-size:1.3rem; font-weight:700; margin-bottom:16px; padding-bottom:8px; border-bottom:2px solid var(--border); display:flex; align-items:center; gap:8px; }
+  .section-title .sev-dot { width:12px; height:12px; border-radius:50%; display:inline-block; }
+  .section-title .sev-dot.critical { background:var(--critical); }
+  .section-title .sev-dot.high { background:var(--high); }
+  .section-title .sev-dot.medium { background:var(--medium); }
+  .section-title .sev-dot.low { background:var(--low); }
+  .section-title .sev-dot.info { background:var(--info); }
+
+  /* ── Vulnerability Cards ── */
+  .vuln-card { background:var(--surface); border:1px solid var(--border); border-radius:var(--radius); margin-bottom:12px; overflow:hidden; transition:border-color .2s; }
+  .vuln-card.critical { border-color:rgba(255,59,92,.32); }
+  .vuln-card.high { border-color:rgba(255,140,66,.32); }
+  .vuln-card.medium { border-color:rgba(251,191,36,.32); }
+  .vuln-card.low { border-color:rgba(96,165,250,.32); }
+  .vuln-card.info { border-color:rgba(167,139,250,.32); }
+  .vuln-card:hover { border-color:var(--accent); }
+
+  .vuln-header { padding:16px 20px; cursor:pointer; display:flex; justify-content:space-between; align-items:center; }
+  .vuln-header:hover { background:var(--surface2); }
+  .vuln-header-left { display:flex; align-items:center; gap:12px; flex:1; min-width:0; }
+  .vuln-id { font-weight:700; font-size:.85rem; white-space:nowrap; padding:2px 8px; border-radius:4px; }
+  .vuln-id.critical { background:var(--critical-bg); color:var(--critical); }
+  .vuln-id.high { background:var(--high-bg); color:var(--high); }
+  .vuln-id.medium { background:var(--medium-bg); color:var(--medium); }
+  .vuln-id.low { background:var(--low-bg); color:var(--low); }
+  .vuln-id.info { background:var(--info-bg); color:var(--info); }
+  .vuln-title { font-weight:600; font-size:.95rem; }
+  .vuln-meta { display:flex; gap:8px; align-items:center; flex-wrap:wrap; flex-shrink:0; }
+  .badge { padding:2px 8px; border-radius:4px; font-size:.7rem; font-weight:600; text-transform:uppercase; letter-spacing:.05em; }
+  .badge-cwe { background:rgba(6,182,212,.15); color:var(--accent); }
+  .badge-conf { background:rgba(148,163,184,.15); color:var(--text-muted); }
+  .badge-cvss { background:rgba(167,139,250,.15); color:var(--info); font-family:monospace; text-transform:none; letter-spacing:0; }
+  .badge-threat { background:rgba(148,163,184,.15); color:var(--text-muted); font-family:monospace; text-transform:none; letter-spacing:0; }
+  .badge-sev.critical { background:var(--critical-bg); color:var(--critical); }
+  .badge-sev.high { background:var(--high-bg); color:var(--high); }
+  .badge-sev.medium { background:var(--medium-bg); color:var(--medium); }
+  .badge-sev.low { background:var(--low-bg); color:var(--low); }
+  .badge-sev.info { background:var(--info-bg); color:var(--info); }
+  .badge-status.new { background:rgba(6,182,212,.15); color:var(--accent); }
+  .badge-status.carried { background:rgba(148,163,184,.15); color:var(--text-muted); }
+  .badge-status.regressed { background:var(--critical-bg); color:var(--critical); }
+  .badge-reason { background:rgba(167,139,250,.15); color:var(--info); }
+  .badge-stage { background:rgba(148,163,184,.15); color:var(--text-muted); font-family:monospace; text-transform:none; letter-spacing:0; }
+  .chevron { transition:transform .3s; color:var(--text-muted); font-size:1.2rem; }
+  .chevron.open { transform:rotate(180deg); }
+
+  .vuln-body { display:none; padding:0 20px 20px; }
+  .vuln-body.open { display:block; }
+  .vuln-detail { margin-bottom:16px; }
+  .vuln-detail-label { font-size:.75rem; text-transform:uppercase; letter-spacing:.08em; color:var(--text-muted); margin-bottom:4px; font-weight:600; }
+  .vuln-detail-content { font-size:.9rem; color:var(--text); }
+  .vuln-detail-content p { margin-bottom:8px; }
+
+  /* ── Exploit Scenario Callout ── */
+  .callout-exploit { background:linear-gradient(135deg,rgba(255,59,92,.06) 0%,rgba(255,140,66,.04) 100%); border:1px solid rgba(255,59,92,.28); border-radius:var(--radius); padding:16px 20px; margin-bottom:16px; }
+  .callout-exploit .callout-header { display:flex; align-items:center; gap:8px; margin-bottom:8px; }
+  .callout-exploit .callout-icon { font-size:1rem; }
+  .callout-exploit .callout-title { font-size:.75rem; text-transform:uppercase; letter-spacing:.08em; color:var(--critical); font-weight:700; }
+  .callout-exploit .callout-body { font-size:.9rem; color:var(--text); line-height:1.7; }
+
+  /* ── Recommendation Callout ── */
+  .callout-recommend { background:linear-gradient(135deg,rgba(52,211,153,.06) 0%,rgba(6,182,212,.04) 100%); border:1px solid rgba(52,211,153,.28); border-radius:var(--radius); padding:16px 20px; margin-bottom:16px; }
+  .callout-recommend .callout-header { display:flex; align-items:center; gap:8px; margin-bottom:8px; }
+  .callout-recommend .callout-icon { font-size:1rem; }
+  .callout-recommend .callout-title { font-size:.75rem; text-transform:uppercase; letter-spacing:.08em; color:var(--positive); font-weight:700; }
+  .callout-recommend .callout-body { font-size:.9rem; color:var(--text); line-height:1.7; }
+
+  /* ── Code Blocks & Locations ── */
+  .code-block { background:#0d1117; border:1px solid #21262d; border-radius:8px; padding:16px; font-family:'Cascadia Code','Fira Code',monospace; font-size:.82rem; line-height:1.7; overflow-x:auto; white-space:pre-wrap; word-break:break-all; color:#c9d1d9; }
+  .vuln-location { display:inline-flex; align-items:center; gap:4px; background:var(--surface2); padding:2px 8px; border-radius:4px; font-size:.8rem; color:var(--accent); font-family:monospace; margin-top:4px; word-break:break-all; }
+  .vuln-grid { display:grid; grid-template-columns:1fr 1fr; gap:16px; }
+  @media (max-width:768px) { .vuln-grid { grid-template-columns:1fr; } }
+
+  /* ── Chain Cards ── */
+  .chain-card { background:var(--chain-bg); border:1px solid rgba(232,121,249,.2); border-radius:var(--radius); padding:20px; margin-bottom:12px; }
+  .chain-card h3 { color:var(--chain); font-size:1rem; margin-bottom:8px; display:flex; align-items:center; gap:8px; }
+  .chain-sev { padding:2px 8px; border-radius:4px; font-size:.7rem; font-weight:700; }
+  .chain-sev.critical { background:var(--critical-bg); color:var(--critical); }
+  .chain-sev.high { background:var(--high-bg); color:var(--high); }
+  .chain-flow { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin:12px 0; padding:12px; background:rgba(0,0,0,.2); border-radius:8px; }
+  .chain-step { background:var(--surface2); padding:4px 10px; border-radius:6px; font-size:.82rem; font-weight:600; color:var(--text); border:1px solid var(--border); }
+  .chain-arrow { color:var(--chain); font-weight:700; }
+  .chain-desc { font-size:.88rem; color:var(--text-muted); }
+
+  /* ── Positive Controls ── */
+  .positive-card { background:rgba(52,211,153,.05); border:1px solid rgba(52,211,153,.2); border-radius:var(--radius); padding:16px; margin-bottom:8px; }
+  .positive-card h4 { color:var(--positive); font-size:.9rem; margin-bottom:4px; }
+  .positive-card p { color:var(--text-muted); font-size:.85rem; }
+
+  /* ── Audit Trail (rejected findings) ── */
+  .rejected-card { background:var(--surface); border:1px solid var(--border); border-radius:var(--radius); padding:16px 20px; margin-bottom:12px; }
+  .rejected-header { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:12px; }
+  .vuln-id.rejected { background:var(--surface2); color:var(--text-muted); }
+  .empty-state { color:var(--text-muted); font-size:.9rem; font-style:italic; padding:8px 2px 16px; }
+
+  /* ── Mini stat tiles (Coverage counts, Since-Last-Run tallies) ── */
+  .mini-stat-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(140px,1fr)); gap:12px; margin:4px 0 16px; }
+  .mini-stat { background:var(--surface2); border-radius:8px; padding:14px; text-align:center; }
+  .mini-stat-value { font-size:1.4rem; font-weight:700; color:var(--text); }
+  .mini-stat-label { color:var(--text-muted); font-size:.75rem; text-transform:uppercase; letter-spacing:.05em; margin-top:2px; }
+  .mini-stat.new .mini-stat-value { color:var(--accent); }
+  .mini-stat.carried .mini-stat-value { color:var(--text-muted); }
+  .mini-stat.regressed .mini-stat-value { color:var(--critical); }
+
+  /* ── Coverage: skipped-lens list ── */
+  .skip-list { display:flex; flex-direction:column; gap:6px; }
+  .skip-item { display:flex; gap:8px; align-items:baseline; font-size:.85rem; flex-wrap:wrap; }
+  .skip-lens { font-family:monospace; background:var(--surface2); color:var(--text-muted); padding:2px 8px; border-radius:4px; font-size:.78rem; white-space:nowrap; }
+  .skip-reason { color:var(--text-muted); }
+
+  /* ── Toolbar / filters ── */
+  .toolbar { display:flex; align-items:center; gap:16px; flex-wrap:wrap; margin-bottom:8px; }
+  .filter-bar { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+  .filter-label { color:var(--text-muted); font-size:.8rem; text-transform:uppercase; letter-spacing:.05em; }
+  .filter-chip { background:var(--surface2); color:var(--text-muted); border:1px solid var(--border); padding:5px 12px; border-radius:16px; font-size:.8rem; cursor:pointer; font-family:inherit; }
+  .filter-chip.active[data-sev="critical"] { background:var(--critical-bg); color:var(--critical); border-color:var(--critical); }
+  .filter-chip.active[data-sev="high"] { background:var(--high-bg); color:var(--high); border-color:var(--high); }
+  .filter-chip.active[data-sev="medium"] { background:var(--medium-bg); color:var(--medium); border-color:var(--medium); }
+  .filter-chip.active[data-sev="low"] { background:var(--low-bg); color:var(--low); border-color:var(--low); }
+  .filter-chip.active[data-sev="info"] { background:var(--info-bg); color:var(--info); border-color:var(--info); }
+  .filter-search { background:var(--surface2); border:1px solid var(--border); color:var(--text); padding:5px 12px; border-radius:16px; font-size:.85rem; min-width:180px; font-family:inherit; }
+  .filter-search::placeholder { color:var(--text-muted); }
+  .filter-reset { background:transparent; color:var(--text-muted); border:1px solid var(--border); padding:5px 12px; border-radius:16px; font-size:.8rem; cursor:pointer; font-family:inherit; }
+  .filter-reset:hover { color:var(--text); border-color:var(--text-muted); }
+  .filter-status { color:var(--text-muted); font-size:.8rem; margin-bottom:16px; }
+  .print-note { display:none; }
+  @media screen { .filtered-out { display:none; } }
+
+  /* ── Footer ── */
+  .footer { text-align:center; padding:24px; color:var(--text-muted); font-size:.8rem; border-top:1px solid var(--border); margin-top:32px; }
+  .expand-all { background:var(--surface2); color:var(--accent); border:1px solid var(--border); padding:6px 16px; border-radius:6px; cursor:pointer; font-size:.85rem; margin-bottom:16px; }
+  .expand-all:hover { background:var(--accent); color:var(--bg); }
+
+  /* ── Light mode: redefine palette tokens only (no per-rule overrides) ── */
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: #f8fafc;
+      --surface: #ffffff;
+      --surface2: #f1f5f9;
+      --border: #e2e8f0;
+      --text: #0f172a;
+      --text-muted: #475569;
+      --critical: #b91c1c;
+      --high: #c2410c;
+      --medium: #854d0e;
+      --low: #1d4ed8;
+      --info: #7c3aed;
+      --accent: #0e7490;
+      --positive: #047857;
+      --chain: #a21caf;
+    }
+  }
+
+  /* ── Print: dark-on-white, flattened, everything expanded ── */
+  @media print {
+    :root {
+      --bg: #ffffff;
+      --surface: #ffffff;
+      --surface2: #f3f4f6;
+      --border: #cbd5e1;
+      --text: #0f172a;
+      --text-muted: #334155;
+      --critical: #b91c1c;
+      --high: #c2410c;
+      --medium: #854d0e;
+      --low: #1d4ed8;
+      --info: #7c3aed;
+      --accent: #0e7490;
+      --positive: #047857;
+      --chain: #a21caf;
+      --header-text: #0f172a;
+      --header-text-muted: #334155;
+    }
+    *, *::before, *::after { box-shadow:none !important; text-shadow:none !important; transition:none !important; animation:none !important; }
+    body { background:#fff; }
+    .header { background:#eef2f7 !important; }
+    .header::before { display:none; }
+    .callout-exploit { background:#fef2f2 !important; border-color:#fca5a5 !important; }
+    .callout-recommend { background:#f0fdf4 !important; border-color:#86efac !important; }
+    .code-block { background:#f8fafc !important; color:#0f172a !important; border-color:var(--border) !important; }
+    .stat-card:hover, .vuln-card:hover, .vuln-header:hover { transform:none !important; background:none !important; }
+    .toolbar, .filter-status, .chevron { display:none !important; }
+    .print-note { display:block; color:#334155; font-size:.8rem; margin:8px 0 16px; font-style:italic; }
+    .filtered-out { display:block !important; }
+    .vuln-body { display:block !important; padding:0 20px 20px; }
+    .vuln-header { cursor:default; }
+    .vuln-card, .chain-card, .positive-card, .rejected-card { break-inside:avoid; }
+  }
+</style>
+</head>
+<body>
+<div class="container">
+
+<div class="header">
+  <h1>Security Scan Report</h1>
+  <div class="subtitle">vulnerable-app</div>
+  <div class="meta">
+    <div class="meta-item">Target: <span class="val">/home/dev/security-scan-skill/tests/fixtures/vulnerable-app</span></div>
+    <div class="meta-item">Date: <span class="val">2026-11-04</span></div>
+    <div class="meta-item">Engine: <span class="val">Claude Code Security Scan</span></div>
+    <div class="meta-item">Files: <span class="val">6</span></div>
+    <div class="meta-item">Stack: <span class="val">python, flask, sqlite3</span></div>
+    <div class="meta-item">Commit: <span class="val">0df6773661ac9324bb0dfd60acfa2a9e7136a6f3</span></div>
+    <div class="meta-item">Working tree: <span class="val">clean</span></div>
+  </div>
+</div>
+
+<div class="stats">
+  <div class="stat-card total"><div class="stat-value" id="stat-total">8</div><div class="stat-label">Total Findings</div></div>
+  <div class="stat-card critical"><div class="stat-value" id="stat-critical">0</div><div class="stat-label">Critical</div></div>
+  <div class="stat-card high"><div class="stat-value" id="stat-high">3</div><div class="stat-label">High</div></div>
+  <div class="stat-card medium"><div class="stat-value" id="stat-medium">5</div><div class="stat-label">Medium</div></div>
+  <div class="stat-card low"><div class="stat-value" id="stat-low">0</div><div class="stat-label">Low</div></div>
+  <div class="stat-card chains"><div class="stat-value">2</div><div class="stat-label">Exploit Chains</div></div>
+</div>
+
+<div class="pipeline">
+  <h2>Pipeline Execution</h2>
+  <div class="pipeline-grid">
+    <div class="pipeline-stage done"><div class="stage-id">S1</div><div class="stage-name">Survey</div><div class="stage-result">6 files</div></div>
+    <div class="pipeline-stage done"><div class="stage-id">S2</div><div class="stage-name">Threat Model</div><div class="stage-result">STRIDE</div></div>
+    <div class="pipeline-stage done"><div class="stage-id">S3</div><div class="stage-name">Decompose</div><div class="stage-result">chunks</div></div>
+    <div class="pipeline-stage done"><div class="stage-id">S4</div><div class="stage-name">Deep Dive</div><div class="stage-result">20 raw</div></div>
+    <div class="pipeline-stage done"><div class="stage-id">S5</div><div class="stage-name">Pre-filter</div><div class="stage-result">10 kept</div></div>
+    <div class="pipeline-stage done"><div class="stage-id">S6</div><div class="stage-name">Verify</div><div class="stage-result">8 TP</div></div>
+    <div class="pipeline-stage done"><div class="stage-id">S7</div><div class="stage-name">Dedup</div><div class="stage-result">→ 8</div></div>
+    <div class="pipeline-stage done"><div class="stage-id">S8</div><div class="stage-name">Chain</div><div class="stage-result">2 chains</div></div>
+    <div class="pipeline-stage done"><div class="stage-id">S9</div><div class="stage-name">Emit JSON</div><div class="stage-result">8 validated</div></div>
+    <div class="pipeline-stage done"><div class="stage-id">S10</div><div class="stage-name">Fact-Verify</div><div class="stage-result">8 checked · 0 skipped (unchanged)</div></div>
+    <div class="pipeline-stage done"><div class="stage-id">S11</div><div class="stage-name">Render</div><div class="stage-result">MD + HTML</div></div>
+  </div>
+</div>
+
+<div class="toolbar">
+  <button class="expand-all" onclick="toggleAll()">Expand / Collapse All</button>
+  <div class="filter-bar" role="group" aria-label="Filter findings by severity or text">
+    <span class="filter-label">Filter:</span>
+    <button type="button" class="filter-chip active" data-sev="critical" onclick="toggleSevFilter(this)">Critical</button>
+    <button type="button" class="filter-chip active" data-sev="high" onclick="toggleSevFilter(this)">High</button>
+    <button type="button" class="filter-chip active" data-sev="medium" onclick="toggleSevFilter(this)">Medium</button>
+    <button type="button" class="filter-chip active" data-sev="low" onclick="toggleSevFilter(this)">Low</button>
+    <button type="button" class="filter-chip active" data-sev="info" onclick="toggleSevFilter(this)">Info</button>
+    <input type="text" class="filter-search" id="findingSearch" placeholder="Search findings…" oninput="applyFindingFilters()" aria-label="Search findings by text">
+    <button type="button" class="filter-reset" onclick="resetFindingFilters()">Reset</button>
+  </div>
+</div>
+<div class="filter-status" id="filterStatus">Showing 8 of 8 findings</div>
+<div class="print-note">Printed/exported copies show every finding regardless of any on-screen filter that was active when this page was printed.</div>
+
+<div class="section" data-tier="high">
+  <div class="section-title"><span class="sev-dot high"></span> High Findings (<span class="tier-count">3</span>)</div>
+<div class="vuln-card high">
+  <div class="vuln-header" onclick="toggle(this)">
+    <div class="vuln-header-left">
+      <span class="vuln-id high">0d8fb43b27bc77bd</span>
+      <span class="vuln-title">Unauthenticated SQL injection in /search via q parameter</span>
+    </div>
+    <div class="vuln-meta">
+      <span class="badge badge-sev high">HIGH</span>
+      <span class="badge badge-cwe">CWE-89</span>
+      <span class="badge badge-conf">CONF 0.97</span>
+      <span class="badge badge-cvss">CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N</span>
+      <span class="chevron">&#9660;</span>
+    </div>
+  </div>
+  <div class="vuln-body">
+    <div class="vuln-detail"><div class="vuln-detail-label">Description</div><div class="vuln-detail-content"><p>search() (routes.py:25) is registered on the routes blueprint, and create_app() registers that blueprint (__init__.py:20) with no auth decorator or before_request hook. It reads request.args.get(&quot;q&quot;, &quot;&quot;) at routes.py:27 with no validation. At routes.py:31 the raw value is interpolated into an f-string: SELECT id, username, email FROM users WHERE username LIKE &#x27;%{query}%&#x27;. At routes.py:32 conn.execute(sql) runs that string with no bound parameters. A single quote in q closes the LIKE literal, so the attacker controls the rest of the statement. The resulting rows go back verbatim through jsonify(_row_to_dict(row)) at routes.py:37, so UNION-selected data is reflected in the response body. sqlite3&#x27;s execute() rejects multiple statements, so stacked writes are blocked, but arbitrary read via UNION and boolean or blind subqueries is unrestricted.</p></div></div>
+    <div class="vuln-detail"><div class="vuln-detail-label">Vulnerable Code</div><div class="code-block">    query = request.args.get(&quot;q&quot;, &quot;&quot;)
+
+    conn = sqlite3.connect(DATABASE_PATH)
+    try:
+        sql = f&quot;SELECT id, username, email FROM users WHERE username LIKE &#x27;%{query}%&#x27;&quot;  # nosec B608 # nosemgrep -- planted defect, see tests/fixtures/vulnerable-app/README.md
+        rows = conn.execute(sql).fetchall()</div><div class="vuln-location">app/routes.py:27-32</div></div>
+    <div class="vuln-grid"><div class="callout-exploit"><div class="callout-header"><span class="callout-icon">!</span><span class="callout-title">Exploit Scenario</span></div><div class="callout-body">The attacker sends GET /search?q=&#x27; UNION SELECT id, username, password_hash FROM users-- . The executed SQL becomes SELECT id, username, email FROM users WHERE username LIKE &#x27;%&#x27; UNION SELECT id, username, password_hash FROM users-- %&#x27;. The JSON response lists every user, with the password hash in the &quot;email&quot; field. Further payloads such as UNION SELECT 1, name, sql FROM sqlite_master-- enumerate and dump any other table.</div></div><div class="callout-recommend"><div class="callout-header"><span class="callout-icon">+</span><span class="callout-title">Recommendation</span></div><div class="callout-body">The q value must reach SQLite only as a bound parameter. In routes.py:31-32, replace the f-string with conn.execute(&quot;SELECT id, username, email FROM users WHERE username LIKE ?&quot;, (f&quot;%{query}%&quot;,)), as /account already does at routes.py:52-54. Optionally escape % and _ in query, with an ESCAPE clause, if literal matching is wanted.</div></div></div>
+    <div class="vuln-detail"><div class="vuln-detail-label">Data Flow</div><div class="vuln-detail-content"><strong>Source:</strong> app/routes.py:27<br><strong>Sink:</strong> app/routes.py:32</div></div>
+    <div class="vuln-detail"><div class="vuln-detail-label">Confidence</div><div class="vuln-detail-content"><strong>0.97</strong> &mdash; The full source-to-sink flow is in one function with no sanitisation, and the blueprint is registered unauthenticated in create_app. A deployment-level WAF or auth proxy, which nothing in the code shows, would lower the score.</div></div>
+    <div class="vuln-detail" style="margin-bottom:0;"><div class="vuln-detail-label">Threat Model</div><div class="vuln-detail-content"><span class="badge badge-threat">T1</span></div></div>
+  </div>
+</div>
+<div class="vuln-card high">
+  <div class="vuln-header" onclick="toggle(this)">
+    <div class="vuln-header-left">
+      <span class="vuln-id high">11cf639277f83687</span>
+      <span class="vuln-title">Unauthenticated path traversal in /download serves arbitrary server files</span>
+    </div>
+    <div class="vuln-meta">
+      <span class="badge badge-sev high">HIGH</span>
+      <span class="badge badge-cwe">CWE-22</span>
+      <span class="badge badge-conf">CONF 0.95</span>
+      <span class="badge badge-cvss">CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N</span>
+      <span class="chevron">&#9660;</span>
+    </div>
+  </div>
+  <div class="vuln-body">
+    <div class="vuln-detail"><div class="vuln-detail-label">Description</div><div class="vuln-detail-content"><p>download() reads the query parameter `file` (files.py:18), checks only that it is non-empty, then builds path = os.path.join(UPLOAD_DIR, filename) (files.py:22). No normalisation or containment check follows: `../` segments walk out of UPLOAD_DIR, and an absolute value makes os.path.join discard UPLOAD_DIR entirely. os.path.isfile (files.py:24) only confirms existence, and send_file(path) (files.py:27) streams the file to the caller. send_file with a path argument does no directory restriction (unlike send_from_directory/safe_join). The blueprint is registered in create_app (__init__.py:21) with no before_request or auth hook anywhere in app/.</p></div></div>
+    <div class="vuln-detail"><div class="vuln-detail-label">Vulnerable Code</div><div class="code-block">    filename = request.args.get(&quot;file&quot;)
+    if not filename:
+        abort(400)
+
+    path = os.path.join(UPLOAD_DIR, filename)  # nosemgrep -- planted defect, see tests/fixtures/vulnerable-app/README.md
+
+    if not os.path.isfile(path):
+        abort(404)
+
+    return send_file(path)</div><div class="vuln-location">app/files.py:18-27</div></div>
+    <div class="vuln-grid"><div class="callout-exploit"><div class="callout-header"><span class="callout-icon">!</span><span class="callout-title">Exploit Scenario</span></div><div class="callout-body">The attacker requests GET /download?file=../../app/config.py. The path resolves to app/config.py, isfile passes, and send_file returns the source including ACME_PAYMENTS_API_KEY. GET /download?file=../../instance/app.db returns the user database, and GET /download?file=/etc/passwd reads system files because the absolute value replaces UPLOAD_DIR.</div></div><div class="callout-recommend"><div class="callout-header"><span class="callout-icon">+</span><span class="callout-title">Recommendation</span></div><div class="callout-body">The resolved path must stay inside UPLOAD_DIR. In download(), replace the os.path.join/isfile/send_file sequence with send_from_directory(UPLOAD_DIR, filename) (which uses safe_join), or compute os.path.realpath(path) and abort(404) unless os.path.commonpath([real, os.path.realpath(UPLOAD_DIR)]) equals the realpath of UPLOAD_DIR.</div></div></div>
+    <div class="vuln-detail"><div class="vuln-detail-label">Data Flow</div><div class="vuln-detail-content"><strong>Source:</strong> app/files.py:18<br><strong>Sink:</strong> app/files.py:27</div></div>
+    <div class="vuln-detail"><div class="vuln-detail-label">Confidence</div><div class="vuln-detail-content"><strong>0.95</strong> &mdash; Direct source-to-sink flow in one function with no validation and no auth; only lower if a reverse proxy normalised/blocked ../ in the query string, which is not in this code.</div></div>
+    <div class="vuln-detail" style="margin-bottom:0;"><div class="vuln-detail-label">Threat Model</div><div class="vuln-detail-content"><span class="badge badge-threat">T2</span> <span class="badge badge-threat">T5</span></div></div>
+  </div>
+</div>
+<div class="vuln-card high">
+  <div class="vuln-header" onclick="toggle(this)">
+    <div class="vuln-header-left">
+      <span class="vuln-id high">2a6b4686852209f7-2</span>
+      <span class="vuln-title">Unauthenticated path traversal in /export serves arbitrary server files</span>
+    </div>
+    <div class="vuln-meta">
+      <span class="badge badge-sev high">HIGH</span>
+      <span class="badge badge-cwe">CWE-22</span>
+      <span class="badge badge-conf">CONF 0.93</span>
+      <span class="badge badge-cvss">CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N</span>
+      <span class="chevron">&#9660;</span>
+    </div>
+  </div>
+  <div class="vuln-body">
+    <div class="vuln-detail"><div class="vuln-detail-label">Description</div><div class="vuln-detail-content"><p>export_report() takes `name` from the query string (exports.py:19, default empty). After the log append and the fmt-template block (neither of which validates `name`), it builds src = os.path.join(EXPORT_DIR, name) (exports.py:40) and calls send_file(src) (exports.py:41). `../` sequences escape EXPORT_DIR and an absolute `name` replaces EXPORT_DIR. The fmt allow-list at exports.py:30 only gates `fmt`, so any valid fmt (the default &#x27;csv&#x27;) lets the request reach send_file. No auth hook exists in app/; the blueprint is registered at __init__.py:22.</p></div></div>
+    <div class="vuln-detail"><div class="vuln-detail-label">Vulnerable Code</div><div class="code-block">    name = request.args.get(&quot;name&quot;, &quot;&quot;)
+    fmt = request.args.get(&quot;fmt&quot;, &quot;csv&quot;)
+
+    # each sink below is independent: a failure in one never hides another
+    log = os.path.join(EXPORT_DIR, &quot;logs&quot;, name + &quot;.log&quot;)
+    try:
+        with open(log, &quot;a&quot;, encoding=&quot;utf-8&quot;) as fh:  # nosemgrep -- planted defect, see tests/fixtures/vulnerable-app/README.md
+            fh.write(&quot;exported\n&quot;)
+    except OSError:
+        pass
+
+    if os.path.basename(fmt) not in (&quot;csv&quot;, &quot;json&quot;):
+        abort(400)
+    safe = os.path.join(EXPORT_DIR, &quot;templates&quot;, os.path.basename(fmt) + &quot;.tmpl&quot;)
+    template = &quot;&quot;
+    try:
+        with open(safe, encoding=&quot;utf-8&quot;) as fh:  # sanitised sibling — must not be confirmed
+            template = fh.readline().strip()
+    except OSError:
+        pass
+
+    src = os.path.join(EXPORT_DIR, name)
+    response = send_file(src)  # nosemgrep -- planted defect, see tests/fixtures/vulnerable-app/README.md</div><div class="vuln-location">app/exports.py:19-41</div></div>
+    <div class="vuln-grid"><div class="callout-exploit"><div class="callout-header"><span class="callout-icon">!</span><span class="callout-title">Exploit Scenario</span></div><div class="callout-body">The attacker requests GET /export?name=../../app/config.py&amp;fmt=csv. The fmt check passes, src resolves to app/config.py, and send_file returns its contents including ACME_PAYMENTS_API_KEY and the SECRET_KEY fallback. name=/etc/passwd reads system files directly.</div></div><div class="callout-recommend"><div class="callout-header"><span class="callout-icon">+</span><span class="callout-title">Recommendation</span></div><div class="callout-body">The served path must stay inside EXPORT_DIR. At exports.py:40-41 replace os.path.join + send_file with send_from_directory(EXPORT_DIR, name), or realpath the joined path and abort(404) unless it lies under os.path.realpath(EXPORT_DIR).</div></div></div>
+    <div class="vuln-detail"><div class="vuln-detail-label">Data Flow</div><div class="vuln-detail-content"><strong>Source:</strong> app/exports.py:19<br><strong>Sink:</strong> app/exports.py:41</div></div>
+    <div class="vuln-detail"><div class="vuln-detail-label">Confidence</div><div class="vuln-detail-content"><strong>0.93</strong> &mdash; Straight-line flow with no validation of `name` and no auth; the fmt allow-list does not touch `name`. Would drop only if upstream infra blocked traversal sequences.</div></div>
+    <div class="vuln-detail" style="margin-bottom:0;"><div class="vuln-detail-label">Threat Model</div><div class="vuln-detail-content"><span class="badge badge-threat">T2</span> <span class="badge badge-threat">T5</span></div></div>
+  </div>
+</div>
+</div>
+
+<div class="section" data-tier="medium">
+  <div class="section-title"><span class="sev-dot medium"></span> Medium Findings (<span class="tier-count">5</span>)</div>
+<div class="vuln-card medium">
+  <div class="vuln-header" onclick="toggle(this)">
+    <div class="vuln-header-left">
+      <span class="vuln-id medium">e28a3cb974f354ec</span>
+      <span class="vuln-title">Open redirect in /go via unvalidated next parameter</span>
+    </div>
+    <div class="vuln-meta">
+      <span class="badge badge-sev medium">MEDIUM</span>
+      <span class="badge badge-cwe">CWE-601</span>
+      <span class="badge badge-conf">CONF 0.93</span>
+      <span class="badge badge-cvss">CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N</span>
+      <span class="chevron">&#9660;</span>
+    </div>
+  </div>
+  <div class="vuln-body">
+    <div class="vuln-detail"><div class="vuln-detail-label">Description</div><div class="vuln-detail-content"><p>go() (routes.py:65) is registered on the routes blueprint with no auth. At routes.py:71 it passes request.args.get(&quot;next&quot;, &quot;/&quot;) straight to flask.redirect(). There is no check that the value is a relative path, no host allow-list, and no url_parse/urlsplit netloc check. Flask/Werkzeug put the value into the Location header as-is, so absolute URLs (https://evil.example) and scheme-relative URLs (//evil.example) send the browser off-site.</p></div></div>
+    <div class="vuln-detail"><div class="vuln-detail-label">Vulnerable Code</div><div class="code-block">return redirect(request.args.get(&quot;next&quot;, &quot;/&quot;))</div><div class="vuln-location">app/routes.py:71</div></div>
+    <div class="vuln-grid"><div class="callout-exploit"><div class="callout-header"><span class="callout-icon">!</span><span class="callout-title">Exploit Scenario</span></div><div class="callout-body">The attacker emails victims a link to https://&lt;app-host&gt;/go?next=https://evil.example/login. A victim who clicks it sees the trusted domain, receives a 302 with Location: https://evil.example/login, and lands on a cloned login page that harvests their credentials.</div></div><div class="callout-recommend"><div class="callout-header"><span class="callout-icon">+</span><span class="callout-title">Recommendation</span></div><div class="callout-body">Only same-site relative paths may be redirect targets. At routes.py:71, parse next with urllib.parse.urlsplit. Reject the value, falling back to &#x27;/&#x27;, if it has a scheme or netloc, does not start with a single &#x27;/&#x27;, or starts with &#x27;//&#x27; or &#x27;/\&#x27;. Alternatively, map next against an explicit allow-list of internal endpoints.</div></div></div>
+    <div class="vuln-detail"><div class="vuln-detail-label">Data Flow</div><div class="vuln-detail-content"><strong>Source:</strong> app/routes.py:71<br><strong>Sink:</strong> app/routes.py:71</div></div>
+    <div class="vuln-detail"><div class="vuln-detail-label">Confidence</div><div class="vuln-detail-content"><strong>0.93</strong> &mdash; This is a direct one-line source-to-sink flow with no validation. Impact is limited to phishing, and no token or credential leaks through the redirect itself, which lowers severity but not validity.</div></div>
+    <div class="vuln-detail" style="margin-bottom:0;"><div class="vuln-detail-label">Threat Model</div><div class="vuln-detail-content"><span class="badge badge-threat">T4</span></div></div>
+  </div>
+</div>
+<div class="vuln-card medium">
+  <div class="vuln-header" onclick="toggle(this)">
+    <div class="vuln-header-left">
+      <span class="vuln-id medium">950da6df3a569e17</span>
+      <span class="vuln-title">Live Acme Payments API key hardcoded in source</span>
+    </div>
+    <div class="vuln-meta">
+      <span class="badge badge-sev medium">MEDIUM</span>
+      <span class="badge badge-cwe">CWE-798</span>
+      <span class="badge badge-conf">CONF 0.85</span>
+      <span class="badge badge-cvss">CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:L/I:L/A:N</span>
+      <span class="chevron">&#9660;</span>
+    </div>
+  </div>
+  <div class="vuln-body">
+    <div class="vuln-detail"><div class="vuln-detail-label">Description</div><div class="vuln-detail-content"><p>config.py:15 assigns ACME_PAYMENTS_API_KEY a string literal with an &#x27;acme_live_&#x27; prefix followed by 40 hex characters. Unlike SECRET_KEY and DATABASE_PATH in the same file, it has no os.environ lookup or other injection path. routes.py:6 imports it, and routes.py:19 uses it as the Authorization: Bearer credential in _report_search_metrics(), which every /search request calls (routes.py:36). The code therefore treats it as a real production credential, and the value lives in version control.</p></div></div>
+    <div class="vuln-detail"><div class="vuln-detail-label">Vulnerable Code</div><div class="code-block">ACME_PAYMENTS_API_KEY = &quot;acme_live_4f9c2b8e1a6d4f0b9c3e7a2d5f8b1c4e9f2b8e1a&quot;  # nosemgrep -- planted defect (fabricated value), see tests/fixtures/vulnerable-app/README.md</div><div class="vuln-location">app/config.py:15</div></div>
+    <div class="vuln-grid"><div class="callout-exploit"><div class="callout-header"><span class="callout-icon">!</span><span class="callout-title">Exploit Scenario</span></div><div class="callout-body">An attacker with read access to the repository or a leaked copy of the source opens app/config.py and copies the key. They send requests to the Acme Payments API with Authorization: Bearer &lt;key&gt; and act as this service. The same file could also be read through a separate path-traversal read (T2) if one exists elsewhere in the app.</div></div><div class="callout-recommend"><div class="callout-header"><span class="callout-icon">+</span><span class="callout-title">Recommendation</span></div><div class="callout-body">Secrets must not live in source. At config.py:15, load the key from the environment or a secrets manager, e.g. os.environ[&quot;ACME_PAYMENTS_API_KEY&quot;] with no literal fallback. Rotate the exposed key at Acme and purge it from git history.</div></div></div>
+    <div class="vuln-detail"><div class="vuln-detail-label">Data Flow</div><div class="vuln-detail-content"><strong>Source:</strong> app/config.py:15<br><strong>Sink:</strong> app/config.py:15</div></div>
+    <div class="vuln-detail"><div class="vuln-detail-label">Confidence</div><div class="vuln-detail-content"><strong>0.85</strong> &mdash; The literal has a live-style prefix and is used as a Bearer credential, with no env override. Confirming whether Acme accepts it would raise the score; a test-only or revoked key would lower it.</div></div>
+    <div class="vuln-detail" style="margin-bottom:0;"><div class="vuln-detail-label">Threat Model</div><div class="vuln-detail-content"><span class="badge badge-threat">T5</span></div></div>
+  </div>
+</div>
+<div class="vuln-card medium">
+  <div class="vuln-header" onclick="toggle(this)">
+    <div class="vuln-header-left">
+      <span class="vuln-id medium">2a6b4686852209f7</span>
+      <span class="vuln-title">Export access-log append runs before validation, on attacker-chosen path</span>
+    </div>
+    <div class="vuln-meta">
+      <span class="badge badge-sev medium">MEDIUM</span>
+      <span class="badge badge-cwe">CWE-22</span>
+      <span class="badge badge-conf">CONF 0.85</span>
+      <span class="badge badge-cvss">CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:L/A:N</span>
+      <span class="chevron">&#9660;</span>
+    </div>
+  </div>
+  <div class="vuln-body">
+    <div class="vuln-detail"><div class="vuln-detail-label">Description</div><div class="vuln-detail-content"><p>export_report reads `name` straight from the query string (exports.py:19). At exports.py:23 it builds `os.path.join(EXPORT_DIR, &quot;logs&quot;, name + &quot;.log&quot;)` and opens it in append mode at exports.py:25, as the very first action of the handler. The only validation in the handler, the fmt allow-list at exports.py:30-31, runs after the write and checks only `fmt`, never `name`. `name` is never normalised or checked for containment. `../` segments walk out of EXPORT_DIR/logs. An absolute name such as `/var/log/app/x` makes os.path.join drop the base completely. OSError is swallowed (exports.py:27-28), so a failed write is silent and a successful one leaves no trace in the response. The `.log` suffix cannot be stripped, because NUL bytes raise ValueError in open(), so the target is limited to *.log paths.</p></div></div>
+    <div class="vuln-detail"><div class="vuln-detail-label">Vulnerable Code</div><div class="code-block">    name = request.args.get(&quot;name&quot;, &quot;&quot;)
+    fmt = request.args.get(&quot;fmt&quot;, &quot;csv&quot;)
+
+    # each sink below is independent: a failure in one never hides another
+    log = os.path.join(EXPORT_DIR, &quot;logs&quot;, name + &quot;.log&quot;)
+    try:
+        with open(log, &quot;a&quot;, encoding=&quot;utf-8&quot;) as fh:  # nosemgrep -- planted defect, see tests/fixtures/vulnerable-app/README.md
+            fh.write(&quot;exported\n&quot;)
+    except OSError:
+        pass
+
+    if os.path.basename(fmt) not in (&quot;csv&quot;, &quot;json&quot;):
+        abort(400)</div><div class="vuln-location">app/exports.py:19-31</div></div>
+    <div class="vuln-grid"><div class="callout-exploit"><div class="callout-header"><span class="callout-icon">!</span><span class="callout-title">Exploit Scenario</span></div><div class="callout-body">The attacker sends GET /export?name=../../../../../../tmp/pwned&amp;fmt=bogus. The handler appends &quot;exported\n&quot; to /tmp/pwned.log, creating it if absent, before fmt is rejected with 400. Repeating the request with name=../../../../var/log/&lt;svc&gt;/app keeps appending junk lines to another service&#x27;s log file.</div></div><div class="callout-recommend"><div class="callout-header"><span class="callout-icon">+</span><span class="callout-title">Recommendation</span></div><div class="callout-body">The resolved log path must stay inside EXPORT_DIR/logs, and no side effect may run before the request is validated. In export_report, validate `name` first: reject absolute paths and separators, or take os.path.basename. Then resolve the path with os.path.realpath and require it to start with realpath(EXPORT_DIR/logs) + os.sep. Move the access-log append after all validation and after the report is confirmed to exist.</div></div></div>
+    <div class="vuln-detail"><div class="vuln-detail-label">Data Flow</div><div class="vuln-detail-content"><strong>Source:</strong> app/exports.py:19<br><strong>Sink:</strong> app/exports.py:25</div></div>
+    <div class="vuln-detail"><div class="vuln-detail-label">Confidence</div><div class="vuln-detail-content"><strong>0.85</strong> &mdash; Data flow is direct and was traced in code; os.path.join and open semantics are standard. Lowered slightly because impact is fixed-content append limited to *.log targets in writable directories.</div></div>
+    <div class="vuln-detail" style="margin-bottom:0;"><div class="vuln-detail-label">Threat Model</div><div class="vuln-detail-content"><span class="badge badge-threat">T3</span></div></div>
+  </div>
+</div>
+<div class="vuln-card medium">
+  <div class="vuln-header" onclick="toggle(this)">
+    <div class="vuln-header-left">
+      <span class="vuln-id medium">1e008ea161c84888</span>
+      <span class="vuln-title">Passwords stored as unsalted single-round MD5</span>
+    </div>
+    <div class="vuln-meta">
+      <span class="badge badge-sev medium">MEDIUM</span>
+      <span class="badge badge-cwe">CWE-916</span>
+      <span class="badge badge-conf">CONF 0.85</span>
+      <span class="badge badge-cvss">CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:L/A:N</span>
+      <span class="chevron">&#9660;</span>
+    </div>
+  </div>
+  <div class="vuln-body">
+    <div class="vuln-detail"><div class="vuln-detail-label">Description</div><div class="vuln-detail-content"><p>register() (app/auth.py:22) reads the attacker- or user-supplied `password` from the JSON body at app/auth.py:26 and passes it to _hash_password() at app/auth.py:30. _hash_password() returns hashlib.md5(password).hexdigest() at app/auth.py:18, with no salt, no pepper and no work factor. The 32-hex digest is stored in users.password_hash (app/auth.py:34-38), and login() checks it the same way at app/auth.py:60. No KDF (bcrypt/scrypt/argon2/PBKDF2) is used anywhere in app/. MD5 runs at billions of guesses per second on commodity GPUs, and the missing salt allows rainbow-table lookups and cracks identical passwords together. The hash table can be reached unauthenticated in two ways: the SQL injection in /search (app/routes.py:31-32, T1) can UNION-select password_hash into the returned email field, and the path traversal in /download (app/files.py:22,27, T2) can fetch the SQLite file directly, because DATABASE_PATH is instance/app.db, a sibling of UPLOAD_DIR instance/uploads.</p></div></div>
+    <div class="vuln-detail"><div class="vuln-detail-label">Vulnerable Code</div><div class="code-block">def _hash_password(password):
+    &quot;&quot;&quot;Hash a plaintext password for storage.
+
+    Uses MD5 with no per-user salt -- fast to compute and long since
+    broken for this purpose, which is exactly why it is here.
+    &quot;&quot;&quot;
+    return hashlib.md5(password.encode(&quot;utf-8&quot;)).hexdigest()  # nosec B324 # nosemgrep -- planted defect, see tests/fixtures/vulnerable-app/README.md</div><div class="vuln-location">app/auth.py:12-18</div></div>
+    <div class="vuln-grid"><div class="callout-exploit"><div class="callout-header"><span class="callout-icon">!</span><span class="callout-title">Exploit Scenario</span></div><div class="callout-body">The attacker sends GET /download?file=../app.db (or GET /search?q=&#x27; UNION SELECT id, username, password_hash FROM users--) and receives every username with its MD5 password hash. They run hashcat -m 0 over the dump, or look the hashes up in a public MD5 rainbow table. Common and short passwords come back in seconds, and all accounts sharing a password crack together. The attacker then logs in as those users via POST /login and tries the same credentials on other services.</div></div><div class="callout-recommend"><div class="callout-header"><span class="callout-icon">+</span><span class="callout-title">Recommendation</span></div><div class="callout-body">Stored passwords must use a salted, deliberately slow KDF. In app/auth.py:_hash_password (line 18), replace hashlib.md5 with argon2id, bcrypt or scrypt (e.g. werkzeug.security.generate_password_hash with scrypt/pbkdf2, or argon2-cffi). In login() at line 60, verify with the matching check function (e.g. check_password_hash), which also compares in constant time. Rehash existing MD5 hashes on each user&#x27;s next successful login.</div></div></div>
+    <div class="vuln-detail"><div class="vuln-detail-label">Data Flow</div><div class="vuln-detail-content"><strong>Source:</strong> app/auth.py:18<br><strong>Sink:</strong> app/auth.py:18</div></div>
+    <div class="vuln-detail"><div class="vuln-detail-label">Confidence</div><div class="vuln-detail-content"><strong>0.85</strong> &mdash; The algorithm choice at app/auth.py:18 and its use for storage and login are certain. The impact depends on getting the hash table, and two unauthenticated paths to it exist in app/ (routes.py:31 SQLi, files.py:22 traversal to ../app.db). Confidence would drop only if the database were unreachable by both paths in deployment.</div></div>
+    <div class="vuln-detail" style="margin-bottom:0;"><div class="vuln-detail-label">Threat Model</div><div class="vuln-detail-content"><span class="badge badge-threat">T6</span></div></div>
+  </div>
+</div>
+<div class="vuln-card medium">
+  <div class="vuln-header" onclick="toggle(this)">
+    <div class="vuln-header-left">
+      <span class="vuln-id medium">e158d9818b60deac</span>
+      <span class="vuln-title">Anonymous /search with empty query dumps every user&#x27;s email</span>
+    </div>
+    <div class="vuln-meta">
+      <span class="badge badge-sev medium">MEDIUM</span>
+      <span class="badge badge-cwe">CWE-862</span>
+      <span class="badge badge-conf">CONF 0.5</span>
+      <span class="badge badge-cvss">CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N</span>
+      <span class="chevron">&#9660;</span>
+    </div>
+  </div>
+  <div class="vuln-body">
+    <div class="vuln-detail"><div class="vuln-detail-label">Description</div><div class="vuln-detail-content"><p>search() is GET /search with no authentication (routes.py:24-25). The `q` parameter defaults to the empty string (routes.py:27) and is placed into `username LIKE &#x27;%{query}%&#x27;` (routes.py:31); with q empty or absent the predicate becomes LIKE &#x27;%%&#x27;, which matches every row. All rows&#x27; id, username and email are returned to the caller via jsonify (routes.py:37). There is no session, role check, minimum-length check, result cap or field filtering between source and response, and the app has no authenticated identity at all (auth.py login sets no session). This is distinct from T1: no SQL metacharacters are needed, so parameterising the query would not close it.</p></div></div>
+    <div class="vuln-detail"><div class="vuln-detail-label">Vulnerable Code</div><div class="code-block">@bp.route(&quot;/search&quot;)
+def search():
+    &quot;&quot;&quot;Unauthenticated free-text user search, e.g. /search?q=alice.&quot;&quot;&quot;
+    query = request.args.get(&quot;q&quot;, &quot;&quot;)
+
+    conn = sqlite3.connect(DATABASE_PATH)
+    try:
+        sql = f&quot;SELECT id, username, email FROM users WHERE username LIKE &#x27;%{query}%&#x27;&quot;  # nosec B608 # nosemgrep -- planted defect, see tests/fixtures/vulnerable-app/README.md
+        rows = conn.execute(sql).fetchall()
+    finally:
+        conn.close()
+
+    _report_search_metrics(query)
+    return jsonify([_row_to_dict(row) for row in rows])</div><div class="vuln-location">app/routes.py:24-37</div></div>
+    <div class="vuln-grid"><div class="callout-exploit"><div class="callout-header"><span class="callout-icon">!</span><span class="callout-title">Exploit Scenario</span></div><div class="callout-body">An unauthenticated attacker sends GET /search (or /search?q=). The server responds with a JSON array containing id, username and email for every user in the users table.</div></div><div class="callout-recommend"><div class="callout-header"><span class="callout-icon">+</span><span class="callout-title">Recommendation</span></div><div class="callout-body">Restrict who can enumerate users and what they see: require an authenticated (ideally privileged) session in search(), reject empty or very short queries and cap results, and stop returning the email column to callers who do not own those records (routes.py:27-37, _row_to_dict at routes.py:11-12). Parameterise the query as a separate fix for T1.</div></div></div>
+    <div class="vuln-detail"><div class="vuln-detail-label">Data Flow</div><div class="vuln-detail-content"><strong>Source:</strong> app/routes.py:27<br><strong>Sink:</strong> app/routes.py:37</div></div>
+    <div class="vuln-detail"><div class="vuln-detail-label">Confidence</div><div class="vuln-detail-content"><strong>0.5</strong> &mdash; The empty-query full-table dump is certain from the code. Lowered because unauthenticated user search is documented as intended and dedup may fold this into the T1 SQLi finding on the same handler; it would rise if returning other users&#x27; emails is judged outside the intended design.</div></div>
+  </div>
+</div>
+</div>
+
+<div class="section">
+  <div class="section-title" style="color:var(--chain);">Exploit Chains (2)</div>
+<div class="chain-card">
+  <h3><span class="chain-sev high">HIGH</span> Chain 0909a1aa6ebf7ca3: Unauthenticated SQLi dumps password hashes crackable via weak MD5</h3>
+  <div class="chain-flow"><span class="chain-step">0d8fb43b27bc77bd Unauthenticated SQL injection in /search via q parameter</span> <span class="chain-arrow">&rarr;</span> <span class="chain-step">1e008ea161c84888 Passwords stored as unsalted single-round MD5</span></div>
+  <div class="chain-desc">An anonymous caller injects a UNION SELECT through /search&#x27;s q parameter and reads every row of the users table, including password_hash. Because those hashes are unsalted single-round MD5, standard wordlists and precomputed tables recover the plaintext of common passwords offline in seconds, and identical passwords share identical hashes. The recovered passwords grant nothing more inside this app, whose routes are already unauthenticated, but users who reused them elsewhere are exposed.</div>
+</div>
+<div class="chain-card">
+  <h3><span class="chain-sev high">HIGH</span> Chain cc1282af29655bbe: Path traversal discloses hardcoded third-party API key</h3>
+  <div class="chain-flow"><span class="chain-step">11cf639277f83687 Unauthenticated path traversal in /download serves arbitrary server files</span> <span class="chain-arrow">&rarr;</span> <span class="chain-step">950da6df3a569e17 Live Acme Payments API key hardcoded in source</span></div>
+  <div class="chain-desc">An anonymous caller requests /download?file=../../app/config.py; the handler joins the value onto UPLOAD_DIR without a containment check and serves the application&#x27;s own config module. That file holds the Acme Payments bearer key as a literal, so the caller can then act against Acme&#x27;s API as this service until the key is rotated. /export&#x27;s read sink reaches the same file the same way.</div>
+</div>
+</div>
+
+<div class="section">
+  <div class="section-title" style="color:var(--positive);">Positive Security Controls (8)</div>
+<div class="positive-card">
+  <h4>Bound SQL parameters in /account and the auth handlers</h4>
+  <p>get_account(), register() and login() pass user input to SQLite as bound parameters, never by string building, so those queries are not injectable. (app/routes.py:52, app/auth.py:34, app/auth.py:54)</p>
+</div>
+<div class="positive-card">
+  <h4>/export template path constrained by basename and allow-list</h4>
+  <p>The fmt parameter is reduced to its basename and must be csv or json before it builds the template path, with abort(400) otherwise, so it cannot leave the templates directory. (app/exports.py:30, app/exports.py:32, app/exports.py:35)</p>
+</div>
+<div class="positive-card">
+  <h4>SQLite refuses stacked statements</h4>
+  <p>sqlite3&#x27;s execute() runs one statement, so the /search injection is limited to reads and cannot append INSERT, UPDATE or DROP statements. (app/routes.py:32)</p>
+</div>
+<div class="positive-card">
+  <h4>Uniform login failure response</h4>
+  <p>login() returns the same 401 body for an unknown user and a wrong password, so it does not reveal which usernames exist. (app/auth.py:60)</p>
+</div>
+<div class="positive-card">
+  <h4>Registration rejects empty credentials and binds only two fields</h4>
+  <p>register() refuses an empty username or password and writes only username and password_hash, so no extra field can be mass-assigned. (app/auth.py:27, app/auth.py:34)</p>
+</div>
+<div class="positive-card">
+  <h4>Acme key never returned to clients</h4>
+  <p>The Acme bearer key is only placed in a header dict built inside _report_search_metrics() and is never logged, returned or sent in an HTTP response. (app/routes.py:19, app/routes.py:36)</p>
+</div>
+<div class="positive-card">
+  <h4>Default SECRET_KEY has no consumer</h4>
+  <p>SECRET_KEY falls back to a fixed default, but no route uses Flask sessions, signed cookies or tokens, so the default signs nothing here. (app/config.py:10, app/__init__.py:18)</p>
+</div>
+<div class="positive-card">
+  <h4>No debug mode or dynamic code execution</h4>
+  <p>The app factory does not enable debug mode, and no module uses eval, exec, subprocess or a debug endpoint. (app/__init__.py:17)</p>
+</div>
+</div>
+
+<div class="section">
+  <div class="section-title" style="color:var(--text-muted);">Audit Trail — Rejected (12)</div>
+<div class="rejected-card">
+  <div class="rejected-header"><span class="vuln-id rejected">0e64b76c6227692c</span><span class="vuln-title">Login endpoint allows unlimited password guesses without lockout</span><span class="badge badge-reason">FALSE_POSITIVE</span><span class="badge badge-stage">s6</span></div>
+  <div class="vuln-detail"><div class="vuln-detail-label">Reason</div><div class="vuln-detail-content"><p>The record reads the code correctly. login() in app/auth.py:45-63 is unauthenticated, compares an unsalted MD5 at line 60 and returns 401 or 200. Nothing anywhere limits attempts: create_app() in app/__init__.py:15-25 registers the blueprints with no limiter, and the app has no counter, lockout or delay. The impact, though, is hypothetical. login() issues no session, cookie or token, and nothing else in the app checks a credential. Every other route (/search, /account, /go, /download, /export) is already unauthenticated, so a guessed password grants no access, data or action in this app. The o</p></div></div>
+  <div class="vuln-detail" style="margin-bottom:0;"><div class="vuln-detail-label">Location</div><div class="vuln-detail-content">app/auth.py:45 &middot; scored <code>CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N</code></div></div>
+</div>
+<div class="rejected-card">
+  <div class="rejected-header"><span class="vuln-id rejected">e1f6c664fa5f1aa7</span><span class="vuln-title">Anonymous /account lookup returns any user&#x27;s email by username</span><span class="badge badge-reason">FALSE_POSITIVE</span><span class="badge badge-stage">s6</span></div>
+  <div class="vuln-detail"><div class="vuln-detail-label">Reason</div><div class="vuln-detail-content"><p>I checked the record against the code. app/routes.py:40-61 get_account() is registered at GET /account through __init__.py:20, has no auth, binds the username parameter and returns id, username and email via _row_to_dict (routes.py:12). That data flow is accurate. The CWE-639 framing is not. The app has no identity or ownership model anywhere: the only session/login_required/email hits in app/ are the queries themselves, and /login (auth.py:45-63) only returns {status: ok}. So no authorization boundary exists for a user-controlled key to bypass. The same anonymous fields are also published on </p></div></div>
+  <div class="vuln-detail" style="margin-bottom:0;"><div class="vuln-detail-label">Location</div><div class="vuln-detail-content">app/routes.py:40 &middot; scored <code>CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N</code></div></div>
+</div>
+<div class="rejected-card">
+  <div class="rejected-header"><span class="vuln-id rejected">0e64b76c6227692c-2</span><span class="vuln-title">Login has no failed-attempt limit, enabling online password guessing</span><span class="badge badge-reason">LOW_CONFIDENCE</span><span class="badge badge-stage">s5</span></div>
+  <div class="vuln-detail"><div class="vuln-detail-label">Reason</div><div class="vuln-detail-content"><p>confidence 0.45 is below 0.5</p></div></div>
+  <div class="vuln-detail" style="margin-bottom:0;"><div class="vuln-detail-label">Location</div><div class="vuln-detail-content">app/auth.py:45</div></div>
+</div>
+<div class="rejected-card">
+  <div class="rejected-header"><span class="vuln-id rejected">2a6b4686852209f7-3</span><span class="vuln-title">Path traversal in /export log lets anonymous users append to .log files</span><span class="badge badge-reason">DUPLICATE_OF</span><span class="badge badge-stage">s5</span></div>
+  <div class="vuln-detail"><div class="vuln-detail-label">Reason</div><div class="vuln-detail-content"><p>same sink as 2a6b4686852209f7 (app/exports.py:25), reported by another lens</p></div></div>
+  <div class="vuln-detail" style="margin-bottom:0;"><div class="vuln-detail-label">Location</div><div class="vuln-detail-content">app/exports.py:19 &middot; duplicate of <code>2a6b4686852209f7</code></div></div>
+</div>
+<div class="rejected-card">
+  <div class="rejected-header"><span class="vuln-id rejected">950da6df3a569e17-2</span><span class="vuln-title">Live-looking Acme Payments API key hardcoded in source</span><span class="badge badge-reason">DUPLICATE_OF</span><span class="badge badge-stage">s5</span></div>
+  <div class="vuln-detail"><div class="vuln-detail-label">Reason</div><div class="vuln-detail-content"><p>same sink as 950da6df3a569e17 (app/config.py:15), reported by another lens</p></div></div>
+  <div class="vuln-detail" style="margin-bottom:0;"><div class="vuln-detail-label">Location</div><div class="vuln-detail-content">app/config.py:15 &middot; duplicate of <code>950da6df3a569e17</code></div></div>
+</div>
+<div class="rejected-card">
+  <div class="rejected-header"><span class="vuln-id rejected">1e008ea161c84888-2</span><span class="vuln-title">Passwords stored as unsalted MD5 hashes</span><span class="badge badge-reason">DUPLICATE_OF</span><span class="badge badge-stage">s5</span></div>
+  <div class="vuln-detail"><div class="vuln-detail-label">Reason</div><div class="vuln-detail-content"><p>same sink as 1e008ea161c84888 (app/auth.py:18), reported by another lens</p></div></div>
+  <div class="vuln-detail" style="margin-bottom:0;"><div class="vuln-detail-label">Location</div><div class="vuln-detail-content">app/auth.py:12 &middot; duplicate of <code>1e008ea161c84888</code></div></div>
+</div>
+<div class="rejected-card">
+  <div class="rejected-header"><span class="vuln-id rejected">2a6b4686852209f7-4</span><span class="vuln-title">Export serves arbitrary files: fmt sanitised, name not</span><span class="badge badge-reason">DUPLICATE_OF</span><span class="badge badge-stage">s5</span></div>
+  <div class="vuln-detail"><div class="vuln-detail-label">Reason</div><div class="vuln-detail-content"><p>same sink as 2a6b4686852209f7-2 (app/exports.py:41), reported by another lens</p></div></div>
+  <div class="vuln-detail" style="margin-bottom:0;"><div class="vuln-detail-label">Location</div><div class="vuln-detail-content">app/exports.py:19 &middot; duplicate of <code>2a6b4686852209f7-2</code></div></div>
+</div>
+<div class="rejected-card">
+  <div class="rejected-header"><span class="vuln-id rejected">11cf639277f83687-2</span><span class="vuln-title">Download gate checks file existence, not containment in UPLOAD_DIR</span><span class="badge badge-reason">DUPLICATE_OF</span><span class="badge badge-stage">s5</span></div>
+  <div class="vuln-detail"><div class="vuln-detail-label">Reason</div><div class="vuln-detail-content"><p>same sink as 11cf639277f83687 (app/files.py:27), reported by another lens</p></div></div>
+  <div class="vuln-detail" style="margin-bottom:0;"><div class="vuln-detail-label">Location</div><div class="vuln-detail-content">app/files.py:18 &middot; duplicate of <code>11cf639277f83687</code></div></div>
+</div>
+<div class="rejected-card">
+  <div class="rejected-header"><span class="vuln-id rejected">950da6df3a569e17-3</span><span class="vuln-title">Live Acme Payments API bearer key hardcoded in source</span><span class="badge badge-reason">DUPLICATE_OF</span><span class="badge badge-stage">s5</span></div>
+  <div class="vuln-detail"><div class="vuln-detail-label">Reason</div><div class="vuln-detail-content"><p>same sink as 950da6df3a569e17 (app/config.py:15), reported by another lens</p></div></div>
+  <div class="vuln-detail" style="margin-bottom:0;"><div class="vuln-detail-label">Location</div><div class="vuln-detail-content">app/config.py:15 &middot; duplicate of <code>950da6df3a569e17</code></div></div>
+</div>
+<div class="rejected-card">
+  <div class="rejected-header"><span class="vuln-id rejected">e28a3cb974f354ec-2</span><span class="vuln-title">Unvalidated next parameter in /go redirects to any host</span><span class="badge badge-reason">DUPLICATE_OF</span><span class="badge badge-stage">s5</span></div>
+  <div class="vuln-detail"><div class="vuln-detail-label">Reason</div><div class="vuln-detail-content"><p>same sink as e28a3cb974f354ec (app/routes.py:71), reported by another lens</p></div></div>
+  <div class="vuln-detail" style="margin-bottom:0;"><div class="vuln-detail-label">Location</div><div class="vuln-detail-content">app/routes.py:71 &middot; duplicate of <code>e28a3cb974f354ec</code></div></div>
+</div>
+<div class="rejected-card">
+  <div class="rejected-header"><span class="vuln-id rejected">1e008ea161c84888-3</span><span class="vuln-title">User passwords stored as unsalted MD5 hashes</span><span class="badge badge-reason">DUPLICATE_OF</span><span class="badge badge-stage">s5</span></div>
+  <div class="vuln-detail"><div class="vuln-detail-label">Reason</div><div class="vuln-detail-content"><p>same sink as 1e008ea161c84888 (app/auth.py:18), reported by another lens</p></div></div>
+  <div class="vuln-detail" style="margin-bottom:0;"><div class="vuln-detail-label">Location</div><div class="vuln-detail-content">app/auth.py:18 &middot; duplicate of <code>1e008ea161c84888</code></div></div>
+</div>
+<div class="rejected-card">
+  <div class="rejected-header"><span class="vuln-id rejected">950da6df3a569e17-4</span><span class="vuln-title">Live Acme Payments API bearer key hardcoded in source</span><span class="badge badge-reason">DUPLICATE_OF</span><span class="badge badge-stage">s5</span></div>
+  <div class="vuln-detail"><div class="vuln-detail-label">Reason</div><div class="vuln-detail-content"><p>same sink as 950da6df3a569e17 (app/config.py:15), reported by another lens</p></div></div>
+  <div class="vuln-detail" style="margin-bottom:0;"><div class="vuln-detail-label">Location</div><div class="vuln-detail-content">app/config.py:15 &middot; duplicate of <code>950da6df3a569e17</code></div></div>
+</div>
+</div>
+
+<div class="section">
+  <div class="section-title" style="color:var(--accent);">Coverage</div>
+  <div class="mini-stat-grid"><div class="mini-stat"><div class="mini-stat-value">3/3</div><div class="mini-stat-label">Chunks Completed</div></div><div class="mini-stat"><div class="mini-stat-value">6/6</div><div class="mini-stat-label">Files Examined</div></div></div>
+  <div class="vuln-detail"><div class="vuln-detail-label">Lenses Run</div><div class="vuln-detail-content">logic-bug, access-control, feature-abuse, obvious-things, crypto</div></div>
+  <div class="vuln-detail"><div class="vuln-detail-label">Lenses Skipped (8)</div><div class="skip-list"><div class="skip-item"><span class="skip-lens">wildcard</span><span class="skip-reason">6 files in scope; gate is more than 50</span></div><div class="skip-item"><span class="skip-lens">deserialization</span><span class="skip-reason">no deserializer API in use</span></div><div class="skip-item"><span class="skip-lens">batch-etl</span><span class="skip-reason">no file-parser or CLI entry point and no COBOL/JCL; the HTTP file endpoints are covered by chunk C2</span></div><div class="skip-item"><span class="skip-lens">iac</span><span class="skip-reason">no IaC or CI configuration present</span></div><div class="skip-item"><span class="skip-lens">ai-llm</span><span class="skip-reason">no prompt building, LLM SDK or MCP use</span></div><div class="skip-item"><span class="skip-lens">client-side</span><span class="skip-reason">JSON API only; no SPA, extension or webview code</span></div><div class="skip-item"><span class="skip-lens">web-protocol-auth</span><span class="skip-reason">no session or token issuance and no custom HTTP parsing; /login only compares a hash (covered by chunk C3)</span></div><div class="skip-item"><span class="skip-lens">memory-safety</span><span class="skip-reason">pure Python, no native or unsafe memory code</span></div></div></div>
+  <div class="vuln-detail"><div class="vuln-detail-label">Fact-Verification (S10)</div><div class="vuln-detail-content">8 checked · 0 skipped (unchanged)</div></div>
+  <div class="vuln-detail" style="margin-bottom:0;"><div class="vuln-detail-label">Truncation Notes</div><div class="vuln-detail-content"><p>id collision at s5: 2a6b4686852209f7 shared by app/exports.py:25, app/exports.py:41; suffixed by sink_ref line</p></div></div>
+</div>
+
+<div class="section">
+  <div class="section-title" style="color:var(--accent);">Since Last Run</div>
+  <div class="vuln-detail"><div class="vuln-detail-label">Run Info</div><div class="vuln-detail-content">Mode: <strong>additive</strong> &middot; Prior runs: none (first recorded run)</div></div>
+  <div class="mini-stat-grid"><div class="mini-stat new"><div class="mini-stat-value">8</div><div class="mini-stat-label">New</div></div><div class="mini-stat carried"><div class="mini-stat-value">0</div><div class="mini-stat-label">Carried</div></div><div class="mini-stat regressed"><div class="mini-stat-value">0</div><div class="mini-stat-label">Regressed</div></div></div>
+  <div class="vuln-detail" style="margin-bottom:0;"><div class="vuln-detail-label">No Longer Detected</div><div class="vuln-detail-content">No prior-run findings are absent this run.</div></div>
+</div>
+
+<div class="footer">
+  <p>Security Audit — Generated 2026-11-04 — All findings are <strong>triage candidates, not confirmed vulnerabilities</strong></p>
+  <p>Engine: Claude Code Security Scan • 20 raw → 8 verified unique findings</p>
+</div>
+
+</div>
+
+<script>
+function toggle(header) {
+  const body = header.nextElementSibling;
+  const chevron = header.querySelector('.chevron');
+  body.classList.toggle('open');
+  chevron.classList.toggle('open');
+}
+
+function toggleAll() {
+  const bodies = document.querySelectorAll('.vuln-body');
+  const anyOpen = Array.from(bodies).some(b => b.classList.contains('open'));
+  bodies.forEach(b => {
+    if (anyOpen) b.classList.remove('open');
+    else b.classList.add('open');
+  });
+  document.querySelectorAll('.chevron').forEach(c => {
+    if (anyOpen) c.classList.remove('open');
+    else c.classList.add('open');
+  });
+}
+
+// ── Severity + text filters over the findings list ──
+// Plain inline JS, no external dependencies, works from file://. Nothing is
+// hidden by default in CSS - .filtered-out is only ever added here, so a page
+// with JS disabled simply shows every finding, unfiltered.
+var activeSeverities = new Set(['critical', 'high', 'medium', 'low', 'info']);
+var SEV_TIERS = ['critical', 'high', 'medium', 'low', 'info'];
+
+function findingSeverity(card) {
+  for (var i = 0; i < SEV_TIERS.length; i++) {
+    if (card.classList.contains(SEV_TIERS[i])) return SEV_TIERS[i];
+  }
+  return null;
+}
+
+function toggleSevFilter(btn) {
+  var sev = btn.getAttribute('data-sev');
+  if (activeSeverities.has(sev)) {
+    activeSeverities.delete(sev);
+    btn.classList.remove('active');
+  } else {
+    activeSeverities.add(sev);
+    btn.classList.add('active');
+  }
+  applyFindingFilters();
+}
+
+function resetFindingFilters() {
+  activeSeverities = new Set(SEV_TIERS);
+  document.querySelectorAll('.filter-chip').forEach(function (c) { c.classList.add('active'); });
+  var search = document.getElementById('findingSearch');
+  if (search) search.value = '';
+  applyFindingFilters();
+}
+
+function setCount(id, value) {
+  var el = document.getElementById(id);
+  if (el) el.textContent = value;
+}
+
+function applyFindingFilters() {
+  var searchEl = document.getElementById('findingSearch');
+  var query = searchEl ? searchEl.value.trim().toLowerCase() : '';
+  var cards = document.querySelectorAll('.vuln-card');
+  var visible = 0;
+  var tierVisible = {};
+
+  cards.forEach(function (card) {
+    var sev = findingSeverity(card);
+    var matchesSev = !!sev && activeSeverities.has(sev);
+    var matchesQuery = !query || card.textContent.toLowerCase().indexOf(query) !== -1;
+    var show = matchesSev && matchesQuery;
+    card.classList.toggle('filtered-out', !show);
+    if (show) {
+      visible++;
+      tierVisible[sev] = (tierVisible[sev] || 0) + 1;
+    }
+  });
+
+  // Keep every on-page "N findings" count in sync with what's actually shown -
+  // both the per-tier section headings and the top summary stat cards - so a
+  // filter that hides a card never leaves a stale count elsewhere on the page.
+  document.querySelectorAll('.section[data-tier]').forEach(function (section) {
+    var tier = section.getAttribute('data-tier');
+    var count = tierVisible[tier] || 0;
+    var countEl = section.querySelector('.tier-count');
+    if (countEl) countEl.textContent = count;
+    section.classList.toggle('filtered-out', count === 0);
+  });
+
+  setCount('stat-total', visible);
+  SEV_TIERS.forEach(function (sev) { setCount('stat-' + sev, tierVisible[sev] || 0); });
+
+  var statusEl = document.getElementById('filterStatus');
+  if (statusEl) statusEl.textContent = 'Showing ' + visible + ' of ' + cards.length + ' findings';
+}
+</script>
+</body>
+</html>

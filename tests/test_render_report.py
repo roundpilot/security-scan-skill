@@ -24,7 +24,7 @@ CLI = os.path.join(ASSETS, "render_report.py")
 CHECKER = os.path.join(HERE, "check_report_matches_json.py")
 VALID = os.path.join(HERE, "fixtures", "valid.json")
 SCAN_DIR = os.path.join(HERE, "fixtures", "vulnerable-app", "security-scan")
-RUNS = [os.path.join(SCAN_DIR, "vulnerable-app_2026-08-27_run-%d_findings.json" % n) for n in (1, 2)]
+RUNS = [os.path.join(SCAN_DIR, "vulnerable-app_2026-11-04_run-%d_findings.json" % n) for n in (1, 2)]
 SECTIONS = [
     ("1", "Executive summary"),
     ("2", "Findings"),
@@ -215,7 +215,7 @@ class TestRenderReport(unittest.TestCase):
         self.assertEqual(mod.report_basename(_load(VALID)), "demo_2026-08-26_run-1")
         self.assertEqual(
             [mod.report_basename(_load(path)) for path in RUNS],
-            ["vulnerable-app_2026-08-27_run-1", "vulnerable-app_2026-08-27_run-2"],
+            ["vulnerable-app_2026-11-04_run-1", "vulnerable-app_2026-11-04_run-2"],
         )
         windows = _load(VALID)
         windows["run"]["target_path"] = "C:\\Projects\\demo\\"
@@ -233,8 +233,8 @@ class TestRenderReport(unittest.TestCase):
             self.assertEqual(re.findall(r"^## (\d)\. (.+)$", md, re.M), SECTIONS)
             self.assertIn(CLOSING_NOTE, md)
         self.assertIn(
-            "4 finding(s): 0 critical, 2 high, 2 medium, 0 low; 2 exploit chain(s); "
-            "2 candidate(s) rejected and listed in the audit trail.",
+            "8 finding(s): 0 critical, 3 high, 5 medium, 0 low; 2 exploit chain(s); "
+            "12 candidate(s) rejected and listed in the audit trail.",
             mod.render_markdown(_load(RUNS[0])),
         )
         md = mod.render_markdown(_grown((1, 2, 3, 4, 0)))
@@ -343,10 +343,11 @@ class TestRenderReport(unittest.TestCase):
                 self.assertIn(item["id"], md)
                 self.assertIn(item["id"], page)
             for finding in doc["findings"]:  # and the text the card and the section are made of
-                for key in ("impact", "exploit_scenario", "recommendation", "code_snippet"):
-                    self.assertIn(finding[key], md)
+                for key in ("impact", "exploit_scenario", "recommendation"):
+                    self.assertIn(mod._line(finding[key]), md)
+                self.assertIn(finding["code_snippet"], md)
                 for precondition in finding["preconditions"]:
-                    self.assertIn(precondition, md)
+                    self.assertIn(mod._line(precondition), md)
                 for ref in finding["also_seen_at"]:
                     self.assertIn(ref, md)
                     self.assertIn(html.escape(ref), page)
@@ -360,13 +361,13 @@ class TestRenderReport(unittest.TestCase):
                 self.assertIn("Nothing was rejected this run.", md)
                 self.assertIn("No candidates were rejected this run (<code>rejected</code> is empty).", page)
             for item in doc["rejected"]:
-                self.assertIn(item["reason"], md)
+                self.assertIn(mod._line(item["reason"]), md)
                 self.assertIn(html.escape(item["reason"]), page)
                 if item["reason_code"] == "DUPLICATE_OF":
                     self.assertIn("of `%s`" % item["duplicate_of"], md)
                     self.assertIn("duplicate of <code>%s</code>" % item["duplicate_of"], page)
             for chain in doc["chains"]:
-                self.assertIn(chain["narrative"], md)
+                self.assertIn(mod._line(chain["narrative"]), md)
                 self.assertIn(html.escape(chain["narrative"]), page)
             for control in doc["positive_controls"]:
                 self.assertIn(control["description"], md)
@@ -380,9 +381,9 @@ class TestRenderReport(unittest.TestCase):
                 self.assertIn(note.replace("`", "\\`"), md)  # prose has no code span, so its backticks are escaped
                 self.assertIn(html.escape(note), page)
         self.assertIn(  # a chain step is its finding's id and title, in step order
-            '<span class="chain-step">0d8fb43b27bc77bd Unauthenticated SQL injection in username search</span> '
+            '<span class="chain-step">0d8fb43b27bc77bd Unauthenticated SQL injection in /search via q parameter</span> '
             '<span class="chain-arrow">&rarr;</span> '
-            '<span class="chain-step">5a64e98f5aacf062 Passwords stored with unsalted MD5</span>',
+            '<span class="chain-step">1e008ea161c84888 Passwords stored as unsalted single-round MD5</span>',
             mod.render_html(_load(RUNS[0]), _template()),
         )
         doc = _grown((1, 1, 1, 1, 1))
@@ -438,7 +439,7 @@ class TestRenderReport(unittest.TestCase):
                 self.assertEqual(os.listdir(kept), [])
             # a number that is valid JSON but cannot be printed as one is malformed input, not a traceback
             huge = os.path.join(tmp, "huge.json")
-            for old, new in (('"s10_skipped_unchanged": 0', '"s10_skipped_unchanged": 1e999'),
+            for old, new in (('"s10_skipped_unchanged": 8', '"s10_skipped_unchanged": 1e999'),
                              ('"n": 2,', '"n": 1e999,')):
                 with open(huge, "w", encoding="utf-8") as fh:
                     fh.write(json.dumps(_load(RUNS[1])).replace(old, new, 1))
@@ -496,13 +497,13 @@ class TestRenderReport(unittest.TestCase):
     def test_s10_skip_count_rendered(self):
         doc = _load(RUNS[1])
         md, page = _render(doc)
-        self.assertIn("4 checked · 0 skipped (unchanged)", page)
+        self.assertIn("0 checked · 8 skipped (unchanged)", page)
         doc["coverage"]["stage_counts"]["s10_skipped_unchanged"] = 3
         md, page = _render(doc)
-        self.assertIn("1 checked · 3 skipped (unchanged)", page)
-        self.assertIn('Fact-Verification (S10)</div><div class="vuln-detail-content">1 checked · 3 skipped (unchanged)<', page)
-        self.assertIn("- **Fact-verification (s10):** 1 checked · 3 skipped (unchanged)", md)
-        doc["coverage"]["stage_counts"]["s10_skipped_unchanged"] = 5
+        self.assertIn("5 checked · 3 skipped (unchanged)", page)
+        self.assertIn('Fact-Verification (S10)</div><div class="vuln-detail-content">5 checked · 3 skipped (unchanged)<', page)
+        self.assertIn("- **Fact-verification (s10):** 5 checked · 3 skipped (unchanged)", md)
+        doc["coverage"]["stage_counts"]["s10_skipped_unchanged"] = 9
         with self.assertRaises(mod.MissingField):
             mod.render_html(doc, _template())
         # a finding that s10 itself rejected was checked too, though findings[] no longer holds it
@@ -514,9 +515,9 @@ class TestRenderReport(unittest.TestCase):
         })
         md, page = _render(doc)
         with self.subTest("s10 rejection counts as checked"):
-            self.assertIn(">5 checked · 0 skipped (unchanged)<", page)
-            self.assertIn("- **Fact-verification (s10):** 5 checked · 0 skipped (unchanged)", md)
-            self.assertIn('id="stat-total">4<', page)  # the total is still what findings[] holds
+            self.assertIn(">9 checked · 0 skipped (unchanged)<", page)
+            self.assertIn("- **Fact-verification (s10):** 9 checked · 0 skipped (unchanged)", md)
+            self.assertIn('id="stat-total">8<', page)  # the total is still what findings[] holds
 
     def test_apparently_fixed_rendered(self):
         fixed = "aaaabbbbccccdddd"  # also valid.json's chain id, so only the text after the heading counts
@@ -538,10 +539,10 @@ class TestRenderReport(unittest.TestCase):
         md, page = _render(_load(RUNS[1]))
         self.assertIn("- **Carried:** `0d8fb43b27bc77bd` (first seen run 1)", md)
         self.assertIn("- **id:** `0d8fb43b27bc77bd` (first seen run 1)", md)
-        self.assertIn("#### [HIGH] Unauthenticated SQL injection in username search — carried", md)
+        self.assertIn("#### [HIGH] Unauthenticated SQL injection in /search via q parameter — carried", md)
         self.assertIn("- **New:** none", md)
-        self.assertEqual(page.count('badge badge-status carried">CARRIED &middot; first seen run 1<'), 4)
-        self.assertIn('<div class="mini-stat carried"><div class="mini-stat-value">4<', page)
+        self.assertEqual(page.count('badge badge-status carried">CARRIED &middot; first seen run 1<'), 8)
+        self.assertIn('<div class="mini-stat carried"><div class="mini-stat-value">8<', page)
         self.assertNotIn("badge-status new", mod.render_html(_load(RUNS[0]), _template()))
 
     def test_report_matches_json_passes(self):
@@ -600,6 +601,7 @@ class TestRenderReport(unittest.TestCase):
         # prose has no code span: every backtick in it is escaped, paired or not, so none can flip which text is code
         doc = _load(RUNS[0])
         doc["rejected"][1]["file"] = "app/<img src=x onerror=1>.py"
+        doc["rejected"][1]["line_start"] = 48
         for title, shown in (
             ("Use of a`b in handler", r"Use of a\`b in handler"),
             ("Use of a`b``c in handler", r"Use of a\`b\`\`c in handler"),

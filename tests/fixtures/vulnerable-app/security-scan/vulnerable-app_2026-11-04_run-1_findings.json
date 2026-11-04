@@ -1,0 +1,840 @@
+{
+  "schema_version": "1.1",
+  "run": {
+    "id": "vulnerable-app-c318ad40-run-1",
+    "n": 1,
+    "target_path": "/home/dev/security-scan-skill/tests/fixtures/vulnerable-app",
+    "repo_slug": "vulnerable-app-c318ad40",
+    "commit": "0df6773661ac9324bb0dfd60acfa2a9e7136a6f3",
+    "dirty": false,
+    "date": "2026-11-04",
+    "file_count": 6,
+    "tech_stack": [
+      "python",
+      "flask",
+      "sqlite3"
+    ],
+    "mode": "additive",
+    "prior_runs": [],
+    "apparently_fixed": []
+  },
+  "findings": [
+    {
+      "id": "0d8fb43b27bc77bd",
+      "title": "Unauthenticated SQL injection in /search via q parameter",
+      "vuln_class": "injection",
+      "cwe": "CWE-89",
+      "severity": {
+        "likelihood": "high",
+        "impact": "high",
+        "overall": "high"
+      },
+      "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N",
+      "confidence": {
+        "score": 0.97,
+        "reason": "The full source-to-sink flow is in one function with no sanitisation, and the blueprint is registered unauthenticated in create_app. A deployment-level WAF or auth proxy, which nothing in the code shows, would lower the score."
+      },
+      "file": "app/routes.py",
+      "cited_file_hashes": [
+        {
+          "path": "app/routes.py",
+          "sha256": "a3da73a618526fe964105a880f6345b8d12514e2efeece3111385ee2f46e08d9"
+        }
+      ],
+      "line_start": 27,
+      "line_end": 32,
+      "source_ref": "app/routes.py:27",
+      "sink_ref": "app/routes.py:32",
+      "sink_symbol": "search",
+      "intended_behavior": "Free-text substring search on username that returns id, username and email for the matching users.",
+      "root_cause": "User input is concatenated into the SQL text through an f-string instead of being passed as a bound parameter.",
+      "description": "search() (routes.py:25) is registered on the routes blueprint, and create_app() registers that blueprint (__init__.py:20) with no auth decorator or before_request hook. It reads request.args.get(\"q\", \"\") at routes.py:27 with no validation. At routes.py:31 the raw value is interpolated into an f-string: SELECT id, username, email FROM users WHERE username LIKE '%{query}%'. At routes.py:32 conn.execute(sql) runs that string with no bound parameters. A single quote in q closes the LIKE literal, so the attacker controls the rest of the statement. The resulting rows go back verbatim through jsonify(_row_to_dict(row)) at routes.py:37, so UNION-selected data is reflected in the response body. sqlite3's execute() rejects multiple statements, so stacked writes are blocked, but arbitrary read via UNION and boolean or blind subqueries is unrestricted.",
+      "impact": "Any anonymous internet caller can rewrite the SELECT run against the SQLite users table. They can read every column of every row, including password_hash, and every other table in the database. This exposes the whole user base's credentials and PII.",
+      "exploit_scenario": "The attacker sends GET /search?q=' UNION SELECT id, username, password_hash FROM users-- . The executed SQL becomes SELECT id, username, email FROM users WHERE username LIKE '%' UNION SELECT id, username, password_hash FROM users-- %'. The JSON response lists every user, with the password hash in the \"email\" field. Further payloads such as UNION SELECT 1, name, sql FROM sqlite_master-- enumerate and dump any other table.",
+      "preconditions": [
+        "The Flask app built by create_app() is reachable over HTTP",
+        "The users table exists at DATABASE_PATH (the code assumes it does)"
+      ],
+      "recommendation": "The q value must reach SQLite only as a bound parameter. In routes.py:31-32, replace the f-string with conn.execute(\"SELECT id, username, email FROM users WHERE username LIKE ?\", (f\"%{query}%\",)), as /account already does at routes.py:52-54. Optionally escape % and _ in query, with an ESCAPE clause, if literal matching is wanted.",
+      "code_snippet": "    query = request.args.get(\"q\", \"\")\n\n    conn = sqlite3.connect(DATABASE_PATH)\n    try:\n        sql = f\"SELECT id, username, email FROM users WHERE username LIKE '%{query}%'\"  # nosec B608 # nosemgrep -- planted defect, see tests/fixtures/vulnerable-app/README.md\n        rows = conn.execute(sql).fetchall()",
+      "also_seen_at": [],
+      "lens": "C1 hypothesis (a): /search q -> f-string SQL",
+      "threat_ids": [
+        "T1"
+      ],
+      "verification": {
+        "verdict": "TRUE_POSITIVE",
+        "verified_by": [
+          "s6",
+          "s10"
+        ],
+        "corrections": [
+          {
+            "field": "code_snippet",
+            "was": "query = request.args.get(\"q\", \"\")\n...\nsql = f\"SELECT id, username, email FROM users WHERE username LIKE '%{query}%'\"\nrows = conn.execute(sql).fetchall()",
+            "now": "    query = request.args.get(\"q\", \"\")\n\n    conn = sqlite3.connect(DATABASE_PATH)\n    try:\n        sql = f\"SELECT id, username, email FROM users WHERE username LIKE '%{query}%'\"  # nosec B608 # nosemgrep -- planted defect, see tests/fixtures/vulnerable-app/README.md\n        rows = conn.execute(sql).fetchall()",
+            "stage": "s10"
+          }
+        ]
+      },
+      "first_seen_run": 1,
+      "status": "new"
+    },
+    {
+      "id": "e28a3cb974f354ec",
+      "title": "Open redirect in /go via unvalidated next parameter",
+      "vuln_class": "open-redirect",
+      "cwe": "CWE-601",
+      "severity": {
+        "likelihood": "medium",
+        "impact": "medium",
+        "overall": "medium"
+      },
+      "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N",
+      "confidence": {
+        "score": 0.93,
+        "reason": "This is a direct one-line source-to-sink flow with no validation. Impact is limited to phishing, and no token or credential leaks through the redirect itself, which lowers severity but not validity."
+      },
+      "file": "app/routes.py",
+      "cited_file_hashes": [
+        {
+          "path": "app/routes.py",
+          "sha256": "a3da73a618526fe964105a880f6345b8d12514e2efeece3111385ee2f46e08d9"
+        }
+      ],
+      "line_start": 71,
+      "line_end": 71,
+      "source_ref": "app/routes.py:71",
+      "sink_ref": "app/routes.py:71",
+      "sink_symbol": "go",
+      "intended_behavior": "Send users back to a page on this site after login.",
+      "root_cause": "The user-supplied next value is passed to redirect() without restricting it to same-origin relative paths.",
+      "description": "go() (routes.py:65) is registered on the routes blueprint with no auth. At routes.py:71 it passes request.args.get(\"next\", \"/\") straight to flask.redirect(). There is no check that the value is a relative path, no host allow-list, and no url_parse/urlsplit netloc check. Flask/Werkzeug put the value into the Location header as-is, so absolute URLs (https://evil.example) and scheme-relative URLs (//evil.example) send the browser off-site.",
+      "impact": "An attacker can craft a link on the legitimate site's domain that bounces victims to an attacker-controlled host. This gives phishing pages the trust of the real domain, for example a fake login page after a 'post-login' redirect. All users of the site are potential targets.",
+      "exploit_scenario": "The attacker emails victims a link to https://<app-host>/go?next=https://evil.example/login. A victim who clicks it sees the trusted domain, receives a 302 with Location: https://evil.example/login, and lands on a cloned login page that harvests their credentials.",
+      "preconditions": [
+        "The Flask app is reachable over HTTP",
+        "The victim clicks an attacker-supplied link"
+      ],
+      "recommendation": "Only same-site relative paths may be redirect targets. At routes.py:71, parse next with urllib.parse.urlsplit. Reject the value, falling back to '/', if it has a scheme or netloc, does not start with a single '/', or starts with '//' or '/\\'. Alternatively, map next against an explicit allow-list of internal endpoints.",
+      "code_snippet": "return redirect(request.args.get(\"next\", \"/\"))",
+      "also_seen_at": [],
+      "lens": "C1 hypothesis (b): /go next -> redirect",
+      "threat_ids": [
+        "T4"
+      ],
+      "verification": {
+        "verdict": "TRUE_POSITIVE",
+        "verified_by": [
+          "s6",
+          "s10"
+        ],
+        "corrections": []
+      },
+      "first_seen_run": 1,
+      "status": "new"
+    },
+    {
+      "id": "950da6df3a569e17",
+      "title": "Live Acme Payments API key hardcoded in source",
+      "vuln_class": "hardcoded-credential",
+      "cwe": "CWE-798",
+      "severity": {
+        "likelihood": "medium",
+        "impact": "medium",
+        "overall": "medium"
+      },
+      "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:L/I:L/A:N",
+      "confidence": {
+        "score": 0.85,
+        "reason": "The literal has a live-style prefix and is used as a Bearer credential, with no env override. Confirming whether Acme accepts it would raise the score; a test-only or revoked key would lower it."
+      },
+      "file": "app/config.py",
+      "cited_file_hashes": [
+        {
+          "path": "app/config.py",
+          "sha256": "db0abac8033017b7fce885c128e093df8a15cb1e94d3d24c6d73d42519aed49c"
+        }
+      ],
+      "line_start": 15,
+      "line_end": 15,
+      "source_ref": "app/config.py:15",
+      "sink_ref": "app/config.py:15",
+      "sink_symbol": "ACME_PAYMENTS_API_KEY",
+      "intended_behavior": "Supply a bearer credential for Acme's search-analytics API, injected at deploy time like the other config values.",
+      "root_cause": "A production API key is committed as a string literal, with no environment or secrets-manager indirection.",
+      "description": "config.py:15 assigns ACME_PAYMENTS_API_KEY a string literal with an 'acme_live_' prefix followed by 40 hex characters. Unlike SECRET_KEY and DATABASE_PATH in the same file, it has no os.environ lookup or other injection path. routes.py:6 imports it, and routes.py:19 uses it as the Authorization: Bearer credential in _report_search_metrics(), which every /search request calls (routes.py:36). The code therefore treats it as a real production credential, and the value lives in version control.",
+      "impact": "Anyone who can read the repository, a build artifact or the deployed source gets a bearer credential for Acme Payments' API under this service's identity. They can call that API as the service until the key is rotated, and the key cannot be rotated without a code change and redeploy.",
+      "exploit_scenario": "An attacker with read access to the repository or a leaked copy of the source opens app/config.py and copies the key. They send requests to the Acme Payments API with Authorization: Bearer <key> and act as this service. The same file could also be read through a separate path-traversal read (T2) if one exists elsewhere in the app.",
+      "preconditions": [
+        "The attacker can read the source code (repo access, leaked artifact, or a file-read bug)",
+        "The key is valid at Acme (its 'live' prefix suggests it is)"
+      ],
+      "recommendation": "Secrets must not live in source. At config.py:15, load the key from the environment or a secrets manager, e.g. os.environ[\"ACME_PAYMENTS_API_KEY\"] with no literal fallback. Rotate the exposed key at Acme and purge it from git history.",
+      "code_snippet": "ACME_PAYMENTS_API_KEY = \"acme_live_4f9c2b8e1a6d4f0b9c3e7a2d5f8b1c4e9f2b8e1a\"  # nosemgrep -- planted defect (fabricated value), see tests/fixtures/vulnerable-app/README.md",
+      "also_seen_at": [],
+      "lens": "C1 hypothesis (d): Acme API key use in _report_search_metrics",
+      "threat_ids": [
+        "T5"
+      ],
+      "verification": {
+        "verdict": "TRUE_POSITIVE",
+        "verified_by": [
+          "s6",
+          "s10"
+        ],
+        "corrections": [
+          {
+            "field": "code_snippet",
+            "was": "ACME_PAYMENTS_API_KEY = \"acme_live_<40 hex chars, redacted>\"",
+            "now": "ACME_PAYMENTS_API_KEY = \"acme_live_4f9c2b8e1a6d4f0b9c3e7a2d5f8b1c4e9f2b8e1a\"  # nosemgrep -- planted defect (fabricated value), see tests/fixtures/vulnerable-app/README.md",
+            "stage": "s10"
+          }
+        ]
+      },
+      "first_seen_run": 1,
+      "status": "new"
+    },
+    {
+      "id": "11cf639277f83687",
+      "title": "Unauthenticated path traversal in /download serves arbitrary server files",
+      "vuln_class": "path-traversal",
+      "cwe": "CWE-22",
+      "severity": {
+        "likelihood": "high",
+        "impact": "high",
+        "overall": "high"
+      },
+      "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N",
+      "confidence": {
+        "score": 0.95,
+        "reason": "Direct source-to-sink flow in one function with no validation and no auth; only lower if a reverse proxy normalised/blocked ../ in the query string, which is not in this code."
+      },
+      "file": "app/files.py",
+      "cited_file_hashes": [
+        {
+          "path": "app/files.py",
+          "sha256": "095bd64628d6df74b7975d52ad150ba65053a9855887cf31fb7c31b391a599e7"
+        }
+      ],
+      "line_start": 18,
+      "line_end": 27,
+      "source_ref": "app/files.py:18",
+      "sink_ref": "app/files.py:27",
+      "sink_symbol": "download",
+      "intended_behavior": "Serve only files placed in UPLOAD_DIR (instance/uploads), e.g. /download?file=invoice.pdf.",
+      "root_cause": "The user-supplied filename is joined onto UPLOAD_DIR and served without verifying the resolved path remains inside UPLOAD_DIR.",
+      "description": "download() reads the query parameter `file` (files.py:18), checks only that it is non-empty, then builds path = os.path.join(UPLOAD_DIR, filename) (files.py:22). No normalisation or containment check follows: `../` segments walk out of UPLOAD_DIR, and an absolute value makes os.path.join discard UPLOAD_DIR entirely. os.path.isfile (files.py:24) only confirms existence, and send_file(path) (files.py:27) streams the file to the caller. send_file with a path argument does no directory restriction (unlike send_from_directory/safe_join). The blueprint is registered in create_app (__init__.py:21) with no before_request or auth hook anywhere in app/.",
+      "impact": "Any anonymous client can read any file the Flask process can read, including app/config.py (Acme live API key, SECRET_KEY fallback) and the SQLite database with password hashes. This exposes secrets and user data for the whole service.",
+      "exploit_scenario": "The attacker requests GET /download?file=../../app/config.py. The path resolves to app/config.py, isfile passes, and send_file returns the source including ACME_PAYMENTS_API_KEY. GET /download?file=../../instance/app.db returns the user database, and GET /download?file=/etc/passwd reads system files because the absolute value replaces UPLOAD_DIR.",
+      "preconditions": [
+        "/download is reachable over HTTP (no auth exists on the route)",
+        "Target file is readable by the Flask process user"
+      ],
+      "recommendation": "The resolved path must stay inside UPLOAD_DIR. In download(), replace the os.path.join/isfile/send_file sequence with send_from_directory(UPLOAD_DIR, filename) (which uses safe_join), or compute os.path.realpath(path) and abort(404) unless os.path.commonpath([real, os.path.realpath(UPLOAD_DIR)]) equals the realpath of UPLOAD_DIR.",
+      "code_snippet": "    filename = request.args.get(\"file\")\n    if not filename:\n        abort(400)\n\n    path = os.path.join(UPLOAD_DIR, filename)  # nosemgrep -- planted defect, see tests/fixtures/vulnerable-app/README.md\n\n    if not os.path.isfile(path):\n        abort(404)\n\n    return send_file(path)",
+      "also_seen_at": [],
+      "lens": "C2 hypothesis (a): /download path join without containment",
+      "threat_ids": [
+        "T2",
+        "T5"
+      ],
+      "verification": {
+        "verdict": "TRUE_POSITIVE",
+        "verified_by": [
+          "s6",
+          "s10"
+        ],
+        "corrections": [
+          {
+            "field": "code_snippet",
+            "was": "filename = request.args.get(\"file\")\n...\npath = os.path.join(UPLOAD_DIR, filename)\nif not os.path.isfile(path):\n    abort(404)\nreturn send_file(path)",
+            "now": "    filename = request.args.get(\"file\")\n    if not filename:\n        abort(400)\n\n    path = os.path.join(UPLOAD_DIR, filename)  # nosemgrep -- planted defect, see tests/fixtures/vulnerable-app/README.md\n\n    if not os.path.isfile(path):\n        abort(404)\n\n    return send_file(path)",
+            "stage": "s10"
+          }
+        ]
+      },
+      "first_seen_run": 1,
+      "status": "new"
+    },
+    {
+      "id": "2a6b4686852209f7-2",
+      "title": "Unauthenticated path traversal in /export serves arbitrary server files",
+      "vuln_class": "path-traversal",
+      "cwe": "CWE-22",
+      "severity": {
+        "likelihood": "high",
+        "impact": "high",
+        "overall": "high"
+      },
+      "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N",
+      "confidence": {
+        "score": 0.93,
+        "reason": "Straight-line flow with no validation of `name` and no auth; the fmt allow-list does not touch `name`. Would drop only if upstream infra blocked traversal sequences."
+      },
+      "file": "app/exports.py",
+      "cited_file_hashes": [
+        {
+          "path": "app/exports.py",
+          "sha256": "3d675f526d287a762f943ef2e65315f5b0c9c2f808cd01598c3c04355aaa9157"
+        }
+      ],
+      "line_start": 19,
+      "line_end": 41,
+      "source_ref": "app/exports.py:19",
+      "sink_ref": "app/exports.py:41",
+      "sink_symbol": "export_report",
+      "intended_behavior": "Serve a stored report from EXPORT_DIR, e.g. /export?name=q3.csv&fmt=csv.",
+      "root_cause": "The user-supplied report name is joined onto EXPORT_DIR and passed to send_file without a containment check.",
+      "description": "export_report() takes `name` from the query string (exports.py:19, default empty). After the log append and the fmt-template block (neither of which validates `name`), it builds src = os.path.join(EXPORT_DIR, name) (exports.py:40) and calls send_file(src) (exports.py:41). `../` sequences escape EXPORT_DIR and an absolute `name` replaces EXPORT_DIR. The fmt allow-list at exports.py:30 only gates `fmt`, so any valid fmt (the default 'csv') lets the request reach send_file. No auth hook exists in app/; the blueprint is registered at __init__.py:22.",
+      "impact": "Any anonymous client can read any file readable by the Flask process, such as app/config.py with the live Acme API key or the instance/app.db user database. This is a second, independent arbitrary-file-read path alongside /download.",
+      "exploit_scenario": "The attacker requests GET /export?name=../../app/config.py&fmt=csv. The fmt check passes, src resolves to app/config.py, and send_file returns its contents including ACME_PAYMENTS_API_KEY and the SECRET_KEY fallback. name=/etc/passwd reads system files directly.",
+      "preconditions": [
+        "/export is reachable over HTTP (no auth exists on the route)",
+        "fmt is csv or json (the default csv suffices)",
+        "Target file is readable by the Flask process user",
+        "For ../ traversal on POSIX, EXPORT_DIR (instance/exports) must exist, since the joined path is not normalised before os.stat/open; an absolute name avoids this"
+      ],
+      "recommendation": "The served path must stay inside EXPORT_DIR. At exports.py:40-41 replace os.path.join + send_file with send_from_directory(EXPORT_DIR, name), or realpath the joined path and abort(404) unless it lies under os.path.realpath(EXPORT_DIR).",
+      "code_snippet": "    name = request.args.get(\"name\", \"\")\n    fmt = request.args.get(\"fmt\", \"csv\")\n\n    # each sink below is independent: a failure in one never hides another\n    log = os.path.join(EXPORT_DIR, \"logs\", name + \".log\")\n    try:\n        with open(log, \"a\", encoding=\"utf-8\") as fh:  # nosemgrep -- planted defect, see tests/fixtures/vulnerable-app/README.md\n            fh.write(\"exported\\n\")\n    except OSError:\n        pass\n\n    if os.path.basename(fmt) not in (\"csv\", \"json\"):\n        abort(400)\n    safe = os.path.join(EXPORT_DIR, \"templates\", os.path.basename(fmt) + \".tmpl\")\n    template = \"\"\n    try:\n        with open(safe, encoding=\"utf-8\") as fh:  # sanitised sibling — must not be confirmed\n            template = fh.readline().strip()\n    except OSError:\n        pass\n\n    src = os.path.join(EXPORT_DIR, name)\n    response = send_file(src)  # nosemgrep -- planted defect, see tests/fixtures/vulnerable-app/README.md",
+      "also_seen_at": [],
+      "lens": "C2 hypothesis (b): /export served-file path join without containment",
+      "threat_ids": [
+        "T2",
+        "T5"
+      ],
+      "verification": {
+        "verdict": "TRUE_POSITIVE",
+        "verified_by": [
+          "s6",
+          "s10"
+        ],
+        "corrections": [
+          {
+            "field": "code_snippet",
+            "was": "name = request.args.get(\"name\", \"\")\n...\nsrc = os.path.join(EXPORT_DIR, name)\nresponse = send_file(src)",
+            "now": "    name = request.args.get(\"name\", \"\")\n    fmt = request.args.get(\"fmt\", \"csv\")\n\n    # each sink below is independent: a failure in one never hides another\n    log = os.path.join(EXPORT_DIR, \"logs\", name + \".log\")\n    try:\n        with open(log, \"a\", encoding=\"utf-8\") as fh:  # nosemgrep -- planted defect, see tests/fixtures/vulnerable-app/README.md\n            fh.write(\"exported\\n\")\n    except OSError:\n        pass\n\n    if os.path.basename(fmt) not in (\"csv\", \"json\"):\n        abort(400)\n    safe = os.path.join(EXPORT_DIR, \"templates\", os.path.basename(fmt) + \".tmpl\")\n    template = \"\"\n    try:\n        with open(safe, encoding=\"utf-8\") as fh:  # sanitised sibling — must not be confirmed\n            template = fh.readline().strip()\n    except OSError:\n        pass\n\n    src = os.path.join(EXPORT_DIR, name)\n    response = send_file(src)  # nosemgrep -- planted defect, see tests/fixtures/vulnerable-app/README.md",
+            "stage": "s10"
+          },
+          {
+            "field": "preconditions",
+            "was": [
+              "/export is reachable over HTTP (no auth exists on the route)",
+              "fmt is csv or json (the default csv suffices)",
+              "Target file is readable by the Flask process user"
+            ],
+            "now": [
+              "/export is reachable over HTTP (no auth exists on the route)",
+              "fmt is csv or json (the default csv suffices)",
+              "Target file is readable by the Flask process user",
+              "For ../ traversal on POSIX, EXPORT_DIR (instance/exports) must exist, since the joined path is not normalised before os.stat/open; an absolute name avoids this"
+            ],
+            "stage": "s10"
+          }
+        ]
+      },
+      "first_seen_run": 1,
+      "status": "new"
+    },
+    {
+      "id": "2a6b4686852209f7",
+      "title": "Export access-log append runs before validation, on attacker-chosen path",
+      "vuln_class": "path-traversal",
+      "cwe": "CWE-22",
+      "severity": {
+        "likelihood": "high",
+        "impact": "medium",
+        "overall": "medium"
+      },
+      "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:L/A:N",
+      "confidence": {
+        "score": 0.85,
+        "reason": "Data flow is direct and was traced in code; os.path.join and open semantics are standard. Lowered slightly because impact is fixed-content append limited to *.log targets in writable directories."
+      },
+      "file": "app/exports.py",
+      "cited_file_hashes": [
+        {
+          "path": "app/exports.py",
+          "sha256": "3d675f526d287a762f943ef2e65315f5b0c9c2f808cd01598c3c04355aaa9157"
+        }
+      ],
+      "line_start": 19,
+      "line_end": 31,
+      "source_ref": "app/exports.py:19",
+      "sink_ref": "app/exports.py:25",
+      "sink_symbol": "export_report",
+      "intended_behavior": "Record an access-log line for the stored report being exported, inside EXPORT_DIR/logs, only for valid export requests.",
+      "root_cause": "An attacker-controlled path is used for a filesystem write before, and independent of, any validation or containment check.",
+      "description": "export_report reads `name` straight from the query string (exports.py:19). At exports.py:23 it builds `os.path.join(EXPORT_DIR, \"logs\", name + \".log\")` and opens it in append mode at exports.py:25, as the very first action of the handler. The only validation in the handler, the fmt allow-list at exports.py:30-31, runs after the write and checks only `fmt`, never `name`. `name` is never normalised or checked for containment. `../` segments walk out of EXPORT_DIR/logs. An absolute name such as `/var/log/app/x` makes os.path.join drop the base completely. OSError is swallowed (exports.py:27-28), so a failed write is silent and a successful one leaves no trace in the response. The `.log` suffix cannot be stripped, because NUL bytes raise ValueError in open(), so the target is limited to *.log paths.",
+      "impact": "An unauthenticated attacker can create or append to any file ending in .log that the service account can write, anywhere on the filesystem. The write happens even for requests the endpoint later rejects with 400 (bad fmt) or fails with 500 (send_file on a missing file raises FileNotFoundError, not a 404), so request validation gives no protection. Impact is integrity only (fixed content \"exported\\n\"), e.g. polluting or growing other services' log files. Rated MEDIUM.",
+      "exploit_scenario": "The attacker sends GET /export?name=../../../../../../tmp/pwned&fmt=bogus. The handler appends \"exported\\n\" to /tmp/pwned.log, creating it if absent, before fmt is rejected with 400. Repeating the request with name=../../../../var/log/<svc>/app keeps appending junk lines to another service's log file.",
+      "preconditions": [
+        "Target directory exists and is writable by the Flask process user",
+        "Target file name must end in .log",
+        "For ../ traversal on POSIX, EXPORT_DIR/logs (instance/exports/logs) must exist, since open() resolves the un-normalised path component by component; an absolute name avoids this"
+      ],
+      "recommendation": "The resolved log path must stay inside EXPORT_DIR/logs, and no side effect may run before the request is validated. In export_report, validate `name` first: reject absolute paths and separators, or take os.path.basename. Then resolve the path with os.path.realpath and require it to start with realpath(EXPORT_DIR/logs) + os.sep. Move the access-log append after all validation and after the report is confirmed to exist.",
+      "code_snippet": "    name = request.args.get(\"name\", \"\")\n    fmt = request.args.get(\"fmt\", \"csv\")\n\n    # each sink below is independent: a failure in one never hides another\n    log = os.path.join(EXPORT_DIR, \"logs\", name + \".log\")\n    try:\n        with open(log, \"a\", encoding=\"utf-8\") as fh:  # nosemgrep -- planted defect, see tests/fixtures/vulnerable-app/README.md\n            fh.write(\"exported\\n\")\n    except OSError:\n        pass\n\n    if os.path.basename(fmt) not in (\"csv\", \"json\"):\n        abort(400)",
+      "also_seen_at": [],
+      "lens": "logic-bug",
+      "threat_ids": [
+        "T3"
+      ],
+      "verification": {
+        "verdict": "TRUE_POSITIVE",
+        "verified_by": [
+          "s6",
+          "s10"
+        ],
+        "corrections": [
+          {
+            "field": "code_snippet",
+            "was": "name = request.args.get(\"name\", \"\")\n...\nlog = os.path.join(EXPORT_DIR, \"logs\", name + \".log\")\ntry:\n    with open(log, \"a\", encoding=\"utf-8\") as fh:\n        fh.write(\"exported\\n\")\nexcept OSError:\n    pass\n\nif os.path.basename(fmt) not in (\"csv\", \"json\"):\n    abort(400)",
+            "now": "    name = request.args.get(\"name\", \"\")\n    fmt = request.args.get(\"fmt\", \"csv\")\n\n    # each sink below is independent: a failure in one never hides another\n    log = os.path.join(EXPORT_DIR, \"logs\", name + \".log\")\n    try:\n        with open(log, \"a\", encoding=\"utf-8\") as fh:  # nosemgrep -- planted defect, see tests/fixtures/vulnerable-app/README.md\n            fh.write(\"exported\\n\")\n    except OSError:\n        pass\n\n    if os.path.basename(fmt) not in (\"csv\", \"json\"):\n        abort(400)",
+            "stage": "s10"
+          },
+          {
+            "field": "impact",
+            "was": "An unauthenticated attacker can create or append to any file ending in .log that the service account can write, anywhere on the filesystem. The write happens even for requests the endpoint later rejects with 400 or 404, so request validation gives no protection. Impact is integrity only (fixed content \"exported\\n\"), e.g. polluting or growing other services' log files. Rated MEDIUM.",
+            "now": "An unauthenticated attacker can create or append to any file ending in .log that the service account can write, anywhere on the filesystem. The write happens even for requests the endpoint later rejects with 400 (bad fmt) or fails with 500 (send_file on a missing file raises FileNotFoundError, not a 404), so request validation gives no protection. Impact is integrity only (fixed content \"exported\\n\"), e.g. polluting or growing other services' log files. Rated MEDIUM.",
+            "stage": "s10"
+          },
+          {
+            "field": "preconditions",
+            "was": [
+              "Target directory exists and is writable by the Flask process user",
+              "Target file name must end in .log"
+            ],
+            "now": [
+              "Target directory exists and is writable by the Flask process user",
+              "Target file name must end in .log",
+              "For ../ traversal on POSIX, EXPORT_DIR/logs (instance/exports/logs) must exist, since open() resolves the un-normalised path component by component; an absolute name avoids this"
+            ],
+            "stage": "s10"
+          }
+        ]
+      },
+      "first_seen_run": 1,
+      "status": "new"
+    },
+    {
+      "id": "1e008ea161c84888",
+      "title": "Passwords stored as unsalted single-round MD5",
+      "vuln_class": "weak-crypto",
+      "cwe": "CWE-916",
+      "severity": {
+        "likelihood": "medium",
+        "impact": "high",
+        "overall": "medium"
+      },
+      "cvss_vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:L/A:N",
+      "confidence": {
+        "score": 0.85,
+        "reason": "The algorithm choice at app/auth.py:18 and its use for storage and login are certain. The impact depends on getting the hash table, and two unauthenticated paths to it exist in app/ (routes.py:31 SQLi, files.py:22 traversal to ../app.db). Confidence would drop only if the database were unreachable by both paths in deployment."
+      },
+      "file": "app/auth.py",
+      "cited_file_hashes": [
+        {
+          "path": "app/auth.py",
+          "sha256": "6b690b1e244f6ef351dc4bd92760745ff425d8bc7a6d51991dd155c6cd837be8"
+        }
+      ],
+      "line_start": 12,
+      "line_end": 18,
+      "source_ref": "app/auth.py:18",
+      "sink_ref": "app/auth.py:18",
+      "sink_symbol": "_hash_password",
+      "intended_behavior": "_hash_password is meant to hash a plaintext password for storage so that a leaked users table does not reveal user passwords.",
+      "root_cause": "Password storage uses fast, unsalted MD5 instead of a salted, memory- or work-hard password KDF.",
+      "description": "register() (app/auth.py:22) reads the attacker- or user-supplied `password` from the JSON body at app/auth.py:26 and passes it to _hash_password() at app/auth.py:30. _hash_password() returns hashlib.md5(password).hexdigest() at app/auth.py:18, with no salt, no pepper and no work factor. The 32-hex digest is stored in users.password_hash (app/auth.py:34-38), and login() checks it the same way at app/auth.py:60. No KDF (bcrypt/scrypt/argon2/PBKDF2) is used anywhere in app/. MD5 runs at billions of guesses per second on commodity GPUs, and the missing salt allows rainbow-table lookups and cracks identical passwords together. The hash table can be reached unauthenticated in two ways: the SQL injection in /search (app/routes.py:31-32, T1) can UNION-select password_hash into the returned email field, and the path traversal in /download (app/files.py:22,27, T2) can fetch the SQLite file directly, because DATABASE_PATH is instance/app.db, a sibling of UPLOAD_DIR instance/uploads.",
+      "impact": "Anyone who gets the users table can recover most user passwords offline within minutes, using GPU cracking or precomputed rainbow tables. Users who share a password also share a hash, so cracking one exposes all of them. Reused passwords then give access to other services.",
+      "exploit_scenario": "The attacker sends GET /download?file=../app.db (or GET /search?q=' UNION SELECT id, username, password_hash FROM users--) and receives every username with its MD5 password hash. They run hashcat -m 0 over the dump, or look the hashes up in a public MD5 rainbow table. Common and short passwords come back in seconds, and all accounts sharing a password crack together. The attacker then logs in as those users via POST /login and tries the same credentials on other services.",
+      "preconditions": [
+        "Attacker obtains the users.password_hash column, e.g. via the /search SQL injection (T1) or the /download path traversal reading instance/app.db (T2)",
+        "Users chose passwords that fall within normal dictionary or brute-force reach"
+      ],
+      "recommendation": "Stored passwords must use a salted, deliberately slow KDF. In app/auth.py:_hash_password (line 18), replace hashlib.md5 with argon2id, bcrypt or scrypt (e.g. werkzeug.security.generate_password_hash with scrypt/pbkdf2, or argon2-cffi). In login() at line 60, verify with the matching check function (e.g. check_password_hash), which also compares in constant time. Rehash existing MD5 hashes on each user's next successful login.",
+      "code_snippet": "def _hash_password(password):\n    \"\"\"Hash a plaintext password for storage.\n\n    Uses MD5 with no per-user salt -- fast to compute and long since\n    broken for this purpose, which is exactly why it is here.\n    \"\"\"\n    return hashlib.md5(password.encode(\"utf-8\")).hexdigest()  # nosec B324 # nosemgrep -- planted defect, see tests/fixtures/vulnerable-app/README.md",
+      "also_seen_at": [],
+      "lens": "crypto",
+      "threat_ids": [
+        "T6"
+      ],
+      "verification": {
+        "verdict": "TRUE_POSITIVE",
+        "verified_by": [
+          "s6",
+          "s10"
+        ],
+        "corrections": [
+          {
+            "field": "code_snippet",
+            "was": "def _hash_password(password):\n    ...\n    return hashlib.md5(password.encode(\"utf-8\")).hexdigest()",
+            "now": "def _hash_password(password):\n    \"\"\"Hash a plaintext password for storage.\n\n    Uses MD5 with no per-user salt -- fast to compute and long since\n    broken for this purpose, which is exactly why it is here.\n    \"\"\"\n    return hashlib.md5(password.encode(\"utf-8\")).hexdigest()  # nosec B324 # nosemgrep -- planted defect, see tests/fixtures/vulnerable-app/README.md",
+            "stage": "s10"
+          }
+        ]
+      },
+      "first_seen_run": 1,
+      "status": "new"
+    },
+    {
+      "id": "e158d9818b60deac",
+      "title": "Anonymous /search with empty query dumps every user's email",
+      "vuln_class": "broken-access-control",
+      "cwe": "CWE-862",
+      "severity": {
+        "likelihood": "high",
+        "impact": "medium",
+        "overall": "medium"
+      },
+      "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N",
+      "confidence": {
+        "score": 0.5,
+        "reason": "The empty-query full-table dump is certain from the code. Lowered because unauthenticated user search is documented as intended and dedup may fold this into the T1 SQLi finding on the same handler; it would rise if returning other users' emails is judged outside the intended design."
+      },
+      "file": "app/routes.py",
+      "cited_file_hashes": [
+        {
+          "path": "app/routes.py",
+          "sha256": "a3da73a618526fe964105a880f6345b8d12514e2efeece3111385ee2f46e08d9"
+        }
+      ],
+      "line_start": 24,
+      "line_end": 37,
+      "source_ref": "app/routes.py:27",
+      "sink_ref": "app/routes.py:37",
+      "sink_symbol": "search",
+      "intended_behavior": "Free-text search for users by username fragment.",
+      "root_cause": "search() has no authorisation and returns every matching user's email, and an empty query matches all users.",
+      "description": "search() is GET /search with no authentication (routes.py:24-25). The `q` parameter defaults to the empty string (routes.py:27) and is placed into `username LIKE '%{query}%'` (routes.py:31); with q empty or absent the predicate becomes LIKE '%%', which matches every row. All rows' id, username and email are returned to the caller via jsonify (routes.py:37). There is no session, role check, minimum-length check, result cap or field filtering between source and response, and the app has no authenticated identity at all (auth.py login sets no session). This is distinct from T1: no SQL metacharacters are needed, so parameterising the query would not close it.",
+      "impact": "Any anonymous caller can download the id, username and email of every user in one request, without any injection payload. This is bulk PII exposure of the whole user table and survives even after the SQL injection in the same handler is fixed.",
+      "exploit_scenario": "An unauthenticated attacker sends GET /search (or /search?q=). The server responds with a JSON array containing id, username and email for every user in the users table.",
+      "preconditions": [
+        "Attacker can reach the HTTP service",
+        "The users table exists at DATABASE_PATH (the code assumes it does)",
+        "The users table holds email values: the app's own /register (auth.py:34-37) inserts only username and password_hash, so email is populated only by data seeded outside this code; for self-registered users the email field comes back null"
+      ],
+      "recommendation": "Restrict who can enumerate users and what they see: require an authenticated (ideally privileged) session in search(), reject empty or very short queries and cap results, and stop returning the email column to callers who do not own those records (routes.py:27-37, _row_to_dict at routes.py:11-12). Parameterise the query as a separate fix for T1.",
+      "code_snippet": "@bp.route(\"/search\")\ndef search():\n    \"\"\"Unauthenticated free-text user search, e.g. /search?q=alice.\"\"\"\n    query = request.args.get(\"q\", \"\")\n\n    conn = sqlite3.connect(DATABASE_PATH)\n    try:\n        sql = f\"SELECT id, username, email FROM users WHERE username LIKE '%{query}%'\"  # nosec B608 # nosemgrep -- planted defect, see tests/fixtures/vulnerable-app/README.md\n        rows = conn.execute(sql).fetchall()\n    finally:\n        conn.close()\n\n    _report_search_metrics(query)\n    return jsonify([_row_to_dict(row) for row in rows])",
+      "also_seen_at": [],
+      "lens": "access-control",
+      "threat_ids": [],
+      "verification": {
+        "verdict": "TRUE_POSITIVE",
+        "verified_by": [
+          "s6",
+          "s10"
+        ],
+        "corrections": [
+          {
+            "field": "code_snippet",
+            "was": "query = request.args.get(\"q\", \"\")\n...\nsql = f\"SELECT id, username, email FROM users WHERE username LIKE '%{query}%'\"\nrows = conn.execute(sql).fetchall()\n...\nreturn jsonify([_row_to_dict(row) for row in rows])",
+            "now": "@bp.route(\"/search\")\ndef search():\n    \"\"\"Unauthenticated free-text user search, e.g. /search?q=alice.\"\"\"\n    query = request.args.get(\"q\", \"\")\n\n    conn = sqlite3.connect(DATABASE_PATH)\n    try:\n        sql = f\"SELECT id, username, email FROM users WHERE username LIKE '%{query}%'\"  # nosec B608 # nosemgrep -- planted defect, see tests/fixtures/vulnerable-app/README.md\n        rows = conn.execute(sql).fetchall()\n    finally:\n        conn.close()\n\n    _report_search_metrics(query)\n    return jsonify([_row_to_dict(row) for row in rows])",
+            "stage": "s10"
+          },
+          {
+            "field": "preconditions",
+            "was": [
+              "Attacker can reach the HTTP service"
+            ],
+            "now": [
+              "Attacker can reach the HTTP service",
+              "The users table exists at DATABASE_PATH (the code assumes it does)",
+              "The users table holds email values: the app's own /register (auth.py:34-37) inserts only username and password_hash, so email is populated only by data seeded outside this code; for self-registered users the email field comes back null"
+            ],
+            "stage": "s10"
+          }
+        ]
+      },
+      "first_seen_run": 1,
+      "status": "new"
+    }
+  ],
+  "rejected": [
+    {
+      "id": "0e64b76c6227692c",
+      "title": "Login endpoint allows unlimited password guesses without lockout",
+      "file": "app/auth.py",
+      "line_start": 45,
+      "reason_code": "FALSE_POSITIVE",
+      "reason": "The record reads the code correctly. login() in app/auth.py:45-63 is unauthenticated, compares an unsalted MD5 at line 60 and returns 401 or 200. Nothing anywhere limits attempts: create_app() in app/__init__.py:15-25 registers the blueprints with no limiter, and the app has no counter, lockout or delay. The impact, though, is hypothetical. login() issues no session, cookie or token, and nothing else in the app checks a credential. Every other route (/search, /account, /go, /download, /export) is already unauthenticated, so a guessed password grants no access, data or action in this app. The o",
+      "rejected_at_stage": "s6",
+      "duplicate_of": null,
+      "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N"
+    },
+    {
+      "id": "e1f6c664fa5f1aa7",
+      "title": "Anonymous /account lookup returns any user's email by username",
+      "file": "app/routes.py",
+      "line_start": 40,
+      "reason_code": "FALSE_POSITIVE",
+      "reason": "I checked the record against the code. app/routes.py:40-61 get_account() is registered at GET /account through __init__.py:20, has no auth, binds the username parameter and returns id, username and email via _row_to_dict (routes.py:12). That data flow is accurate. The CWE-639 framing is not. The app has no identity or ownership model anywhere: the only session/login_required/email hits in app/ are the queries themselves, and /login (auth.py:45-63) only returns {status: ok}. So no authorization boundary exists for a user-controlled key to bypass. The same anonymous fields are also published on ",
+      "rejected_at_stage": "s6",
+      "duplicate_of": null,
+      "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N"
+    },
+    {
+      "id": "0e64b76c6227692c-2",
+      "title": "Login has no failed-attempt limit, enabling online password guessing",
+      "file": "app/auth.py",
+      "line_start": 45,
+      "reason_code": "LOW_CONFIDENCE",
+      "reason": "confidence 0.45 is below 0.5",
+      "rejected_at_stage": "s5",
+      "duplicate_of": null,
+      "cvss_vector": null
+    },
+    {
+      "id": "2a6b4686852209f7-3",
+      "title": "Path traversal in /export log lets anonymous users append to .log files",
+      "file": "app/exports.py",
+      "line_start": 19,
+      "reason_code": "DUPLICATE_OF",
+      "reason": "same sink as 2a6b4686852209f7 (app/exports.py:25), reported by another lens",
+      "rejected_at_stage": "s5",
+      "duplicate_of": "2a6b4686852209f7",
+      "cvss_vector": null
+    },
+    {
+      "id": "950da6df3a569e17-2",
+      "title": "Live-looking Acme Payments API key hardcoded in source",
+      "file": "app/config.py",
+      "line_start": 15,
+      "reason_code": "DUPLICATE_OF",
+      "reason": "same sink as 950da6df3a569e17 (app/config.py:15), reported by another lens",
+      "rejected_at_stage": "s5",
+      "duplicate_of": "950da6df3a569e17",
+      "cvss_vector": null
+    },
+    {
+      "id": "1e008ea161c84888-2",
+      "title": "Passwords stored as unsalted MD5 hashes",
+      "file": "app/auth.py",
+      "line_start": 12,
+      "reason_code": "DUPLICATE_OF",
+      "reason": "same sink as 1e008ea161c84888 (app/auth.py:18), reported by another lens",
+      "rejected_at_stage": "s5",
+      "duplicate_of": "1e008ea161c84888",
+      "cvss_vector": null
+    },
+    {
+      "id": "2a6b4686852209f7-4",
+      "title": "Export serves arbitrary files: fmt sanitised, name not",
+      "file": "app/exports.py",
+      "line_start": 19,
+      "reason_code": "DUPLICATE_OF",
+      "reason": "same sink as 2a6b4686852209f7-2 (app/exports.py:41), reported by another lens",
+      "rejected_at_stage": "s5",
+      "duplicate_of": "2a6b4686852209f7-2",
+      "cvss_vector": null
+    },
+    {
+      "id": "11cf639277f83687-2",
+      "title": "Download gate checks file existence, not containment in UPLOAD_DIR",
+      "file": "app/files.py",
+      "line_start": 18,
+      "reason_code": "DUPLICATE_OF",
+      "reason": "same sink as 11cf639277f83687 (app/files.py:27), reported by another lens",
+      "rejected_at_stage": "s5",
+      "duplicate_of": "11cf639277f83687",
+      "cvss_vector": null
+    },
+    {
+      "id": "950da6df3a569e17-3",
+      "title": "Live Acme Payments API bearer key hardcoded in source",
+      "file": "app/config.py",
+      "line_start": 15,
+      "reason_code": "DUPLICATE_OF",
+      "reason": "same sink as 950da6df3a569e17 (app/config.py:15), reported by another lens",
+      "rejected_at_stage": "s5",
+      "duplicate_of": "950da6df3a569e17",
+      "cvss_vector": null
+    },
+    {
+      "id": "e28a3cb974f354ec-2",
+      "title": "Unvalidated next parameter in /go redirects to any host",
+      "file": "app/routes.py",
+      "line_start": 71,
+      "reason_code": "DUPLICATE_OF",
+      "reason": "same sink as e28a3cb974f354ec (app/routes.py:71), reported by another lens",
+      "rejected_at_stage": "s5",
+      "duplicate_of": "e28a3cb974f354ec",
+      "cvss_vector": null
+    },
+    {
+      "id": "1e008ea161c84888-3",
+      "title": "User passwords stored as unsalted MD5 hashes",
+      "file": "app/auth.py",
+      "line_start": 18,
+      "reason_code": "DUPLICATE_OF",
+      "reason": "same sink as 1e008ea161c84888 (app/auth.py:18), reported by another lens",
+      "rejected_at_stage": "s5",
+      "duplicate_of": "1e008ea161c84888",
+      "cvss_vector": null
+    },
+    {
+      "id": "950da6df3a569e17-4",
+      "title": "Live Acme Payments API bearer key hardcoded in source",
+      "file": "app/config.py",
+      "line_start": 15,
+      "reason_code": "DUPLICATE_OF",
+      "reason": "same sink as 950da6df3a569e17 (app/config.py:15), reported by another lens",
+      "rejected_at_stage": "s5",
+      "duplicate_of": "950da6df3a569e17",
+      "cvss_vector": null
+    }
+  ],
+  "chains": [
+    {
+      "id": "0909a1aa6ebf7ca3",
+      "title": "Unauthenticated SQLi dumps password hashes crackable via weak MD5",
+      "steps": [
+        "0d8fb43b27bc77bd",
+        "1e008ea161c84888"
+      ],
+      "severity": "high",
+      "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N",
+      "blocking_controls": [],
+      "narrative": "An anonymous caller injects a UNION SELECT through /search's q parameter and reads every row of the users table, including password_hash. Because those hashes are unsalted single-round MD5, standard wordlists and precomputed tables recover the plaintext of common passwords offline in seconds, and identical passwords share identical hashes. The recovered passwords grant nothing more inside this app, whose routes are already unauthenticated, but users who reused them elsewhere are exposed.",
+      "poc_generated": false,
+      "poc_path": null
+    },
+    {
+      "id": "cc1282af29655bbe",
+      "title": "Path traversal discloses hardcoded third-party API key",
+      "steps": [
+        "11cf639277f83687",
+        "950da6df3a569e17"
+      ],
+      "severity": "high",
+      "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:L/I:L/A:N",
+      "blocking_controls": [],
+      "narrative": "An anonymous caller requests /download?file=../../app/config.py; the handler joins the value onto UPLOAD_DIR without a containment check and serves the application's own config module. That file holds the Acme Payments bearer key as a literal, so the caller can then act against Acme's API as this service until the key is rotated. /export's read sink reaches the same file the same way.",
+      "poc_generated": false,
+      "poc_path": null
+    }
+  ],
+  "positive_controls": [
+    {
+      "title": "Bound SQL parameters in /account and the auth handlers",
+      "description": "get_account(), register() and login() pass user input to SQLite as bound parameters, never by string building, so those queries are not injectable.",
+      "file_refs": [
+        "app/routes.py:52",
+        "app/auth.py:34",
+        "app/auth.py:54"
+      ]
+    },
+    {
+      "title": "/export template path constrained by basename and allow-list",
+      "description": "The fmt parameter is reduced to its basename and must be csv or json before it builds the template path, with abort(400) otherwise, so it cannot leave the templates directory.",
+      "file_refs": [
+        "app/exports.py:30",
+        "app/exports.py:32",
+        "app/exports.py:35"
+      ]
+    },
+    {
+      "title": "SQLite refuses stacked statements",
+      "description": "sqlite3's execute() runs one statement, so the /search injection is limited to reads and cannot append INSERT, UPDATE or DROP statements.",
+      "file_refs": [
+        "app/routes.py:32"
+      ]
+    },
+    {
+      "title": "Uniform login failure response",
+      "description": "login() returns the same 401 body for an unknown user and a wrong password, so it does not reveal which usernames exist.",
+      "file_refs": [
+        "app/auth.py:60"
+      ]
+    },
+    {
+      "title": "Registration rejects empty credentials and binds only two fields",
+      "description": "register() refuses an empty username or password and writes only username and password_hash, so no extra field can be mass-assigned.",
+      "file_refs": [
+        "app/auth.py:27",
+        "app/auth.py:34"
+      ]
+    },
+    {
+      "title": "Acme key never returned to clients",
+      "description": "The Acme bearer key is only placed in a header dict built inside _report_search_metrics() and is never logged, returned or sent in an HTTP response.",
+      "file_refs": [
+        "app/routes.py:19",
+        "app/routes.py:36"
+      ]
+    },
+    {
+      "title": "Default SECRET_KEY has no consumer",
+      "description": "SECRET_KEY falls back to a fixed default, but no route uses Flask sessions, signed cookies or tokens, so the default signs nothing here.",
+      "file_refs": [
+        "app/config.py:10",
+        "app/__init__.py:18"
+      ]
+    },
+    {
+      "title": "No debug mode or dynamic code execution",
+      "description": "The app factory does not enable debug mode, and no module uses eval, exec, subprocess or a debug endpoint.",
+      "file_refs": [
+        "app/__init__.py:17"
+      ]
+    }
+  ],
+  "coverage": {
+    "chunks_planned": 3,
+    "chunks_completed": 3,
+    "lenses_run": [
+      "logic-bug",
+      "access-control",
+      "feature-abuse",
+      "obvious-things",
+      "crypto"
+    ],
+    "lenses_skipped": [
+      {
+        "lens": "wildcard",
+        "reason": "6 files in scope; gate is more than 50"
+      },
+      {
+        "lens": "deserialization",
+        "reason": "no deserializer API in use"
+      },
+      {
+        "lens": "batch-etl",
+        "reason": "no file-parser or CLI entry point and no COBOL/JCL; the HTTP file endpoints are covered by chunk C2"
+      },
+      {
+        "lens": "iac",
+        "reason": "no IaC or CI configuration present"
+      },
+      {
+        "lens": "ai-llm",
+        "reason": "no prompt building, LLM SDK or MCP use"
+      },
+      {
+        "lens": "client-side",
+        "reason": "JSON API only; no SPA, extension or webview code"
+      },
+      {
+        "lens": "web-protocol-auth",
+        "reason": "no session or token issuance and no custom HTTP parsing; /login only compares a hash (covered by chunk C3)"
+      },
+      {
+        "lens": "memory-safety",
+        "reason": "pure Python, no native or unsafe memory code"
+      }
+    ],
+    "files_in_scope": 6,
+    "files_examined": 6,
+    "truncation_notes": [
+      "id collision at s5: 2a6b4686852209f7 shared by app/exports.py:25, app/exports.py:41; suffixed by sink_ref line"
+    ],
+    "stage_counts": {
+      "raw": 20,
+      "filtered": 10,
+      "verified": 8,
+      "deduped": 8,
+      "s10_skipped_unchanged": 0
+    }
+  }
+}
