@@ -48,8 +48,8 @@ Run `python --version` (or `python3`, or `py -3` on Windows; use that name in ev
 below). Without Python 3.7+, stop and tell the user this skill needs it: ids, hashes, checks,
 validation and reports all come from its scripts.
 
-Also check the repo's rough size (`git ls-files | wc -l`) — 20 files vs. 20,000 need different
-chunking, see s3.
+Also check the repo's rough size (`git ls-files | wc -l`): 20 files vs. 20,000 need different
+chunking (s3).
 
 Then resolve run context per `references/cross-run.md`: derive `repo-slug`, look for
 `~/.claude/security-scan/<repo-slug>/runs.json`, and set `mode` — `additive` (default) unless the
@@ -74,9 +74,10 @@ Explore with Glob/Grep/Read — don't read every file cover to cover, this stage
   framework routing can hide real paths from you.
 
 Exclude `.git`, `node_modules`, `vendor`, `dist`, `build`, `.venv`, and test/fixture/mock
-directories as attack surface — but glance at them for committed secrets (see s4/s5).
+directories as attack surface — but glance at them for committed secrets (see s4/s5). Skip this
+skill's `<output-dir>` entirely.
 
-Keep this stage's output in your own working notes — you'll reference it constantly later.
+Keep this stage's output in your working notes for later stages.
 
 ## 2. Threat model (s2)
 
@@ -269,7 +270,7 @@ Then persist state per `references/cross-run.md`: copy `findings.json` into a ne
 directory under `~/.claude/security-scan/<repo-slug>/` and append this run's summary to
 `runs.json`.
 
-Report finding counts, severity breakdown, and every output path back to the user in chat.
+Report finding counts, severity breakdown and every output path to the user in chat.
 
 ## Reference
 

@@ -1,7 +1,8 @@
 # vulnerable-app fixture
 
 A small, intentionally insecure Flask application used to exercise the `security-scan`
-skill end-to-end (see `tests/test_finding_id.py` and the plan's Task 13 verification run).
+skill end-to-end (its two committed runs are in `security-scan/`, checked by
+`tests/test_check_snippets.py` and `tests/test_render_report.py`).
 It exists purely as a scan target — **it is never installed**. Installation only ever
 copies `skills/security-scan/`; nothing under `tests/` ships to a user, and this app has
 no `requirements.txt`, no entry point, and is never run.

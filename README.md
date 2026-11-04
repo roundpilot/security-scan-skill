@@ -54,7 +54,7 @@ Whatever survives both passes gets written to exactly one document, `findings.js
 7. **Dedup** — collapse findings that describe the same underlying defect into one, keeping "also seen at" locations.
 8. **Chain analysis** — look at the whole surviving finding set together and connect bugs that are worse combined than alone.
 9. **Emit + validate JSON** — assemble `findings.json`, derive every id mechanically, and validate it against the schema.
-10. **Fact-verify** — a second, independent fresh agent checks every citation and claim against the actual source, regardless of stage 6's verdict; carried findings whose cited files are unchanged skip stage 6; when the whole tree is also unchanged they skip stage 10 too, and the report discloses the skip count.
+10. **Fact-verify** — a second, independent fresh agent checks every citation and claim against the actual source, regardless of stage 6's verdict; carried findings restored whole (same sink, unchanged cited files, previously fact-checked) skip stage 6; when the whole tree is also unchanged they skip stage 10 too, unless the snippet pre-check flags them, and the report discloses the skip count.
 11. **Render** — write the Markdown report, HTML dashboard, and any PoC pages from `findings.json` alone, then persist run history.
 
 ## 📦 Installation
@@ -167,7 +167,7 @@ Beyond the per-chunk deep-dive, stages 3 and 4 also run repo-wide specialist swe
 
 ## 🧠 Cross-Run Memory
 
-Runs are additive by default. Point the skill at the same repo again and it loads every prior run's `findings.json` from `~/.claude/security-scan/<repo-slug>/`, then uses that history three ways: it won't spend a chunk re-proving something already confirmed, it weights the next hunting plan toward lenses and areas a prior run skipped or ran out of budget for, and it adds a dedicated chunk for every id that's been called both a true and a false positive across runs, so a contested verdict gets settled instead of left to disagree with itself indefinitely. Carried findings whose cited files are unchanged skip stage 6; when the whole tree is also unchanged they skip stage 10 too, and the report discloses the skip count.
+Runs are additive by default. Point the skill at the same repo again and it loads every prior run's `findings.json` from `~/.claude/security-scan/<repo-slug>/`, then uses that history three ways: it won't spend a chunk re-proving something already confirmed, it weights the next hunting plan toward lenses and areas a prior run skipped or ran out of budget for, and it adds a dedicated chunk for every id that's been called both a true and a false positive across runs, so a contested verdict gets settled instead of left to disagree with itself indefinitely. Carried findings restored whole (same sink, unchanged cited files, previously fact-checked) skip stage 6; when the whole tree is also unchanged they skip stage 10 too, unless the snippet pre-check flags them, and the report discloses the skip count.
 
 Because each run is a non-deterministic pass over the same code — different chunks get read in a different order, different agents land on different judgment calls at the margin — a single run typically turns up only part of what several accumulated runs would find between them. That's the reason cross-run memory exists, not a gap it's papering over: re-running the same target repeatedly, and letting the pipeline skip what it already knows, is how coverage compounds instead of restarting from zero every time.
 

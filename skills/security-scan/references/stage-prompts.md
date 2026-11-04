@@ -1,10 +1,10 @@
-# Stage prompts — s4 deep-dive brief, s6 verifier brief, finding schema
+# Stage prompts — s4 deep-dive brief, s6 verifier brief, s10 fact-verifier brief, finding schema
 
 *Modified from [visa/visa-vulnerability-agentic-harness](https://github.com/visa/visa-vulnerability-agentic-harness) (Apache License 2.0, Copyright 2026 Visa, Inc.). See NOTICE for details.*
 
 Every `skills/security-scan/...`-rooted path below (e.g. `skills/security-scan/assets/finding_id.py`) resolves from wherever the skill is installed, such as `~/.claude/skills/security-scan/...` — not from this literal repo layout.
 
-Read this whole file before running s4 or s6. Point each `Agent` you spawn for s4, s6 or s10 at
+Read this whole file before running s4, s6 or s10. Point each `Agent` you spawn for s4, s6 or s10 at
 its section by path, telling it to read that section in full before anything else and apply it
 verbatim, never paraphrased, and to reply `BRIEF NOT READ` and stop if it cannot read a section,
 lens or hints path it was pointed at (any other failed Read is evidence for its task, not a reason
@@ -17,7 +17,7 @@ The orchestrator fixes the path and re-dispatches once. After a second `BRIEF NO
 **s4** chunk or sweep is recorded in `coverage` as not examined (a chunk is left out of
 `chunks_completed`, a sweep's lens moves from `lenses_run` to `lenses_skipped`); an **s6**
 candidate is verified inline, which s6 allows; an **s10** dispatch stops the scan before s11
-and is reported to the user, because s10 never runs inline and is never skipped. Nothing is
+and is reported to the user, because s10 never runs inline and the s10 stage as a whole is never skipped. Nothing is
 rendered from a document with unchecked findings.
 
 ---
@@ -163,8 +163,12 @@ preconditions:     list of conditions that must hold
 recommendation:    the security property that must hold + the specific location in this code and
                    what to change
 code_snippet:      the vulnerable lines; replace a credential value with `[REDACTED]`, here and
-                   in every other field. Each credential value on a line becomes its own
-                   `[REDACTED]` inside its quotes; a credential spanning several lines (a PEM
+                   in every other field, in one of two forms: the whole contents of the quoted
+                   literal holding it (`URL = "[REDACTED]"` for a URL with a password in it,
+                   never `"Bearer [REDACTED]"`), one marker per literal; or, for an unquoted
+                   value, the rest of the line after `=` or `:` (`KEY=[REDACTED]`,
+                   `token: [REDACTED]`). A value that fits neither form is cited by a line that
+                   names it without the value. A credential spanning several lines (a PEM
                    block) is cited by its opening line only, with line_start = line_end there
 source_ref:        file:line where untrusted input enters (same as sink_ref for context-free bugs
                    like hardcoded secrets)
@@ -270,10 +274,11 @@ Prefix each record with `ID: <id>`.
 
 Check, in order:
 
-1. Every cited file exists at that path — `file`, `source_ref`, and `sink_ref`
-   alike.
+1. Every cited file exists at that path — `file`, `source_ref`, `sink_ref`, and
+   every `also_seen_at` path alike.
 2. Every cited line number matches the described code — `line_start`,
-   `line_end`, and the line numbers inside `source_ref` and `sink_ref` alike.
+   `line_end`, and the line numbers inside `source_ref`, `sink_ref`, and every
+   `also_seen_at` entry alike.
 3. `sink_symbol` is right for `sink_ref`: the innermost named function or method enclosing it;
    outside any function, the sink API with its receiver; for a non-call constant or config
    entry, the assigned name.
@@ -290,7 +295,10 @@ Check, in order:
    evidence — do not leave a high score on a claim you could not fully trace.
 10. `code_snippet` matches the actual source at the cited lines — not a
     paraphrase, not reformatted, not reconstructed from a different version of
-    the file. A `[REDACTED]` credential value is not a mismatch.
+    the file. A `[REDACTED]` credential value is not a mismatch when it fills the
+    whole contents of a quoted literal, or the rest of the line after `=` or `:`;
+    any other redaction is a mismatch, and a value that fits neither form is cited
+    by a line that names it without the value.
 11. Concrete specifics asserted in `exploit_scenario` — named columns, routes,
     parameters, files — actually exist; a plausible-sounding detail you did not
     confirm is a fabrication, not color.

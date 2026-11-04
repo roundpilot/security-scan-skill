@@ -27,7 +27,7 @@ they are today, inside the target repository. Machine state that the pipeline re
 later run lives user-level, outside the target repository entirely:
 
 ```
-<target-repo>/security-scan/                 <- unchanged: MD, HTML, PoC
+<target-repo>/security-scan/                 <- unchanged: MD, HTML, PoC, findings.json
 ~/.claude/security-scan/<repo-slug>/
     runs.json
     run-1/findings.json
@@ -62,7 +62,9 @@ non-alphanumeric character becomes exactly one `-` (no collapsing of runs of the
 `My Cool App!` lowercases to `my cool app!`, and replacing each of its three non-alphanumeric
 characters (two spaces, one `!`) one for one gives `my-cool-app-`.
 
-The hash half is not something to reason about by hand — compute it:
+The hash input is `run.target_path` exactly as stored: absolute, forward slashes, no trailing
+slash, and the drive letter as the shell returns it. The hash half is not something to reason
+about by hand — compute it:
 
 ```bash
 python -c "import hashlib,sys;print(hashlib.sha256(sys.argv[1].encode()).hexdigest()[:8])" "<abs-target-path>"
@@ -118,7 +120,8 @@ validated.
 
 Before `s1`, `s0` records `run.commit` (`git rev-parse HEAD`, null outside git) and `run.dirty`
 (true when `git status --porcelain` lists anything outside `<target-repo>/security-scan/`,
-untracked files included); `s5` compares them with the prior run's.
+untracked files included, and true outside git, since unknown counts as changed, so no `s10`
+skip happens there); `s5` compares them with the prior run's.
 
 `s0` loads every prior `run-N/findings.json` under this target's memory directory and derives
 three sets of finding ids. All three are scoped to *finding* ids only — chain continuity is a
@@ -223,9 +226,9 @@ and `vuln_class` equal a known-confirmed record's but whose `cwe` differs takes 
 `findings-schema.md`, Deriving `id`). Do this before the swap check below.
 
 Run `finding_id.py` on each `DUPLICATE_OF` rejection made this run. If a rejection's own
-unsuffixed hash is an id in `<prior findings.json>`'s `findings[]` whose `sink_ref` equals the
-rejection's, and the survivor it duplicates does not match that record in both id and
-`sink_ref`, swap them before applying the cases: the swapped-in report takes its own hash (with
+unsuffixed hash equals an id in `<prior findings.json>`'s `findings[]` with its collision suffix
+(`-2`, `-3`, ...) stripped, and that prior record's `sink_ref` equals the rejection's, and the
+survivor it duplicates does not match that record in both id and `sink_ref`, swap them before applying the cases: the swapped-in report takes its own hash (with
 the s5 suffix ordering, `findings-schema.md`, Deriving `id`), and the demoted report is numbered
 at s9 as an s5 rejection.
 
@@ -263,7 +266,8 @@ purpose: there a carried finding in a changed file kept its old verdict; now it 
    empty the skip set and dispatch every finding to `s10` without pre-check lines or windows, as a
    failed `--compare` treats every carried finding as changed; a second failure is never retried,
    whatever its `error:` line names. Empty output after a failure is never a pass. The skip set
-   holds only records this run restored whole in an unchanged tree. After that check, `s10` appends
+   holds only records this run restored whole in an unchanged tree; a restored record that `s7`
+   gave an `also_seen_at` entry is not in it. After that check, `s10` appends
    `"s10-skipped-unchanged"` to `verification.verified_by` (once, if absent) on each finding it
    finally skips and on no other, because the mark asserts a fact only `s10` knows.
 2. **Anything else** that is not contested: `--compare` lists the id (or failed), the prior run
