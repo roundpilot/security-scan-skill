@@ -402,6 +402,16 @@ class TestRedactedCredential(unittest.TestCase):
             proc = _run([_doc(d, [dict(finding, code_snippet=redacted)]), FIXTURE])
         self.assertEqual(proc.returncode, 0, proc.stdout)
 
+    def test_committed_evidence_holds_no_credential(self):
+        with open(os.path.join(FIXTURE, "app", "config.py"), encoding="utf-8") as fh:
+            value = fh.read().split("\n")[14].split('"')[1]  # line 15, read at run time and never printed
+        self.assertTrue(value)
+        for parent, _, names in os.walk(os.path.join(FIXTURE, "security-scan")):
+            for name in names:
+                with open(os.path.join(parent, name), encoding="utf-8") as fh:
+                    leaked = value in fh.read()
+                self.assertFalse(leaked, name)  # a bool, so a failure names the file, not the value
+
     def test_marker_matches_only_with_its_context_and_a_value(self):
         cases = [('KEY = "abc123"', 'KEY = "[REDACTED]"', True),
                  ('KEY = "abc123"  # nosec', 'KEY = "[REDACTED]"', True),  # with a pragma left out

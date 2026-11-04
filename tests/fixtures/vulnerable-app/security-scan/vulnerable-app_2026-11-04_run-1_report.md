@@ -170,7 +170,7 @@ return redirect(request.args.get("next", "/"))
 **Recommendation.** Secrets must not live in source. At config.py:15, load the key from the environment or a secrets manager, e.g. os.environ["ACME_PAYMENTS_API_KEY"] with no literal fallback. Rotate the exposed key at Acme and purge it from git history.
 
 ```
-ACME_PAYMENTS_API_KEY = "acme_live_4f9c2b8e1a6d4f0b9c3e7a2d5f8b1c4e9f2b8e1a"  # nosemgrep -- planted defect (fabricated value), see tests/fixtures/vulnerable-app/README.md
+ACME_PAYMENTS_API_KEY = "[REDACTED]"  # nosemgrep -- planted defect (fabricated value), see tests/fixtures/vulnerable-app/README.md
 ```
 
 ---
