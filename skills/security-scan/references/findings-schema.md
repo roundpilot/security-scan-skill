@@ -41,7 +41,7 @@ One `run` object per scan invocation.
 | `target_path` | string | absolute, forward slashes |
 | `repo_slug` | string | stable slug identifying the repo across runs |
 | `commit` | string or null | `git rev-parse HEAD`, null if not a repo |
-| `dirty` | bool | working tree had uncommitted changes, untracked files included (`git status --porcelain` lists anything), ignoring the skill's own `<target-repo>/security-scan/` output directory; `true` outside git (unknown counts as changed) |
+| `dirty` | bool | working tree had uncommitted changes, untracked files included (the `git status` in `cross-run.md` lists anything; edits inside a submodule's own files are not counted), ignoring the skill's own `<target-repo>/security-scan/` output directory; `true` outside git (unknown counts as changed) |
 | `date` | string | ISO 8601 beginning `YYYY-MM-DD`; the renderer exits 1 otherwise |
 | `file_count` | int | files in scope after exclusions |
 | `tech_stack` | string[] | from s1 |

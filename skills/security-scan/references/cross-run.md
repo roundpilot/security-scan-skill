@@ -68,19 +68,19 @@ drive-letter form (`C:/...`, never `/c/...`) with the on-disk case, whatever she
 the user typed. Produce it with:
 
 ```bash
-python -c "import os,sys;print(os.path.realpath(sys.argv[1]).replace(chr(92),'/'))" "<target-path>"
+python -I -c "import os,sys;print(os.path.realpath(sys.argv[1]).replace(chr(92),'/'))" "<target-path>"
 ```
 
 The hash half is not something to reason about by hand — compute it from that string:
 
 ```bash
-python -c "import hashlib,sys;print(hashlib.sha256(sys.argv[1].encode()).hexdigest()[:8])" "<run.target_path>"
+python -I -c "import hashlib,sys;print(hashlib.sha256(sys.argv[1].encode()).hexdigest()[:8])" "<run.target_path>"
 ```
 
 Worked example, run for real against `C:/dev/demo`:
 
 ```
-$ python -c "import hashlib,sys;print(hashlib.sha256(sys.argv[1].encode()).hexdigest()[:8])" "C:/dev/demo"
+$ python -I -c "import hashlib,sys;print(hashlib.sha256(sys.argv[1].encode()).hexdigest()[:8])" "C:/dev/demo"
 f116a647
 ```
 
@@ -130,11 +130,12 @@ validated.
 `worktree` entry sets `core.fsmonitor`, `core.pager`, `diff.external`, `gpg.program`, or any
 `filter.*`, `diff.*.textconv`, `diff.*.command`, `gpg.*.program` or `hook.*` key, stop and ask the
 user: those make `git status` and `git log` run commands the repo chose. A fresh `git clone` never
-carries them. Run status as `git --no-optional-locks status`, so it never rewrites the index and
-no hook fires.
+carries them. Run status as `git --no-optional-locks status --porcelain --ignore-submodules=dirty`,
+so it never rewrites the index, fires no hook and never runs git inside a submodule, whose own
+config this check does not read.
 
 Before `s1`, `s0` records `run.commit` (`git rev-parse HEAD`, null outside git) and `run.dirty`
-(true when `git --no-optional-locks status --porcelain` lists anything outside `<target-repo>/security-scan/`,
+(true when that status command lists anything outside `<target-repo>/security-scan/`,
 untracked files included, and true outside git, since unknown counts as changed, so no `s10`
 skip happens there); `s5` compares them with the prior run's.
 
