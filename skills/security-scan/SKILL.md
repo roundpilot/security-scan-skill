@@ -52,8 +52,8 @@ Run `python --version` (or `python3`, or `py -3` on Windows; use that name in ev
 below). Without Python 3.7+, stop and tell the user this skill needs it: ids, hashes, checks,
 validation and reports all come from its scripts.
 
-Also check the repo's rough size (`git ls-files | wc -l`): 20 files vs. 20,000 need different
-chunking (s3).
+**Scope** is what `git ls-files -co --exclude-standard` lists in a git repo (never open a git-ignored
+file), else every file; its size (20 files vs. 20,000) sets s3's chunking.
 
 Then resolve run context per `references/cross-run.md`: derive `repo-slug`, look for
 `~/.claude/security-scan/<repo-slug>/runs.json`, and set `mode` — `additive` (default) unless the
@@ -77,8 +77,8 @@ Explore with Glob/Grep/Read — don't read every file cover to cover, this stage
   reachability, not compiled. This is a *textual* read: dynamic dispatch, reflection, and
   framework routing can hide real paths from you.
 
-Exclude `.git`, `node_modules`, `vendor`, `dist`, `build`, `.venv`, and test/fixture/mock
-directories as attack surface — but glance at them for committed secrets (see s4/s5). Skip this
+Exclude `.git`, `node_modules`, `vendor`, `dist`, `.venv`, `build` beside a build manifest, and
+test/fixture/mock directories as attack surface — but glance at them for committed secrets (see s4/s5). Skip this
 skill's `<output-dir>` entirely.
 
 Keep this stage's output in your notes for later stages.
@@ -175,8 +175,7 @@ each exclusion moves to `rejected[]` with the stated `reason_code`, `rejected_at
 
 ## 6. Adversarial verify (s6)
 
-For every survivor, run a **second, independent, skeptical pass** trying to prove it wrong — the
-stage that separates a credible report from a noisy one. Re-open the cited file yourself (the s4
+For every survivor, run a **second, independent, skeptical pass** trying to prove it wrong. Re-open the cited file yourself (the s4
 description is a claim, not evidence), walk the call chain to an external entry point or a dead
 end, and hunt for a defeating control (validation, framework encoding, an authz gate, a feature
 flag, dead/test-only code). `TRUE_POSITIVE` only when an external/lower-privileged entry point is
@@ -209,8 +208,7 @@ Look at the **entire surviving finding set together** — do this inline, not de
   logic flaw plus a post-auth bug; a finding plus a known unpatched CVE.
 - A genuine compensating control downranks a chain rather than reporting theoretical max
   severity.
-- For each chain: title, ordered steps, severity, blocking controls, narrative — id derivation
-  happens in s9.
+- For each chain: title, ordered steps, severity, blocking controls, narrative.
 - Confirm s4's `positive_controls[]` still hold.
 
 ## 9. Emit + validate JSON (s9)

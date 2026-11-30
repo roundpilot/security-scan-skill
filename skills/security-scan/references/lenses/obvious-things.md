@@ -56,7 +56,8 @@ Where to look first (non-exhaustive — reason beyond this list):
 - Committed secret material: `.env`, `.env.local`, `.env.production`, `credentials.json`, `*.pem`,
   `*.key`, `id_rsa`, `*.pfx`, `*.p12`, service-account JSON key files. Check git history as well as
   the working tree — `git log --all --full-history -- <path>` — a secret removed from HEAD is
-  still sitting in every clone's `.git` directory.
+  still sitting in every clone's `.git` directory. A git-ignored file was never committed: leave it
+  unopened, it is out of scope.
 - `.gitignore` coverage gaps: does it list `.env`/`*.pem`/`*.key`/local-override files at all, and
   — separately — is a file matching one of those patterns already tracked despite the ignore rule
   (`git ls-files`)? An ignore entry added after the first commit does not retroactively untrack

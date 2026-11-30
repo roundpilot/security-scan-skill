@@ -52,7 +52,7 @@ def main():
             problems.append("stage %s is not mentioned" % stage)
 
     # pinned so a byte trim can't drop it from the orchestrator or any agent brief
-    for needle in (GUARD, "`INJECTION:`", "git-config check"):
+    for needle in (GUARD, "`INJECTION:`", "git-config check", "`git ls-files -co --exclude-standard`"):
         if needle not in skill_text:
             problems.append("SKILL.md lacks %s" % needle)
     with open(STAGE_PROMPTS, encoding="utf-8") as fh:
@@ -62,6 +62,8 @@ def main():
         for needle in (GUARD, "start your reply with one `INJECTION: <path>:<line>`"):
             if needle not in section:
                 problems.append("stage-prompts.md section %s lacks %s" % (stage, needle))
+        if stage == "s4" and "check-ignore" not in section:
+            problems.append("stage-prompts.md section s4 lacks the git-ignored scope rule")
     with open(CROSS_RUN, encoding="utf-8") as fh:
         cross_run = fh.read()
     for needle in ("**Git-config check.**", "status --porcelain --ignore-submodules=dirty"):

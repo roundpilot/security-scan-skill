@@ -45,7 +45,7 @@ Whatever survives both passes gets written to exactly one document, `findings.js
  └────────────────┘     └──────────────────────┘     └────────────────────────┘     └──────────────────┘
 ```
 
-1. **Survey** — map languages, entry points, unsafe sinks, and a rough call graph from one toward the other.
+1. **Survey** — map languages, entry points, unsafe sinks, and a rough call graph from one toward the other. In a git repo the scan covers only files git tracks or would add, so a git-ignored file such as a local `.env` is never opened.
 2. **Threat model** — turn the survey into assets, trust boundaries, and STRIDE threats at each boundary.
 3. **Decompose** — turn the survey and threat model into a risk-ranked hunting plan of chunks, plus repo-wide specialist-lens sweeps.
 4. **Deep-dive** — read every file in scope in full, trace data flow concretely, and write a finding only where there's a concrete exploit.

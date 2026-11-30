@@ -385,6 +385,15 @@ class TestSnippetMatching(unittest.TestCase):
                     self.assertIn("f1: code_snippet: does not appear verbatim", proc.stdout)
 
 
+# (path under the fixture, 1-based line) of each fabricated credential; values are read at run time and never printed
+CREDENTIALS = [("app/config.py", 15), ("build/deploy.sh", 6)]
+
+
+def _credential(rel, line):
+    with open(os.path.join(FIXTURE, *rel.split("/")), encoding="utf-8") as fh:
+        return fh.read().split("\n")[line - 1].split('"')[1]
+
+
 class TestRedactedCredential(unittest.TestCase):
     """A snippet line may stand `[REDACTED]` in for each quoted credential literal's contents, or last, after `=` or `:` outside any literal, an unquoted token."""
 
@@ -403,33 +412,33 @@ class TestRedactedCredential(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stdout)
 
     def test_committed_evidence_holds_no_credential(self):
-        with open(os.path.join(FIXTURE, "app", "config.py"), encoding="utf-8") as fh:
-            value = fh.read().split("\n")[14].split('"')[1]  # line 15, read at run time and never printed
-        self.assertTrue(value)
-        for parent, _, names in os.walk(os.path.join(FIXTURE, "security-scan")):
-            for name in names:
-                with open(os.path.join(parent, name), encoding="utf-8") as fh:
-                    leaked = value in fh.read()
-                self.assertFalse(leaked, name)  # a bool, so a failure names the file, not the value
+        for rel, line in CREDENTIALS:
+            value = _credential(rel, line)
+            self.assertTrue(value, rel)
+            for parent, _, names in os.walk(os.path.join(FIXTURE, "security-scan")):
+                for name in names:
+                    with open(os.path.join(parent, name), encoding="utf-8") as fh:
+                        leaked = value in fh.read()
+                    self.assertFalse(leaked, "%s holds the credential from %s" % (name, rel))  # names files, never the value
 
     def test_no_tracked_file_holds_part_of_the_credential(self):
-        with open(os.path.join(FIXTURE, "app", "config.py"), encoding="utf-8") as fh:
-            value = fh.read().split("\n")[14].split('"')[1]  # line 15, read at run time and never printed
-        self.assertTrue(value)
         try:
             listed = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, capture_output=True, check=True).stdout
         except (OSError, subprocess.CalledProcessError):
             self.skipTest("git is not available or this is not a checkout")
-        parts = {value[i:i + 8].encode("utf-8") for i in range(len(value) - 7)}
-        leaked = []
-        for name in filter(None, listed.decode("utf-8").split("\0")):
-            if name == "tests/fixtures/vulnerable-app/app/config.py":
-                continue
-            with open(os.path.join(ROOT, name), "rb") as fh:
-                data = fh.read()
-            if any(part in data for part in parts):
-                leaked.append(name)
-        self.assertEqual(leaked, [])  # file names only, never the value
+        for rel, line in CREDENTIALS:
+            value = _credential(rel, line)
+            self.assertTrue(value, rel)
+            parts = {value[i:i + 8].encode("utf-8") for i in range(len(value) - 7)}
+            leaked = []
+            for name in filter(None, listed.decode("utf-8").split("\0")):
+                if name == "tests/fixtures/vulnerable-app/" + rel:
+                    continue
+                with open(os.path.join(ROOT, name), "rb") as fh:
+                    data = fh.read()
+                if any(part in data for part in parts):
+                    leaked.append(name)
+            self.assertEqual(leaked, [], rel)  # file names only, never the value
 
     def test_marker_matches_only_with_its_context_and_a_value(self):
         cases = [('KEY = "abc123"', 'KEY = "[REDACTED]"', True),
