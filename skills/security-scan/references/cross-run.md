@@ -127,12 +127,14 @@ validated.
 
 **Git-config check.** Before any other git command in the target, run
 `git -C <target-repo> config --list --show-scope` (reading config runs nothing). If a `local` or
-`worktree` entry sets `core.fsmonitor`, `core.pager`, `diff.external`, or any `filter.*`,
-`diff.*.textconv` or `diff.*.command` key, stop and ask the user: those make `git status` and
-`git log -p` run commands the repo chose. A fresh `git clone` never carries them.
+`worktree` entry sets `core.fsmonitor`, `core.pager`, `diff.external`, `gpg.program`, or any
+`filter.*`, `diff.*.textconv`, `diff.*.command`, `gpg.*.program` or `hook.*` key, stop and ask the
+user: those make `git status` and `git log` run commands the repo chose. A fresh `git clone` never
+carries them. Run status as `git --no-optional-locks status`, so it never rewrites the index and
+no hook fires.
 
 Before `s1`, `s0` records `run.commit` (`git rev-parse HEAD`, null outside git) and `run.dirty`
-(true when `git status --porcelain` lists anything outside `<target-repo>/security-scan/`,
+(true when `git --no-optional-locks status --porcelain` lists anything outside `<target-repo>/security-scan/`,
 untracked files included, and true outside git, since unknown counts as changed, so no `s10`
 skip happens there); `s5` compares them with the prior run's.
 
