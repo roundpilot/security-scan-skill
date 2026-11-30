@@ -59,12 +59,14 @@ Whatever survives both passes gets written to exactly one document, `findings.js
 
 ## 📦 Installation
 
+**Claude Code only.** Other coding agents, such as Codex, Cursor and Antigravity, aren't supported or tested: the scan's independent checks rely on Claude Code's subagents.
+
 ### Recommended: `skills` CLI
 
 **Global — available in every project (recommended):**
 
 ```bash
-npx skills add https://github.com/roundpilot/security-scan-skill --skill security-scan --global
+npx skills add https://github.com/roundpilot/security-scan-skill --skill security-scan --global -a claude-code
 ```
 
 Installs once into `~/.claude/skills/security-scan`, available in every project you open in Claude Code. "Verify Installation" below assumes this form.
@@ -72,7 +74,7 @@ Installs once into `~/.claude/skills/security-scan`, available in every project 
 **Project-local — this repository only:**
 
 ```bash
-npx skills add https://github.com/roundpilot/security-scan-skill --skill security-scan
+npx skills add https://github.com/roundpilot/security-scan-skill --skill security-scan -a claude-code
 ```
 
 Installs into the current project's own `.claude/skills/security-scan`, usable only while Claude Code is running inside that project.
