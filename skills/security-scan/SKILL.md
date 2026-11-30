@@ -52,15 +52,15 @@ Run `python --version` (or `python3`, or `py -3` on Windows; use that name in ev
 below). Without Python 3.7+, stop and tell the user this skill needs it: ids, hashes, checks,
 validation and reports all come from its scripts.
 
-**Scope** is what `git ls-files -co --exclude-standard` lists in a git repo (never open a git-ignored
-file), else every file; its size (20 files vs. 20,000) sets s3's chunking.
-
 Then resolve run context per `references/cross-run.md`: derive `repo-slug`, look for
 `~/.claude/security-scan/<repo-slug>/runs.json`, and set `mode` — `additive` (default) unless the
 user asked for a fresh scan ignoring history. Load prior `run-N/findings.json` files and derive
 the known-confirmed / coverage-gap / contested id sets s3 and s5 use. No `runs.json` yet: this is
 run `n = 1`, all three sets empty. `<output-dir>` below is `<target-repo>/security-scan/` — see
 `references/cross-run.md` for how s9–s11 use it across runs.
+
+**Scope** is what `git ls-files -co --exclude-standard` lists in a git repo (never open a git-ignored
+file), else every file; its size (20 files vs. 20,000) sets s3's chunking.
 
 ## 1. Survey (s1)
 
