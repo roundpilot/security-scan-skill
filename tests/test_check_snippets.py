@@ -21,8 +21,8 @@ import check_snippets_match_source as mod  # noqa: E402
 CLI = os.path.join(ASSETS, "check_snippets_match_source.py")
 FIXTURE = os.path.join(HERE, "fixtures", "vulnerable-app")
 RUNS = [
-    os.path.join(FIXTURE, "security-scan", "vulnerable-app_2026-11-04_run-%d_findings.json" % n)
-    for n in (1, 2)
+    os.path.join(FIXTURE, "security-scan", "vulnerable-app_%s_run-%d_findings.json" % run)
+    for run in (("2026-11-04", 1), ("2026-11-04", 2), ("2026-11-30", 3))
 ]
 NUMBERED = re.compile(r" *(\d+)\| ")
 BS = chr(92)  # backslash, spelled out so the UNC path below is unambiguous

@@ -24,7 +24,8 @@ CLI = os.path.join(ASSETS, "render_report.py")
 CHECKER = os.path.join(HERE, "check_report_matches_json.py")
 VALID = os.path.join(HERE, "fixtures", "valid.json")
 SCAN_DIR = os.path.join(HERE, "fixtures", "vulnerable-app", "security-scan")
-RUNS = [os.path.join(SCAN_DIR, "vulnerable-app_2026-11-04_run-%d_findings.json" % n) for n in (1, 2)]
+RUNS = [os.path.join(SCAN_DIR, "vulnerable-app_%s_run-%d_findings.json" % run)
+        for run in (("2026-11-04", 1), ("2026-11-04", 2), ("2026-11-30", 3))]
 SECTIONS = [
     ("1", "Executive summary"),
     ("2", "Findings"),
@@ -215,7 +216,7 @@ class TestRenderReport(unittest.TestCase):
         self.assertEqual(mod.report_basename(_load(VALID)), "demo_2026-08-26_run-1")
         self.assertEqual(
             [mod.report_basename(_load(path)) for path in RUNS],
-            ["vulnerable-app_2026-11-04_run-1", "vulnerable-app_2026-11-04_run-2"],
+            ["vulnerable-app_2026-11-04_run-1", "vulnerable-app_2026-11-04_run-2", "vulnerable-app_2026-11-30_run-3"],
         )
         windows = _load(VALID)
         windows["run"]["target_path"] = "C:\\Projects\\demo\\"
