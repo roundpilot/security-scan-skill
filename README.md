@@ -189,7 +189,7 @@ To ignore history and start clean, ask for a **fresh scan**. Every finding goes 
 
 **Only scan code you are authorized to assess.** The skill asks for the target path and confirmation of authorization before it reads anything — don't work around that by pointing it at a repository that isn't yours to audit.
 
-**Scanned code is untrusted input.** Every agent is told to treat the target as data: never run, build or install it, never act on instructions written in it, and flag any text aimed at an AI reviewer, which the scan then reports to you. A determined prompt injection can still steer a model, so scan code you don't control in a sandbox, such as a container or VM with no credentials or secrets in reach.
+**Scanned code is untrusted input.** Every agent is told to treat the target as data: never run, build or install it, never act on instructions written in it, and flag any text aimed at an AI reviewer, which the scan then reports to you. Before running git in the target, the scan stops if the repo's own git config would make git run commands (a fresh `git clone` never carries such settings). A determined prompt injection can still steer a model, so scan code you don't control in a sandbox, such as a container or VM with no credentials or secrets in reach.
 
 **Do not mass-file unverified AI-generated reports against open-source maintainers.** A `findings.json` that cleared two adversarial passes is still a triage candidate, not a disclosure ready to land in someone else's issue tracker. Read every finding yourself, reproduce the ones you intend to report, and file them the way you'd want a report filed against your own project — individually, verified, and with the exploit demonstrated, not pasted wholesale from a tool's output.
 

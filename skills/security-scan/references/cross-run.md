@@ -125,6 +125,12 @@ validated.
 
 ## What `s0` derives from run history
 
+**Git-config check.** Before any other git command in the target, run
+`git -C <target-repo> config --list --show-scope` (reading config runs nothing). If a `local` or
+`worktree` entry sets `core.fsmonitor`, `core.pager`, `diff.external`, or any `filter.*`,
+`diff.*.textconv` or `diff.*.command` key, stop and ask the user: those make `git status` and
+`git log -p` run commands the repo chose. A fresh `git clone` never carries them.
+
 Before `s1`, `s0` records `run.commit` (`git rev-parse HEAD`, null outside git) and `run.dirty`
 (true when `git status --porcelain` lists anything outside `<target-repo>/security-scan/`,
 untracked files included, and true outside git, since unknown counts as changed, so no `s10`
