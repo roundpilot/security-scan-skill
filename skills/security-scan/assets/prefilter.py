@@ -441,7 +441,8 @@ def _check(item, sent, files):
 
 
 def load_checks(work_dir, files):
-    """(fix-check results, each record completed from its bundle's `prior`; fix-check agents that failed or broke the brief)."""
+    """(fix-check results, each record completed from its bundle's `prior`; fix-check agents that failed or broke
+    the brief; {id: record} of every bundled finding)."""
     sent, groups = {}, []
     fdir = os.path.join(work_dir, "fixcheck")
     for name in sorted(os.listdir(fdir)) if os.path.isdir(fdir) else []:
@@ -467,7 +468,30 @@ def load_checks(work_dir, files):
             failed.append(name[:-5])
         else:
             checks.update((c["id"], c) for c in got)
-    return list(checks.values()), failed
+    return list(checks.values()), failed, sent
+
+
+def incremental_plan(prior_docs, target_root, changes, bundled, failed):
+    """Incremental mode: ({id: record} carried whole without an s4 re-find, {id: record} of contested ids for one
+    s6 each, ids s10 may skip). Carried: the last run's confirmed findings with unchanged cited files, no boundary
+    change, no fix-check bundle and not contested, plus those whose fix-check failed twice (never skipped)."""
+    if not prior_docs:
+        return {}, {}, []
+    conf = [_confirmed(d) for d in prior_docs]
+    last, known = conf[-1], {}
+    for c in conf:  # later runs overwrite earlier ones
+        known.update(c)
+    contested = contested_ids(prior_docs, target_root)
+    changed = _compare(prior_docs[-1], target_root)
+    still = changed is not None and not changes.get("boundary_changed")
+    carry = {i: _restore(r) for i, r in last.items()
+             if i in failed or (still and i not in changed and i not in contested and i not in bundled)}
+    skip = [i for i in carry if i not in failed
+            and any(v in RESTORABLE for v in last[i]["verification"].get("verified_by") or [])]
+    gone = isinstance(prior_docs[-1].get("findings"), list)
+    recheck = {i: dict(_restore(known[i]), status="regressed" if gone and i not in last else "carried")
+               for i in sorted(contested - set(bundled)) if i in known}
+    return carry, recheck, skip
 
 
 def _new_id(ch):
@@ -534,26 +558,43 @@ def all_changed(prior_docs, target_root):
     return bool(changed) and changed == {f["id"] for f in fs}
 
 
-def run(work_dir, target, prior_docs=(), mode="additive"):
+def run(work_dir, target, prior_docs=(), mode="additive", fixcheck_failed=()):
     cands, failed = load_candidates(work_dir)
     cands = [dict(c, seq=i) for i, c in enumerate(cands)]
     prep = _load(os.path.join(work_dir, "scan-prep.json"))
     files = {f["path"]: f for f in prep.get("files", [])}
-    checks, fc_failed = load_checks(work_dir, files)
+    checks, fc_failed, sent = load_checks(work_dir, files)
+    unknown = sorted(set(fixcheck_failed) - set(sent))
+    if unknown:
+        raise ValueError("--fixcheck-failed: not in a fix-check bundle: %s" % " ".join(unknown))
+    answered = {ch["id"] for ch in checks}
+    fc_gave_up = sorted(set(fixcheck_failed) - answered)
     for ch in checks:  # spec item 11: inconclusive is refreshed for s10 only when its cited files changed
         ch["unchanged"] = ch["verdict"] == "inconclusive" and not changed_findings({"findings": [ch["prior"]]}, target)
     held, closed = _claims(checks)
     # every fix-check id is reserved; only the s4 candidate at its base id and sink_ref takes it
     pins = {i: (i.split("-")[0], rec.get("sink_ref")) for i, (_, rec) in held.items()}
     pins.update((i, (i.split("-")[0], ch["prior"].get("sink_ref"))) for i, ch in closed.items())
+    carry, recheck, inc_skip = {}, {}, []
+    if mode == "incremental":
+        carry, recheck, inc_skip = incremental_plan(prior_docs, target, _load(os.path.join(work_dir, "changes.json")),
+                                                    sent, set(fc_gave_up))
+    # carried and contested ids are reserved the same way, so an s4 re-find pairs with them
+    reserve = dict(pins)
+    reserve.update((i, (i.split("-")[0], r.get("sink_ref"))) for i, r in list(carry.items()) + list(recheck.items()))
     kept, rejected = apply_filters(cands, files)
     kept, rej = attach_secret_hash(kept, prep.get("history_leads", []))
     rejected += rej
-    survivors, restored, rej = carry_forward(kept, prior_docs, target, mode, pins)
+    survivors, restored, rej = carry_forward(kept, prior_docs, target, mode, reserve)
     rejected += rej
+    refound = sorted(c["id"] for c in survivors + restored if c["id"] in carry)
+    survivors = [c for c in survivors if c["id"] not in carry]
+    restored = [r for r in restored if r["id"] not in carry]
+    refind = {c["id"] for c in survivors}
+    survivors += [r for i, r in recheck.items() if i not in refind]
     # a restored re-find of a checked id is the fix-check's to decide
     m = merge_fix_checks(survivors + [r for r in restored if r["id"] in pins], checks)
-    restored = [r for r in restored if r["id"] not in pins] + m["carried"]
+    restored = [r for r in restored if r["id"] not in pins] + m["carried"] + list(carry.values())
     # a fix-check record meets the s5 confidence floor like any candidate (s4 ones already have)
     survivors, fixchecked = ([r for r in m[k] if _score(r) >= 0.5] for k in ("to_s6", "to_s10"))
     low = [r for r in m["to_s6"] + m["to_s10"] if _score(r) < 0.5]
@@ -570,17 +611,18 @@ def run(work_dir, target, prior_docs=(), mode="additive"):
         with open(os.path.join(sdir, "group-%d.json" % k), "w", encoding="utf-8") as fh:
             json.dump(g, fh, indent=2)
     out = {"survivors": survivors, "rejected": rejected, "restored": restored, "fixchecked": fixchecked,
-           "fixed": m["fixed"], "overridden": m["overridden"], "dropped": m["dropped"], "moved": m["moved"],
-           "groups": [[c["id"] for c in g] for g in groups], "failed_agents": failed, "failed_fixcheck": fc_failed}
+           "fixed": m["fixed"], "overridden": m["overridden"], "dropped": m["dropped"] + refound, "moved": m["moved"],
+           "groups": [[c["id"] for c in g] for g in groups], "failed_agents": failed, "failed_fixcheck": fc_failed,
+           "fixcheck_failed": fc_gave_up, "fixcheck_unanswered": sorted(set(sent) - answered - set(fc_gave_up))}
     with open(os.path.join(work_dir, "s5.json"), "w", encoding="utf-8") as fh:
         json.dump(out, fh, indent=2)
-    # s10 may skip a whole restore only when the tree equals the prior run's (cross-run.md s5)
+    # s10 may skip a whole restore only when the tree is unchanged (cross-run.md s5 and §Incremental mode)
     last = prior_docs[-1].get("run") if prior_docs else None
     last = last if isinstance(last, dict) else {}
     same_tree = prep.get("commit") is not None and prep.get("commit") == last.get("commit") \
         and prep.get("dirty") is False and last.get("dirty") is False
     with open(os.path.join(work_dir, "s10-skip.json"), "w", encoding="utf-8") as fh:
-        json.dump([r["id"] for r in restored] if same_tree else [], fh)
+        json.dump(inc_skip if mode == "incremental" else [r["id"] for r in restored] if same_tree else [], fh)
     return out
 
 
@@ -589,9 +631,10 @@ def main(argv):
     ap.add_argument("work_dir", nargs="?")
     ap.add_argument("--target", required=True)
     ap.add_argument("--history")
-    ap.add_argument("--mode", choices=("additive", "fresh"), default="additive")
+    ap.add_argument("--mode", choices=("additive", "fresh", "incremental"), default="additive")
     ap.add_argument("--contested", action="store_true")
     ap.add_argument("--fixcheck", action="store_true")
+    ap.add_argument("--fixcheck-failed", default="")
     a = ap.parse_args(argv)
     docs, bad = load_history(a.history)
     if a.contested:
@@ -602,6 +645,8 @@ def main(argv):
         return 0
     if not a.work_dir:
         ap.error("work_dir is required without --contested")
+    if (a.mode == "incremental" or a.fixcheck) and not os.path.isfile(os.path.join(a.work_dir, "changes.json")):
+        ap.error("--mode incremental and --fixcheck need <work_dir>/changes.json from ledger.py diff")
     print("history: %d runs" % (len(docs) - len(bad)))
     if bad:
         print("unreadable history: %s" % " ".join(bad))
@@ -612,7 +657,11 @@ def main(argv):
         for line in fixcheck_bundles(targets, prep, a.work_dir):
             print(line)
         return 0
-    out = run(a.work_dir, a.target, docs, a.mode)
+    try:
+        out = run(a.work_dir, a.target, docs, a.mode, [i for i in a.fixcheck_failed.split(",") if i])
+    except ValueError as exc:
+        print("error: %s" % exc, file=sys.stderr)
+        return 2
     if a.mode != "fresh" and all_changed(docs, a.target):
         print("compare: every prior finding changed; check --target")
     print("survivors %d, rejected %d, restored %d" % (
@@ -626,6 +675,8 @@ def main(argv):
             len(out[k]) for k in ("fixchecked", "fixed", "overridden", "dropped")))
     if out["failed_fixcheck"]:
         print("failed fix-check agents: %s" % " ".join(out["failed_fixcheck"]))
+    if out["fixcheck_unanswered"]:
+        print("fix-check unanswered: %s" % " ".join(out["fixcheck_unanswered"]))
     return 0
 
 

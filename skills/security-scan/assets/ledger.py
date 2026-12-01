@@ -7,7 +7,8 @@ Usage:
     ledger.py diff <memory_dir> <work_dir> [--skill-root <dir>]
         Compare <memory_dir>/ledger.json with <work_dir>/scan-prep.json and write <work_dir>/changes.json.
     ledger.py update <memory_dir> <work_dir> --run <n> [--skill-root <dir>]
-        Rewrite the ledger from this run's scan-prep.json, boundary-files.json and s4 agent transcripts.
+        Rewrite the ledger from this run's scan-prep.json, boundary-files.json and s4 agent transcripts,
+        and write the cumulative totals to <work_dir>/ledger-totals.json for the s9 assembler.
     ledger.py reset <memory_dir>
         Delete the ledger.
     Exit 2 on a usage error, an unreadable scan-prep.json or a skill root without lenses.
@@ -274,6 +275,10 @@ def update(memory_dir: str, work_dir: str, run: int, skill_root: str = SKILL_ROO
     _save(os.path.join(memory_dir, "ledger.json"), {
         "commit": prep.get("commit"), "files": files, "boundary": boundary,
         "lens_hashes": lenses, "brief_hashes": brief_hashes(skill_root)})
+    surface = [p for p, e in files.items() if e["class"] in ATTACK_SURFACE and lines[p] > 0]
+    _save(os.path.join(work_dir, "ledger-totals.json"), {
+        "deep_dived_total": sum(files[p]["deep_dived"] is not None for p in surface),
+        "attack_surface_total": len(surface)})
 
 
 def main(argv):

@@ -775,5 +775,134 @@ class FixCheckRun(unittest.TestCase):
         self.assertEqual(([r["id"] for r in out["fixchecked"]], out["failed_fixcheck"]), ([PRIOR_ID], []))
 
 
+B_ID = finding_id("src/b.py", "CWE-89", "load")
+
+
+class Incremental(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.target, self.work = os.path.join(tmp.name, "t"), os.path.join(tmp.name, "w")
+        make_target(self.target)
+        os.makedirs(self.work)
+        with open(os.path.join(self.target, "src", "b.py"), "w") as fh:
+            fh.write("def load(p):\n    db.execute(p)\n")
+        self.a = record(self.target, confidence={"score": 0.9, "reason": "r"})
+        self.b = record(self.target, id=B_ID, file="src/b.py", source_ref="src/b.py:1", sink_ref="src/b.py:2",
+                        sink_symbol="load", line_start=2, line_end=2, confidence={"score": 0.9, "reason": "r"},
+                        cited_file_hashes=[{"path": p, "sha256": h}
+                                           for p, h in file_hash.hash_files(self.target, ["src/b.py"])])
+
+    def s5(self, docs, changes=None, cands=(), checks=None, bundle=(), failed=()):
+        """mode incremental over a dirty non-git tree; returns (s5.json, s10-skip.json)."""
+        prep = {"files": list(FILES.values()) + [{"path": "src/b.py", "class": "source", "lines": 2}],
+                "history_leads": [], "commit": None, "dirty": True}
+        with open(os.path.join(self.work, "scan-prep.json"), "w") as fh:
+            json.dump(prep, fh)
+        with open(os.path.join(self.work, "changes.json"), "w") as fh:
+            json.dump(dict({"changed": [], "added": [], "deleted": [], "renamed": [], "boundary_changed": False},
+                           **(changes or {})), fh)
+        if bundle:
+            mod.fixcheck_bundles(list(bundle), prep, self.work)
+        write_agent(self.work, "a1", "ok", cands)
+        if checks is not None:
+            write_fixcheck(self.work, "f1", checks)
+        out = mod.run(self.work, self.target, docs, "incremental", failed)
+        with open(os.path.join(self.work, "s10-skip.json")) as fh:
+            return out, json.load(fh)
+
+    def test_nothing_changed_carries_every_open_finding(self):
+        out, skip = self.s5([doc([self.a, self.b])])
+        self.assertEqual(sorted(r["id"] for r in out["restored"]), sorted([PRIOR_ID, B_ID]))
+        self.assertEqual({(r["status"], r["description"]) for r in out["restored"]}, {("carried", "prior text")})
+        self.assertEqual((out["survivors"], out["groups"], out["rejected"]), ([], [], []))
+        self.assertEqual(sorted(skip), sorted([PRIOR_ID, B_ID]))  # dirty, no commit: skipped all the same
+        unchecked = dict(self.b, verification={"verdict": "TRUE_POSITIVE", "verified_by": ["s6"], "corrections": []})
+        out, skip = self.s5([doc([self.a, unchecked])])
+        self.assertEqual((len(out["restored"]), skip), (2, [PRIOR_ID]))
+
+    def test_changed_file_goes_to_its_fix_check(self):
+        edit_target(self.target)
+        out, skip = self.s5([doc([self.a, self.b])], {"changed": ["src/a.py"]}, bundle=[self.a],
+                            checks=[check(PRIOR_ID, "fixed")])
+        self.assertEqual(([r["id"] for r in out["restored"]], skip, out["fixed"]), ([B_ID], [B_ID], [PRIOR_ID]))
+
+    def test_boundary_change_carries_nothing_unchecked(self):
+        out, skip = self.s5([doc([self.a, self.b])], {"boundary_changed": True})
+        self.assertEqual((out["restored"], skip), ([], []))
+        out, skip = self.s5([doc([self.a, self.b])], {"boundary_changed": True}, bundle=[self.a, self.b],
+                            checks=[check(PRIOR_ID, "still-present", self.a)])
+        self.assertEqual(([r["id"] for r in out["fixchecked"]], out["restored"], skip), ([PRIOR_ID], [], []))
+        self.assertEqual((out["fixcheck_unanswered"], out["fixcheck_failed"]), ([B_ID], []))
+
+    def test_fix_check_failed_twice_carried_as_is(self):
+        out, skip = self.s5([doc([self.a, self.b])], {"boundary_changed": True}, bundle=[self.a, self.b],
+                            checks=[check(PRIOR_ID, "still-present", self.a)], failed=[B_ID])
+        (r,) = out["restored"]
+        self.assertEqual((r["id"], r["description"], r["status"]), (B_ID, "prior text", "carried"))
+        self.assertEqual((skip, out["fixed"], out["fixcheck_failed"], out["fixcheck_unanswered"]), ([], [], [B_ID], []))
+        with self.assertRaisesRegex(ValueError, "0{16}"):
+            self.s5([doc([self.a, self.b])], {"boundary_changed": True}, bundle=[self.a, self.b], failed=["0" * 16])
+
+    def test_s4_refind_of_carried_is_dropped(self):
+        moved = cand(sink_ref="src/a.py:14", line_start=14, line_end=14)
+        out, skip = self.s5([doc([self.a, self.b])], cands=[cand(), moved])
+        self.assertEqual(sorted(r["id"] for r in out["restored"]), sorted([PRIOR_ID, B_ID]))
+        self.assertEqual(out["dropped"], [PRIOR_ID])
+        self.assertEqual([(s["id"], s["sink_ref"]) for s in out["survivors"]], [(PRIOR_ID + "-2", "src/a.py:14")])
+        self.assertEqual(sorted(skip), sorted([PRIOR_ID, B_ID]))
+        unchecked = dict(self.a, verification={"verdict": "TRUE_POSITIVE", "verified_by": ["s6"], "corrections": []})
+        out, _ = self.s5([doc([unchecked])], cands=[cand()])  # carry_forward would send this re-find to s6
+        self.assertEqual(([r["id"] for r in out["restored"]], out["survivors"], out["dropped"]),
+                         ([PRIOR_ID], [], [PRIOR_ID]))
+
+    def test_contested_gets_one_s6(self):
+        old = dict(self.a, fix_check={"verdict": "gap", "run": 1, "overridden": False, "reason": "r"})
+        for docs, status in (([doc(rejected=[rejection(PRIOR_ID)]), doc([old, self.b])], "carried"),
+                             ([doc([old]), doc([self.b], rejected=[rejection(PRIOR_ID)])], "regressed")):
+            with self.subTest(status=status):
+                out, skip = self.s5(docs)
+                (s,) = out["survivors"]
+                self.assertEqual((s["id"], s["status"], s["first_seen_run"], out["groups"]),
+                                 (PRIOR_ID, status, 1, [[PRIOR_ID]]))
+                self.assertEqual(set(s) & {"verification", "cvss_vector", "fix_check"}, set())
+                self.assertEqual(([r["id"] for r in out["restored"]], skip), ([B_ID], [B_ID]))
+                out, _ = self.s5(docs, cands=[cand()])  # an s4 re-find is the one s6 candidate
+                self.assertEqual(([s["id"] for s in out["survivors"]], out["groups"]), ([PRIOR_ID], [[PRIOR_ID]]))
+                with open(os.path.join(self.work, "agents", "s6a.json"), "w") as fh:
+                    json.dump({"type": "security-scan:s6", "status": "ok", "result": None,
+                               "text": "ID: %s\nVERDICT: FALSE_POSITIVE (confidence: 9/10) — r\nCVSS: %s\n"
+                                       % (PRIOR_ID, "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N")}, fh)
+                d = assemble_findings.assemble(self.work, {"target_path": self.target, "n": 3}, [], [], [],
+                                               {"truncation_notes": []})
+                self.assertEqual(([f["id"] for f in d["findings"]], d["run"]["fixed"]), ([B_ID], []))
+                os.remove(os.path.join(self.work, "agents", "s6a.json"))
+
+    def test_cli_incremental(self):
+        mem = os.path.join(os.path.dirname(self.work), "mem")
+        os.makedirs(os.path.join(mem, "run-1"))
+        with open(os.path.join(mem, "run-1", "findings.json"), "w") as fh:
+            json.dump(doc([self.a, self.b]), fh)
+
+        def cli(*extra):
+            return subprocess.run([sys.executable, "-I", CLI, "--target", self.target, "--history", mem,
+                                   "--mode", "incremental"] + list(extra), capture_output=True, text=True)
+        p = cli("--contested")
+        self.assertEqual((p.returncode, p.stdout), (0, ""), p.stderr)
+        p = cli(self.work)
+        self.assertEqual(p.returncode, 2)
+        self.assertIn("changes.json", p.stderr)
+        self.s5([doc([self.a, self.b])], {"boundary_changed": True}, bundle=[self.a, self.b])
+        p = cli(self.work)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("fix-check unanswered: %s" % " ".join(sorted([PRIOR_ID, B_ID])), p.stdout)
+        p = cli(self.work, "--fixcheck-failed", ",".join([PRIOR_ID, B_ID]))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("restored 2", p.stdout)
+        p = cli(self.work, "--fixcheck-failed", "0" * 16)
+        self.assertEqual(p.returncode, 2)
+        self.assertNotIn("Traceback", p.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

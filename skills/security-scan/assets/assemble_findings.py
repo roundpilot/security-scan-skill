@@ -16,7 +16,9 @@ note instead. Records s5 restored whole go into findings[] as they are. Fix-chec
 `fixchecked` records enter findings[] (verified_by ["fix-check"]) for s10, its `fixed` ids go to
 run.fixed, and a survivor carrying fix_check that s6 confirms keeps it (overridden when s5 listed it
 in `overridden`) while an s6 rejection puts its prior id (s5's `moved` maps a moved one back) in
-run.fixed. A restored record whose fix_check has no `run` was carried by this run's fix-check.
+run.fixed. A restored record whose fix_check has no `run` was carried by this run's fix-check; s5's
+`fixcheck_failed` ids add a truncation note. <work_dir>/ledger-totals.json (ledger.py update), when
+present, fills coverage.deep_dived_total and attack_surface_total.
 
 s7.json is [{"survivor": id, "collapsed": [id, ...]}], applied per references/reporting.md (s7);
 s8.json lists the chains, each with ordered `steps` (finding ids), or is
@@ -187,6 +189,8 @@ def assemble(work_dir, run, merges, chains, positive_controls, coverage, s6_fail
         notes.append("s6: could not verify %s (dispatch failed twice)" % ", ".join(gave_up))
     if s5.get("failed_fixcheck"):
         notes.append("fix-check: no result from %s" % ", ".join(s5["failed_fixcheck"]))
+    if s5.get("fixcheck_failed"):
+        notes.append("fix-check: could not check %s (dispatch failed twice)" % ", ".join(s5["fixcheck_failed"]))
 
     def resolve(i):
         while i in alias:
@@ -246,6 +250,8 @@ def assemble(work_dir, run, merges, chains, positive_controls, coverage, s6_fail
                stage_counts={"raw": sum(isinstance(c, dict) for r in s4 for c in r["candidates"]),
                              "filtered": len(survivors) + len(restored) + len(fixchecked), "verified": verified,
                              "deduped": len(findings), "s10_skipped_unchanged": 0})
+    totals = _work(work_dir, "ledger-totals.json", {})
+    cov.update((k, totals[k]) for k in ("deep_dived_total", "attack_surface_total") if k in totals)
     cov.setdefault("deep_dived_total", None)
     cov.setdefault("attack_surface_total", None)
     run = dict(run)

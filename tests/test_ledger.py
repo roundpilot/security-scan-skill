@@ -215,6 +215,14 @@ class LedgerTests(unittest.TestCase):
         self.assertEqual(ch["coverage"], {"deep_dived": 0, "attack_surface": 2})
         self.assertEqual(ch["uncovered"], ["a.py", "c.yml"])
 
+    def test_update_writes_totals(self):
+        files = [("a.py", "code", 5, H1), ("b.py", "code", 5, H2), ("README.md", "doc", 5, H3),
+                 ("pkg/__init__.py", "code", 0, H3)]
+        wd = self._work(files, [("chunk: a", [("C:/repo/a.py", 1, 5, True), ("C:/repo/README.md", 1, 5, True)])])
+        self._update(wd)
+        with open(os.path.join(wd, "ledger-totals.json"), encoding="utf-8") as fh:
+            self.assertEqual(json.load(fh), {"deep_dived_total": 1, "attack_surface_total": 2})
+
     def test_failed_agent_reads_not_counted(self):
         wd = self._work([("a.py", "code", 5, H1)], [("chunk: a", [("C:/repo/a.py", 1, 5, True)], "unparsed")])
         self.assertIsNone(self._update(wd)["files"]["a.py"]["deep_dived"])

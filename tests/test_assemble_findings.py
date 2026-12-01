@@ -286,6 +286,22 @@ class S6(Base):
         code, out = self.cli(chains={"chains": [], "drop_positive_controls": "Escaped output"})
         self.assertEqual(code, 2, out)
 
+    def test_ledger_totals_fill_coverage(self):
+        self.s5([survivor("CWE-89", "run", 2)])
+        self.reply(block(A))
+        self.write("ledger-totals.json", {"deep_dived_total": 3, "attack_surface_total": 8})
+        doc = self.assemble()
+        self.assertEqual((doc["coverage"]["deep_dived_total"], doc["coverage"]["attack_surface_total"]), (3, 8))
+        self.assertEqual(errors(doc), [])
+
+    def test_fixcheck_failed_carried_and_noted(self):
+        self.s5([], restored=[restored(self.target, "CWE-89", "run", 2)], fixcheck_failed=[A])
+        doc = self.assemble()
+        self.assertEqual(list(byid(doc)), [A])
+        (note,) = doc["coverage"]["truncation_notes"]
+        self.assertIn("fix-check", note)
+        self.assertIn(A, note)
+
     def test_failed_s4_agents_noted(self):
         self.s5([survivor("CWE-89", "run", 2)], failed=["a3", "a4"])
         self.reply(block(A))
