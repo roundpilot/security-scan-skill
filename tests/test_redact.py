@@ -81,6 +81,21 @@ class RedactTests(unittest.TestCase):
         text = "-----BEGIN RSA PRIVATE KEY-----\nThe key above is loaded at start."
         self.assertEqual(mod.mask_credentials(text), (text, 0))
 
+    def test_citation_then_blank_then_prose_unchanged(self):
+        text = "-----BEGIN RSA PRIVATE KEY-----\n\nthe next para"
+        self.assertEqual(mod.mask_credentials(text), (text, 0))
+        self.assertFalse(mod.looks_unredacted(text))
+
+    def test_citation_then_headers_only_unchanged(self):
+        text = "-----BEGIN RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\n\nmore prose here"
+        self.assertEqual(mod.mask_credentials(text), (text, 0))
+
+    def test_truncated_body_then_blank_keeps_blank(self):
+        head = "-----BEGIN RSA PRIVATE KEY-----\n"
+        masked, n = mod.mask_credentials(head + "AAAA\nBBBB\n\nNext paragraph")
+        self.assertEqual((masked, n), (head + "\nNext paragraph", 1))
+        self.assertEqual(mod.mask_credentials(masked), (masked, 0))
+
     def test_idempotent_and_looks_unredacted(self):
         masked, _ = mod.mask_credentials('password = "hunter22"')
         self.assertEqual(mod.mask_credentials(masked), (masked, 0))

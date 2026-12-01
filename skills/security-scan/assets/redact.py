@@ -17,6 +17,7 @@ _SHAPE = re.compile(
     r"|eyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]*|[a-z][a-z0-9+.-]*://[^\s/:@\"']+:[^\s/@\"']+@")
 _PEM_BEGIN = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")
 _PEM_LINE = re.compile(r"[A-Za-z0-9+/=]*|[A-Za-z][A-Za-z0-9-]*:(?:\s.*)?")
+_PEM_BODY = re.compile(r"[A-Za-z0-9+/=]+")
 _PEM_END = re.compile(r"-----END [A-Z ]*PRIVATE KEY-----")
 _ASSIGN_END = re.compile(r"[:=]\s*$")
 
@@ -85,10 +86,12 @@ def mask_credentials(text: str) -> tuple[str, int]:
             if j < len(lines) and _PEM_END.search(lines[j]):
                 j += 1
             else:
-                # no END: blank, header and body-shaped lines belong to the block; a prose line is a citation
-                j = i
-                while j < len(lines) and _PEM_LINE.fullmatch(lines[j].strip()):
-                    j += 1
+                # no END: the run of blank, header and body lines is a block through its last body line, if it has one
+                j = k = i
+                while k < len(lines) and _PEM_LINE.fullmatch(lines[k].strip()):
+                    if _PEM_BODY.fullmatch(lines[k].strip()):
+                        j = k + 1
+                    k += 1
             if j > i:
                 count += 1
                 i = j
