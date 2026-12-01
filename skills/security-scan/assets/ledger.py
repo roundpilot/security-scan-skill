@@ -202,7 +202,7 @@ def _plan(ledger, prep: dict, boundary: list, lens_hashes: dict, target_root: st
     surface = [p for p, f in cur.items() if f["class"] in ATTACK_SURFACE and f["lines"] > 0]
     uncovered = sorted(p for p in surface if files[p]["deep_dived"] is None)
     return {"changed": changed, "added": sorted(added), "deleted": sorted(deleted), "renamed": sorted(renamed),
-            "boundary_changed": bool(touched & set(boundary) or gone & (old_boundary | set(boundary))),
+            "boundary_changed": bool((touched | gone) & (old_boundary | set(boundary))),
             "lenses_changed": sorted(set(lens_hashes) - valid),
             "uncovered": uncovered,
             "coverage": {"deep_dived": len(surface) - len(uncovered), "attack_surface": len(surface)}}, files

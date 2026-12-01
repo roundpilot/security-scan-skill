@@ -171,6 +171,11 @@ class LedgerTests(unittest.TestCase):
         self.assertTrue(self._diff(self._work(files[1:], boundary=[]))["boundary_changed"])
         self.assertFalse(self._diff(self._work(files[:2], boundary=["auth.py"]))["boundary_changed"])
 
+    def test_modified_boundary_file_dropped_from_list_sets_flag(self):
+        self._update(self._work([("auth.py", "code", 5, H1), ("x.py", "code", 5, H2)], boundary=["auth.py"]))
+        ch = self._diff(self._work([("auth.py", "code", 5, H3), ("x.py", "code", 5, H2)], boundary=[]))
+        self.assertEqual((ch["changed"], ch["boundary_changed"]), (["auth.py"], True))
+
     def test_added_file_is_changed(self):
         self._update(self._work([("a.py", "code", 5, H1)]))
         ch = self._diff(self._work([("a.py", "code", 5, H1), ("mw.py", "code", 5, H2)], boundary=["mw.py"]))
