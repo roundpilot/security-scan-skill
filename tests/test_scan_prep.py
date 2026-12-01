@@ -1,0 +1,149 @@
+#!/usr/bin/env python3
+"""Test suite for assets/scan_prep.py."""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ASSETS = os.path.join(os.path.dirname(HERE), "skills", "security-scan", "assets")
+sys.path.insert(0, ASSETS)
+
+import file_hash  # noqa: E402
+import scan_prep as mod  # noqa: E402
+
+CLI = os.path.join(ASSETS, "scan_prep.py")
+IDENT = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+
+
+def _git(root, *args):
+    subprocess.run(["git", "-C", root] + list(args), check=True, capture_output=True)
+
+
+def _write(root, name, data):
+    full = os.path.join(root, name)
+    os.makedirs(os.path.dirname(full), exist_ok=True)
+    with open(full, "wb") as fh:
+        fh.write(data)
+
+
+def _repo(files, gitignore=None):
+    tmp = tempfile.TemporaryDirectory()
+    _git(tmp.name, "init", "-q")
+    for name, data in files.items():
+        _write(tmp.name, name, data)
+    if gitignore is not None:
+        _write(tmp.name, ".gitignore", gitignore)
+    _git(tmp.name, "add", "-A")
+    _git(tmp.name, *IDENT, "commit", "-q", "-m", "x")
+    return tmp
+
+
+def _paths(doc):
+    return [f["path"] for f in doc["files"]]
+
+
+class ScanPrepTests(unittest.TestCase):
+    def _tmp(self, files, gitignore=None):
+        tmp = _repo(files, gitignore)
+        self.addCleanup(tmp.cleanup)
+        return tmp.name
+
+    def test_git_scope_skips_ignored(self):
+        root = self._tmp({"a.py": b"x = 1\n"}, b".env\n")
+        _write(root, ".env", b"K=v\n")
+        doc = mod.build(root)
+        self.assertIn("a.py", _paths(doc))
+        self.assertNotIn(".env", _paths(doc))
+        self.assertTrue(doc["git"])
+        self.assertEqual(len(doc["commit"]), 40)
+
+    def test_dirty_ignores_security_scan_dir(self):
+        root = self._tmp({"a.py": b"x\n"}, b"")
+        self.assertFalse(mod.build(root)["dirty"])
+        _write(root, "security-scan/out.json", b"{}")
+        self.assertFalse(mod.build(root)["dirty"])
+        _write(root, "new.py", b"x\n")
+        self.assertTrue(mod.build(root)["dirty"])
+
+    def test_lockfiles_listed_not_scoped(self):
+        root = self._tmp({"a.py": b"x\n", "package-lock.json": b"{}", "sub/go.sum": b"h\n"})
+        doc = mod.build(root)
+        self.assertEqual(sorted(doc["lockfiles"]), ["package-lock.json", "sub/go.sum"])
+        self.assertEqual(_paths(doc), ["a.py"])
+
+    def test_min_bundles_excluded(self):
+        root = self._tmp({"a.py": b"x\n", "dist/app.min.js": b"1", "b.bundle.js": b"1", "c.min.css": b"1"})
+        doc = mod.build(root)
+        self.assertEqual(sorted(doc["excluded_bundles"]), ["b.bundle.js", "c.min.css", "dist/app.min.js"])
+        self.assertEqual(_paths(doc), ["a.py"])
+
+    def test_classes(self):
+        root = self._tmp({"app/x.py": b"a\nb\n", "tests/t.py": b"t\n", "README.md": b"# r",
+                          "a.css": b"a{}", ".github/workflows/ci.yml": b"on: push\n",
+                          "logo.png": b"\x89PNG\x00\x01\x02", "run.sh": b"echo\n",
+                          "c.json": b"{}", "t.html": b"<p>"})
+        by = {f["path"]: f for f in mod.build(root)["files"]}
+        want = {"app/x.py": "code", "tests/t.py": "test", "README.md": "doc", "a.css": "stylesheet",
+                ".github/workflows/ci.yml": "ci-iac", "logo.png": "binary", "run.sh": "script",
+                "c.json": "config", "t.html": "template"}
+        self.assertEqual({p: by[p]["class"] for p in want}, want)
+        self.assertEqual(by["logo.png"]["lines"], 0)
+        self.assertEqual(by["app/x.py"]["lines"], 2)
+        self.assertEqual(by["README.md"]["lines"], 1)
+
+    def test_non_utf8_file_hashed(self):
+        data = b"caf\xe9 = 1\r\n"
+        root = self._tmp({"latin.py": data})
+        f = mod.build(root)["files"][0]
+        self.assertEqual(f["sha256"], file_hash.normalised_sha256(data))
+        self.assertEqual(f["class"], "code")
+
+    def test_not_git(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            _write(tmp, "a.py", b"x\n")
+            _write(tmp, "sub/b.js", b"y\n")
+            doc = mod.build(tmp)
+        self.assertFalse(doc["git"])
+        self.assertIsNone(doc["commit"])
+        self.assertTrue(doc["dirty"])
+        self.assertEqual(sorted(_paths(doc)), ["a.py", "sub/b.js"])
+        self.assertEqual((doc["history_leads"], doc["lens_starts"], doc["ignored_tracked"]), ([], {}, []))
+
+    def test_ignored_tracked_listed(self):
+        root = self._tmp({"a.py": b"x\n", "secret.txt": b"s\n"})
+        _write(root, ".gitignore", b"secret.txt\n")
+        doc = mod.build(root)
+        self.assertEqual(doc["ignored_tracked"], ["secret.txt"])
+        self.assertNotIn("secret.txt", _paths(doc))
+
+    def test_dangerous_config_exits_3(self):
+        root = self._tmp({"a.py": b"x\n"})
+        _git(root, "config", "core.fsmonitor", "x")
+        with tempfile.TemporaryDirectory() as out:
+            r = subprocess.run([sys.executable, "-I", CLI, root, "--out", out],
+                               capture_output=True, text=True)
+            self.assertEqual(r.returncode, 3)
+            self.assertEqual(r.stdout.strip(), "local core.fsmonitor")
+            self.assertFalse(os.path.exists(os.path.join(out, "scan-prep.json")))
+
+    def test_cli_writes_json_and_usage(self):
+        root = self._tmp({"a.py": b"x\n"})
+        with tempfile.TemporaryDirectory() as out:
+            r = subprocess.run([sys.executable, "-I", CLI, root, "--out", out],
+                               capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            with open(os.path.join(out, "scan-prep.json"), encoding="utf-8") as fh:
+                doc = json.load(fh)
+        self.assertEqual(doc["target_path"], mod.canonical_path(root))
+        self.assertEqual(subprocess.run([sys.executable, "-I", CLI], capture_output=True).returncode, 2)
+
+    def test_slug_matches_worked_example(self):
+        self.assertEqual(mod.slug_for("C:/dev/demo"), "demo-f116a647")
+        self.assertTrue(mod.slug_for("C:/dev/My Cool App!").startswith("my-cool-app--"))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,94 @@
+#!/usr/bin/env python3
+"""Mask credential-shaped values with [REDACTED] in the two forms agents/s4.md defines.
+
+A quoted literal holding a credential loses its whole contents; an unquoted value loses the rest of
+the line after the = or : that precedes it. A PEM block is kept as its opening line only.
+"""
+from __future__ import annotations
+
+import re
+
+MARK = "[REDACTED]"
+_SENS = r"[\w.-]*(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|credential|authorization|bearer)[\w.-]*"
+_ASSIGN = re.compile(_SENS + r"""(["']?)\s*[:=]\s*""", re.I)
+_LITERAL = re.compile(r"""(["'])((?:\\.|(?!\1).)*)\1""")
+_SHAPE = re.compile(
+    r"gh[pousr]_[A-Za-z0-9]{20,}|sk_(?:live|test)_[A-Za-z0-9]{8,}|AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9-]{10,}"
+    r"|eyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]*|[a-z][a-z0-9+.-]*://[^\s/:@\"']+:[^\s/@\"']+@")
+_PEM_BEGIN = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")
+_PEM_END = re.compile(r"-----END [A-Z ]*PRIVATE KEY-----")
+_ASSIGN_END = re.compile(r"[:=]\s*$")
+
+
+def _mask_assignments(line: str) -> tuple[str, int]:
+    n, pos = 0, 0
+    while True:
+        m = _ASSIGN.search(line, pos)
+        if not m:
+            return line, n
+        end = m.end()
+        quote = line[end:end + 1]
+        if quote in ("'", '"'):
+            close = _LITERAL.match(line, end)
+            if close is None:
+                pos = end
+                continue
+            if close.group(2) in ("", MARK):
+                pos = close.end()
+                continue
+            line = line[:end + 1] + MARK + line[close.end() - 1:]
+            pos = end + 1 + len(MARK) + 1
+        else:
+            before = line[:m.start()]
+            # an unquoted value only counts outside a quoted literal
+            if not m.group(1) and (before.count('"') % 2 or before.count("'") % 2):
+                pos = end
+                continue
+            rest = line[end:]
+            if rest.strip() in ("", MARK):
+                pos = len(line)
+                continue
+            line = line[:end] + MARK
+            pos = len(line)
+        n += 1
+
+
+def _mask_shapes(line: str) -> tuple[str, int]:
+    n = 0
+    for lit in list(_LITERAL.finditer(line))[::-1]:
+        if _SHAPE.search(lit.group(2)):
+            line = line[:lit.start(2)] + MARK + line[lit.end(2):]
+            n += 1
+    m = _SHAPE.search(line)
+    if m:
+        prefix = line[:m.start()]
+        # an unquoted token after = or : takes the rest of the line with it
+        line = prefix + MARK + ("" if _ASSIGN_END.search(prefix) else line[m.end():])
+        n += 1
+    return line, n
+
+
+def mask_credentials(text: str) -> tuple[str, int]:
+    """Return (masked text, number of masks applied)."""
+    out, count, in_pem = [], 0, False
+    for line in text.splitlines(keepends=True):
+        if in_pem:
+            in_pem = not _PEM_END.search(line)
+            continue
+        if _PEM_BEGIN.search(line):
+            out.append(line)
+            count += 1
+            in_pem = not _PEM_END.search(line)
+            continue
+        body = line.rstrip("\r\n")
+        eol = line[len(body):]
+        body, a = _mask_assignments(body)
+        body, b = _mask_shapes(body)
+        out.append(body + eol)
+        count += a + b
+    return "".join(out), count
+
+
+def looks_unredacted(text: str) -> bool:
+    """True when mask_credentials would still change the text."""
+    return mask_credentials(text)[1] > 0
