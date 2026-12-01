@@ -1,0 +1,2 @@
+vulnerable-app/** text eol=lf
+rescan/*.patch -text

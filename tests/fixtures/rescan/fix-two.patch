@@ -1,0 +1,25 @@
+diff --git a/app/routes.py b/app/routes.py
+index 32f76d3..30787a2 100644
+--- a/app/routes.py
++++ b/app/routes.py
+@@ -28,8 +28,9 @@ def search():
+ 
+     conn = sqlite3.connect(DATABASE_PATH)
+     try:
+-        sql = f"SELECT id, username, email FROM users WHERE username LIKE '%{query}%'"  # nosec B608 # nosemgrep -- planted defect, see tests/fixtures/vulnerable-app/README.md
+-        rows = conn.execute(sql).fetchall()
++        rows = conn.execute(
++            "SELECT id, username, email FROM users WHERE username LIKE ?", (f"%{query}%",)
++        ).fetchall()
+     finally:
+         conn.close()
+ 
+@@ -68,4 +69,7 @@ def go():
+     Meant to send users back to a page on this site, but follows any
+     `next` value it is given, including an absolute URL on another host.
+     """
+-    return redirect(request.args.get("next", "/"))  # nosemgrep -- planted defect, see tests/fixtures/vulnerable-app/README.md
++    target = request.args.get("next", "/")
++    if not target.startswith("/"):
++        target = "/"
++    return redirect(target)
