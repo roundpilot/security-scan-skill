@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import fnmatch
 import hashlib
+import itertools
 import json
 import os
 import re
@@ -21,7 +22,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from file_hash import normalised_sha256  # noqa: E402
 from redact import (_PEM_BEGIN, _PEM_BODY, _PEM_END, _PEM_ESCAPED, _PEM_LINE, _SHAPE,  # noqa: E402
-                    _kind, mask_credentials, value_lines)
+                    _kind, mask_lines, value_lines)
 
 LOCKFILES = {"package-lock.json", "yarn.lock", "pnpm-lock.yaml", "Cargo.lock", "poetry.lock",
              "go.sum", "composer.lock", "Gemfile.lock"}
@@ -234,12 +235,10 @@ def _match_values(text: str, path=None):
             yield n, "credential-shape", m.group(0), []
 
 
-def _context(text: str, line: int, path=None) -> list:
-    # mask the whole text by the file's rules, then index by the masked line count so a PEM body never shows
-    lines = text.splitlines(keepends=True)
-    at = len(mask_credentials("".join(lines[:line]), path)[0].splitlines()) - 1
-    masked = mask_credentials(text, path)[0].splitlines()
-    return masked[max(0, at - 2):at + 3]
+def _masked(text: str, path: str):
+    """(masked lines a PEM body is dropped from, how many of them come from each line and the lines before it)."""
+    aligned = mask_lines(text.splitlines(), path)
+    return [m for m in aligned if m is not None], list(itertools.accumulate(m is not None for m in aligned))
 
 
 def _history_leads(target: str):
@@ -263,7 +262,7 @@ def _history_leads(target: str):
         if blob.returncode != 0 or len(blob.stdout) > _MAX_BLOB or b"\0" in blob.stdout:
             continue
         text = blob.stdout.decode("utf-8", "replace")
-        found = list(_match_values(text, rel))
+        found, masked = list(_match_values(text, rel)), None
         for line, pattern, val, _ in found:
             h8 = hashlib.sha256(val.encode("utf-8")).hexdigest()[:8]
             if (rel, h8) in seen:
@@ -271,8 +270,12 @@ def _history_leads(target: str):
             if len(leads) >= MAX_LEADS:
                 return leads, True
             seen.add((rel, h8))
-            context = [_PEM_BEGIN.search(text.splitlines()[line - 1]).group(0)] if pattern == "private-key" \
-                else _context(text, line, rel)
+            if pattern == "private-key":
+                context = [_PEM_BEGIN.search(text.splitlines()[line - 1]).group(0)]
+            else:
+                masked = masked or _masked(text, rel)  # each blob is masked once, by its file's rules
+                at = masked[1][line - 1] - 1
+                context = masked[0][max(0, at - 2):at + 3]
             leads.append({"commit": commit, "path": rel, "line": line, "pattern": pattern, "length": len(val),
                           "hash8": h8, "context": context, "classification": _classify_value(val)})
     return leads, False

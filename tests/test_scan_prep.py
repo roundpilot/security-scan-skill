@@ -347,6 +347,20 @@ class ScanPrepTests(unittest.TestCase):
                                                "other: 1"])
         self.assertNotIn("p4ssValue66", json.dumps(leads))
 
+    def test_each_blob_masked_once(self):
+        body = "A_TOKEN = 'abcd1234efgh'\nB_TOKEN = 'ijkl5678mnop'\nC_SECRET = 'qrst9012uvwx'\n"
+        root = self._history_repo("settings.py", body)
+        real, calls = mod.mask_lines, []
+
+        def spy(*a, **k):
+            calls.append(1)
+            return real(*a, **k)
+        with mock.patch.object(mod, "mask_lines", spy):
+            leads = mod.build(root)["history_leads"]
+        self.assertEqual((len(leads), len(calls)), (3, 1))
+        self.assertEqual(leads[2]["context"], ["A_TOKEN = '[REDACTED]'", "B_TOKEN = '[REDACTED]'",
+                                               "C_SECRET = '[REDACTED]'"])
+
     def test_context_masked_by_the_file_type(self):
         env = "DEBUG=1\nDJANGO_SECRET_KEY=k3(x9!m@q#z8)w\nDB_PASSWORD=hunter2\n"
         settings = "A = 1\napp.secret_key = b'k3x9mQ2w8e7rT5'\nAPI_KEY = `abcd1234efgh`\n"
