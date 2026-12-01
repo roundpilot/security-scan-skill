@@ -20,7 +20,8 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from file_hash import normalised_sha256  # noqa: E402
-from redact import _SHAPE, mask_credentials  # noqa: E402
+from redact import (MARK, _PEM_BEGIN, _PEM_BODY, _PEM_END, _PEM_ESCAPED, _PEM_LINE, _SHAPE,  # noqa: E402
+                    mask_credentials)
 
 LOCKFILES = {"package-lock.json", "yarn.lock", "pnpm-lock.yaml", "Cargo.lock", "poetry.lock",
              "go.sum", "composer.lock", "Gemfile.lock"}
@@ -34,7 +35,8 @@ _EXT = {
     "config": {".json", ".yml", ".yaml", ".toml", ".ini", ".cfg", ".conf", ".env", ".properties", ".xml"},
     "script": {".sh", ".bash", ".zsh", ".ps1", ".bat", ".cmd"},
 }
-_TEST_DIRS = {"test", "tests", "__tests__", "spec", "specs"}
+_TEST_DIRS = {"test", "tests", "__tests__", "spec", "specs", "fixture", "fixtures", "mock", "mocks", "__mocks__",
+              "example", "examples"}
 OUTPUT_DIR = "security-scan/"  # the skill's own output folder in the target, never scanned or counted as a change
 MAX_LEADS = 200
 MAX_READS = 2000
@@ -43,7 +45,10 @@ _HIST_PATHS = (".env*", "*.pem", "*.key", "id_rsa", "credentials*.json", "*setti
                "*.yml", "*.yaml", "*.ini", "*.properties")
 _CRED = re.compile(
     r"""[\w.-]*(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|credential)[\w.-]*"""
-    r"""["']?\s*[:=]\s*(?:"(?P<d>(?:\\.|[^"\\])*)"|'(?P<s>(?:\\.|[^'\\])*)'|(?P<u>[^\s"',;#]*))""", re.I)
+    r"""["']?\s*[:=]\s*(?P<v>"(?P<d>(?:\\.|[^"\\])*)"|'(?P<s>(?:\\.|[^'\\])*)'|(?P<u>[^\s"',;#]*))""", re.I)
+# a value that starts on the next line: YAML block scalars, an open bracket or a triple quote
+_OPENERS = {"|", "|-", "|+", ">", ">-", ">+", "(", "[", "{", '"""', "'''"}
+_CLOSERS = {"(": ")", "[": "]", "{": "}", '"""': '"""', "'''": "'''"}
 _TEMPLATE = re.compile(r"\$\{.*\}|\{\{.*\}\}")
 _TEST_KEY = re.compile(r"sk_test_|AKIAIOSFODNN7EXAMPLE")
 _PLACEHOLDER = re.compile(r"change_?me|x{4,}", re.I)
@@ -194,15 +199,53 @@ def _classify_value(val: str) -> str:
     return "placeholder" if _PLACEHOLDER.search(val) else "looks-live"
 
 
+def _indent(line: str) -> int:
+    return len(line) - len(line.lstrip())
+
+
+def _later_value(lines: list, n: int, tail: str):
+    """(value, 0-based lines holding it) for line n's opener, or for its empty value continued by deeper lines."""
+    close, held = _CLOSERS.get(tail), []
+    for i in range(n, len(lines)):
+        text = lines[i].strip()
+        if close is None:
+            if text and _indent(lines[i]) <= _indent(lines[n - 1]):
+                break
+            held.append(i)
+            continue
+        if text != close:
+            held.append(i)
+        if close in text:
+            break
+    first = next((lines[i].strip() for i in held if lines[i].strip()), "")
+    return first.rstrip(",)]}").strip("\"'"), held
+
+
 def _match_values(text: str):
-    """Yield (1-based line, pattern, value) for each credential-shaped match."""
-    for n, line in enumerate(text.splitlines(), 1):
+    """Yield (1-based line, pattern, value, 0-based lines that hold the value) for each secret-like match."""
+    lines, pem = text.splitlines(), set()
+    for n, line in enumerate(lines, 1):
+        if n - 1 in pem:
+            continue
+        if _PEM_BEGIN.search(line) and not _PEM_ESCAPED.search(line):
+            held = []
+            for i in range(n, len(lines)):
+                if _PEM_END.search(lines[i]) or not _PEM_LINE.fullmatch(lines[i].strip()):
+                    break
+                held.append(i)
+            pem.update(held)
+            body = "".join(lines[i].strip() for i in held if _PEM_BODY.fullmatch(lines[i].strip()))
+            yield n, "private-key", body, held
+            continue
         for m in _CRED.finditer(line):
             val = next(g for g in (m.group("d"), m.group("s"), m.group("u")) if g is not None)
-            yield n, "credential-assignment", val
+            tail, held = line[m.start("v"):].strip(), []
+            if tail in _OPENERS or not tail:
+                val, held = _later_value(lines, n, tail)
+            yield n, "credential-assignment", val, held
         m = _SHAPE.search(line)
         if m:
-            yield n, "credential-shape", m.group(0)
+            yield n, "credential-shape", m.group(0), []
 
 
 def _context(text: str, line: int) -> list:
@@ -211,6 +254,16 @@ def _context(text: str, line: int) -> list:
     at = len(mask_credentials("".join(lines[:line]))[0].splitlines()) - 1
     masked = mask_credentials(text)[0].splitlines()
     return masked[max(0, at - 2):at + 3]
+
+
+def _hide(text: str, held: set) -> str:
+    """text with every line in held reduced to its indentation and the mask."""
+    lines = text.splitlines(keepends=True)
+    for i in held:
+        body = lines[i].rstrip("\r\n")
+        if body.strip():
+            lines[i] = body[:_indent(body)] + MARK + lines[i][len(body):]
+    return "".join(lines)
 
 
 def _history_leads(target: str):
@@ -234,15 +287,20 @@ def _history_leads(target: str):
         if blob.returncode != 0 or len(blob.stdout) > _MAX_BLOB or b"\0" in blob.stdout:
             continue
         text = blob.stdout.decode("utf-8", "replace")
-        for line, pattern, val in _match_values(text):
+        found = list(_match_values(text))
+        # a value that sits on later lines is hidden from every lead's context
+        shown = _hide(text, {i for *_, held in found for i in held})
+        for line, pattern, val, _ in found:
             h8 = hashlib.sha256(val.encode("utf-8")).hexdigest()[:8]
             if (rel, h8) in seen:
                 continue
             if len(leads) >= MAX_LEADS:
                 return leads, True
             seen.add((rel, h8))
+            context = [_PEM_BEGIN.search(text.splitlines()[line - 1]).group(0)] if pattern == "private-key" \
+                else _context(shown, line)
             leads.append({"commit": commit, "path": rel, "line": line, "pattern": pattern, "length": len(val),
-                          "hash8": h8, "context": _context(text, line), "classification": _classify_value(val)})
+                          "hash8": h8, "context": context, "classification": _classify_value(val)})
     return leads, False
 
 
@@ -270,14 +328,17 @@ def _lens_starts(target: str, files: list) -> dict:
     return {k: sorted(v) for k, v in out.items()}
 
 
-def _reachable(target: str, finding: dict, leads: list) -> bool:
-    commit = finding.get("commit")
-    if isinstance(commit, str) and re.fullmatch(r"[0-9a-fA-F]{7,64}", commit):
-        proc = _git(target, "for-each-ref", "--contains", commit)
-        if proc.returncode == 0 and proc.stdout.strip():
-            return True
+def _commit_reachable(target: str, commit) -> bool:
+    if not isinstance(commit, str) or not re.fullmatch(r"[0-9a-fA-F]{7,64}", commit):
+        return False
+    proc = _git(target, "for-each-ref", "--contains", commit)
+    return proc.returncode == 0 and bool(proc.stdout.strip())
+
+
+def _lead_for(finding: dict, leads: list):
+    """The history lead holding the finding's secret (same path and hash8), or None."""
     h8 = finding.get("secret_hash8")
-    return h8 is not None and any(l["path"] == finding.get("path") and l["hash8"] == h8 for l in leads)
+    return next((l for l in leads if h8 is not None and l["path"] == finding.get("file") and l["hash8"] == h8), None)
 
 
 def load_prior(path: str) -> list:
@@ -306,7 +367,12 @@ def build(target: str, prior=None) -> dict:
     doc.update({"history_leads": leads, "history_leads_truncated": truncated,
                 "lens_starts": _lens_starts(target, doc["files"])})
     if prior is not None:
-        doc["history_reachable"] = {str(f.get("id")): _reachable(target, f, leads) for f in prior if f.get("commit")}
+        pinned = [f for f in prior if f.get("commit")]
+        live = {str(f.get("id")): _commit_reachable(target, f["commit"]) for f in pinned}
+        found = {str(f.get("id")): _lead_for(f, leads) for f in pinned}
+        doc["history_reachable"] = {i: live[i] or found[i] is not None for i in live}
+        # an unreachable commit whose secret a lead still holds is re-pinned to the lead's commit
+        doc["history_repin"] = {i: found[i]["commit"] for i in live if not live[i] and found[i] is not None}
     return doc
 
 

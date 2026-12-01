@@ -793,10 +793,10 @@ class Incremental(unittest.TestCase):
                         cited_file_hashes=[{"path": p, "sha256": h}
                                            for p, h in file_hash.hash_files(self.target, ["src/b.py"])])
 
-    def s5(self, docs, changes=None, cands=(), checks=None, bundle=(), failed=()):
+    def s5(self, docs, changes=None, cands=(), checks=None, bundle=(), failed=(), prep=None):
         """mode incremental over a dirty non-git tree; returns (s5.json, s10-skip.json)."""
-        prep = {"files": list(FILES.values()) + [{"path": "src/b.py", "class": "source", "lines": 2}],
-                "history_leads": [], "commit": None, "dirty": True}
+        prep = dict({"files": list(FILES.values()) + [{"path": "src/b.py", "class": "source", "lines": 2}],
+                     "history_leads": [], "commit": None, "dirty": True}, **(prep or {}))
         with open(os.path.join(self.work, "scan-prep.json"), "w") as fh:
             json.dump(prep, fh)
         with open(os.path.join(self.work, "changes.json"), "w") as fh:
@@ -845,6 +845,15 @@ class Incremental(unittest.TestCase):
         secret = dict(gone, commit="a" * 40, secret_hash8="deadbeef")  # its file may be gone at HEAD
         out, _ = self.s5([doc([secret]), doc([self.b], rejected=[rejection(PRIOR_ID)])])
         self.assertEqual([s["id"] for s in out["survivors"]], [PRIOR_ID])
+
+    def test_unreachable_history_secret_repinned(self):
+        secret = dict(self.a, commit="a" * 40, secret_hash8="deadbeef")
+        repin = {"history_repin": {PRIOR_ID: "b" * 40}}
+        out, _ = self.s5([doc([secret, self.b])], prep=repin)
+        by = {r["id"]: r for r in out["restored"]}
+        self.assertEqual((by[PRIOR_ID]["commit"], "commit" in by[B_ID]), ("b" * 40, False))
+        out, _ = self.s5([doc([secret]), doc([self.b], rejected=[rejection(PRIOR_ID)])], prep=repin)
+        self.assertEqual([(s["id"], s["commit"]) for s in out["survivors"]], [(PRIOR_ID, "b" * 40)])
 
     def test_positive_controls_kept_where_unchanged(self):
         ctl = [{"title": t, "description": "d", "file_refs": refs} for t, refs in

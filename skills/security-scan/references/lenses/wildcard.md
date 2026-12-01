@@ -44,7 +44,8 @@ Where to look first (non-exhaustive — reason beyond this list):
 - History as a source, not just current state: authorization checks left commented out "for now"
   in the current code; secrets committed in an earlier commit and later removed from the working
   tree but not from history.
-  `history_leads` in `scan-prep.json` lists those secrets, masked: judge each from its
+  `history_leads` in `scan-prep.json` lists secret-like values found in git history, masked (one
+  may also still be at HEAD): judge each from its
   `classification` and `context` (you cannot open the value), and report it as `agents/s4.md`
   describes.
 - Maximum damage from a low-privilege account: assume the attacker's goal is sabotage, not

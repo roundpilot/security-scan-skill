@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Test suite for assets/scan_prep.py."""
+import base64
 import hashlib
 import json
 import os
@@ -16,8 +17,11 @@ sys.path.insert(0, ASSETS)
 
 import file_hash  # noqa: E402
 import scan_prep as mod  # noqa: E402
+import validate_findings  # noqa: E402
+from finding_id import finding_id  # noqa: E402
 
 CLI = os.path.join(ASSETS, "scan_prep.py")
+VALID = os.path.join(HERE, "fixtures", "valid-1.2.json")
 LENSES = ("crypto", "deserialization", "iac", "memory-safety", "batch-etl", "ai-llm")
 IDENT = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"]
 
@@ -67,6 +71,21 @@ def _paths(doc):
     return [f["path"] for f in doc["files"]]
 
 
+def _prior(**kw):
+    """A schema-valid history-only finding from valid-1.2.json, kw applied (None drops a field), id recomputed."""
+    with open(VALID, encoding="utf-8") as fh:
+        f = dict(json.load(fh)["findings"][1])
+    f.update(kw)
+    f = {k: v for k, v in f.items() if v is not None}
+    f["id"] = finding_id(f["file"], f["cwe"], f["sink_symbol"])
+    with open(os.path.join(ASSETS, "findings.schema.json"), encoding="utf-8") as fh:
+        item = json.load(fh)["properties"]["findings"]["items"]
+    errs = []
+    validate_findings.walk(f, item, "", errs)
+    assert not errs, errs
+    return f
+
+
 class ScanPrepTests(unittest.TestCase):
     def _tmp(self, files, gitignore=None):
         tmp = _repo(files, gitignore)
@@ -111,6 +130,9 @@ class ScanPrepTests(unittest.TestCase):
         want = {"app/x.py": "code", "tests/t.py": "test", "README.md": "doc", "a.css": "stylesheet",
                 ".github/workflows/ci.yml": "ci-iac", "logo.png": "binary", "run.sh": "script",
                 "c.json": "config", "t.html": "template"}
+        for d in ("fixture", "fixtures", "mock", "mocks", "__mocks__", "example", "examples"):
+            self.assertEqual(mod.classify(d + "/x.py", b"x"), "test", d)
+            self.assertEqual(mod.classify("src/%s/deep/x.js" % d, b"x"), "test", d)
         self.assertEqual({p: by[p]["class"] for p in want}, want)
         self.assertEqual(by["logo.png"]["lines"], 0)
         self.assertEqual(by["app/x.py"]["lines"], 2)
@@ -205,6 +227,15 @@ class ScanPrepTests(unittest.TestCase):
             self.assertEqual(r.stdout.strip(), "local core.fsmonitor")
             self.assertFalse(os.path.exists(os.path.join(out, "scan-prep.json")))
 
+    def test_hook_and_filter_keys_are_dangerous(self):
+        for key, value in (("hook.pre-commit.command", "x"), ("filter.lfs.clean", "cat"), ("filter.x.smudge", "cat")):
+            with self.subTest(key=key):
+                root = self._tmp({"a.py": b"x\n"})
+                _git(root, "config", key, value)
+                self.assertEqual(mod.git_danger(root), [("local", key)])
+                with self.assertRaises(mod.GitConfigDanger):
+                    mod.build(root)
+
     def test_cli_writes_json_and_usage(self):
         root = self._tmp({"a.py": b"x\n"})
         with tempfile.TemporaryDirectory() as out:
@@ -248,8 +279,10 @@ class ScanPrepTests(unittest.TestCase):
         pem = "-----BEGIN RSA PRIVATE KEY-----\n%s\n-----END RSA PRIVATE KEY-----\n" % body
         root = self._history_repo("cfg/settings.py", pem + 'DEPLOY_TOKEN = "%s"\n' % secrets.token_hex(20))
         doc = mod.build(root)
-        self.assertEqual(doc["history_leads"][0]["context"],
+        by = {l["pattern"]: l for l in doc["history_leads"]}
+        self.assertEqual(by["credential-assignment"]["context"],
                          ["-----BEGIN RSA PRIVATE KEY-----", 'DEPLOY_TOKEN = "[REDACTED]"'])
+        self.assertEqual(by["private-key"]["context"], ["-----BEGIN RSA PRIVATE KEY-----"])
         self.assertNotIn(body, json.dumps(doc))
 
     def test_same_secret_two_commits_one_lead(self):
@@ -277,6 +310,46 @@ class ScanPrepTests(unittest.TestCase):
         self.assertEqual(len(shows), 2)
         self.assertEqual(len(doc["history_leads"]), 2)
         self.assertTrue(doc["history_leads_truncated"])
+
+    def test_yaml_block_and_indented_values(self):
+        body = ("db:\n  password: |\n    s3cretValue99\n  token:\n    t0kenValue77\n  api_key:\n"
+                "other: 1\n")
+        root = self._history_repo("config/app.yml", body)
+        leads = {l["line"]: l for l in mod.build(root)["history_leads"]}
+        self.assertEqual(sorted(leads), [2, 4, 6])
+        got = {n: (l["length"], l["hash8"], l["classification"]) for n, l in leads.items()}
+        self.assertEqual(got, {2: (13, _h8("s3cretValue99"), "looks-live"), 4: (12, _h8("t0kenValue77"), "looks-live"),
+                               6: (0, _h8(""), "empty")})
+        self.assertEqual(leads[4]["context"], ["  password: [REDACTED]", "    [REDACTED]", "  token:",
+                                               "    [REDACTED]", "  api_key:"])
+        dumped = json.dumps(leads)
+        self.assertNotIn("s3cretValue99", dumped)
+        self.assertNotIn("t0kenValue77", dumped)
+
+    def test_parenthesised_and_triple_quoted_values(self):
+        body = 'API_TOKEN = (\n    "abcdef123456"\n    "ghijkl"\n)\nDB_PASSWORD = """\nzyxwv98765\n"""\nX = 1\n'
+        root = self._history_repo("settings.py", body)
+        leads = {l["line"]: l for l in mod.build(root)["history_leads"]}
+        self.assertEqual({n: (l["hash8"], l["classification"]) for n, l in leads.items()},
+                         {1: (_h8("abcdef123456"), "looks-live"), 5: (_h8("zyxwv98765"), "looks-live")})
+        self.assertEqual(leads[1]["context"], ["API_TOKEN = (", "    [REDACTED]", "    [REDACTED]"])
+        self.assertEqual(leads[5]["context"], ["    [REDACTED]", ")", 'DB_PASSWORD = """', "[REDACTED]", '"""'])
+        for value in ("abcdef123456", "ghijkl", "zyxwv98765"):
+            self.assertNotIn(value, json.dumps(leads))
+
+    def test_deleted_private_key_is_a_lead(self):
+        rows = [base64.b64encode(os.urandom(48)).decode() for _ in range(3)]
+        pem = "-----BEGIN OPENSSH PRIVATE KEY-----\n%s\n-----END OPENSSH PRIVATE KEY-----\n" % "\n".join(rows)
+        root = self._history_repo(".ssh/id_rsa", pem)
+        (lead,) = mod.build(root)["history_leads"]
+        self.assertEqual({k: lead[k] for k in ("path", "line", "pattern", "length", "hash8", "context", "classification")},
+                         {"path": ".ssh/id_rsa", "line": 1, "pattern": "private-key", "length": 192,
+                          "hash8": _h8("".join(rows)), "context": ["-----BEGIN OPENSSH PRIVATE KEY-----"],
+                          "classification": "looks-live"})
+        for row in rows:
+            self.assertNotIn(row[:16], json.dumps(lead))
+        root = self._history_repo("key.pem", "-----BEGIN PRIVATE KEY-----\nXXXXXXXXXXXX\n-----END PRIVATE KEY-----\n")
+        self.assertEqual([l["classification"] for l in mod.build(root)["history_leads"]], ["placeholder"])
 
     def test_placeholder_classified(self):
         root = self._history_repo("settings.py", 'PASSWORD = "CHANGE_ME"\n')
@@ -342,21 +415,29 @@ class ScanPrepTests(unittest.TestCase):
                 json.dump({"findings": [finding]}, fh)
             return mod.build(root, mod.load_prior(path))["history_reachable"]
 
+    def _repin(self, root, finding):
+        with tempfile.TemporaryDirectory() as out:
+            path = os.path.join(out, "prior.json")
+            with open(path, "w", encoding="utf-8") as fh:
+                json.dump({"findings": [finding]}, fh)
+            return mod.build(root, mod.load_prior(path)).get("history_repin")
+
     def test_history_commit_reachability(self):
         root = self._tmp({"a.py": b"x\n"})
         sha = _git_out(root, "rev-parse", "HEAD")
         branch = _git_out(root, "branch", "--show-current")
-        finding = {"id": "F1", "commit": sha, "path": "a.py"}
-        self.assertEqual(self._reach(root, finding), {"F1": True})
+        f1 = _prior(commit=sha, file="a.py")
+        self.assertEqual(self._reach(root, f1), {f1["id"]: True})
         _git(root, "checkout", "-q", "--orphan", "fresh")
         _git(root, "rm", "-rfq", ".")
         _write(root, "b.py", b"y\n")
         _commit(root, "fresh")
         _git(root, "branch", "-D", branch)
         _gc(root)
-        self.assertEqual(self._reach(root, finding), {"F1": False})
-        self.assertEqual(self._reach(root, {"id": "F2", "commit": "0" * 40}), {"F2": False})
-        self.assertEqual(self._reach(root, {"id": "F3"}), {})
+        self.assertEqual(self._reach(root, f1), {f1["id"]: False})
+        f2 = _prior(commit="0" * 40, file="b.py")
+        self.assertEqual(self._reach(root, f2), {f2["id"]: False})
+        self.assertEqual(self._reach(root, _prior(commit=None, secret_hash8=None)), {})
 
     def test_rebased_secret_still_reachable(self):
         token = secrets.token_hex(20)
@@ -365,15 +446,19 @@ class ScanPrepTests(unittest.TestCase):
         _commit(root, "secret")
         old = _git_out(root, "rev-parse", "HEAD")
         _git(root, *IDENT, "commit", "-q", "--amend", "-m", "new")
+        new = _git_out(root, "rev-parse", "HEAD")
         os.remove(os.path.join(root, "cfg/settings.py"))
         _commit(root, "del")
         _gc(root)
         probe = subprocess.run(["git", "-C", root, "cat-file", "-e", old], capture_output=True)
         self.assertNotEqual(probe.returncode, 0)
-        finding = {"id": "F1", "commit": old, "path": "cfg/settings.py", "secret_hash8": _h8(token)}
-        self.assertEqual(self._reach(root, finding), {"F1": True})
+        finding = _prior(commit=old, file="cfg/settings.py", secret_hash8=_h8(token))
+        self.assertEqual(self._reach(root, finding), {finding["id"]: True})
+        self.assertEqual(self._repin(root, finding), {finding["id"]: new})
+        self.assertEqual(self._repin(root, dict(finding, commit=new)), {})
         finding["secret_hash8"] = _h8("other")
-        self.assertEqual(self._reach(root, finding), {"F1": False})
+        self.assertEqual(self._reach(root, finding), {finding["id"]: False})
+        self.assertEqual(self._repin(root, finding), {})
 
     def test_cli_prior_writes_reachability(self):
         root = self._tmp({"a.py": b"x\n"})
@@ -381,12 +466,12 @@ class ScanPrepTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as out:
             prior = os.path.join(out, "prior.json")
             with open(prior, "w", encoding="utf-8") as fh:
-                json.dump({"findings": [{"id": "F1", "commit": sha}]}, fh)
+                json.dump({"findings": [_prior(commit=sha, file="a.py")]}, fh)
             r = subprocess.run([sys.executable, "-I", CLI, root, "--out", out, "--prior", prior],
                                capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stderr)
             with open(os.path.join(out, "scan-prep.json"), encoding="utf-8") as fh:
-                self.assertEqual(json.load(fh)["history_reachable"], {"F1": True})
+                self.assertEqual(json.load(fh)["history_reachable"], {_prior(commit=sha, file="a.py")["id"]: True})
 
     def test_prior_missing_or_malformed_exits_2(self):
         root = self._tmp({"a.py": b"x\n"})

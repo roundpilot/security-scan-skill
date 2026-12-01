@@ -418,7 +418,9 @@ an older version, or a `fresh` run that stopped early), run `additive` instead. 
 rest of this file apply except where this section says otherwise. In order:
 
 **1. s0.** As `SKILL.md` §0, passing `--prior` (the latest `run-N/findings.json`) to
-`scan_prep.py`, which fills `history_reachable` for the fix-checks, and `--mode incremental` to the
+`scan_prep.py`, which fills `history_reachable` for the fix-checks and `history_repin` (s5 moves a
+carried history-only finding whose commit is gone to the commit of the lead that still holds its
+secret), and `--mode incremental` to the
 contested command. Copy `survey-map.md`, `threat-model.md` and `boundary-files.json` from
 `<memory-dir>` into `<work-dir>` (copy command in §Storage layout), then compare the tree with
 the ledger:

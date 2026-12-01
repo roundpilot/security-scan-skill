@@ -610,6 +610,10 @@ def run(work_dir, target, prior_docs=(), mode="additive", fixcheck_failed=()):
     # a fix-check record meets the s5 confidence floor like any candidate (s4 ones already have)
     survivors, fixchecked = ([r for r in m[k] if _score(r) >= 0.5] for k in ("to_s6", "to_s10"))
     low = [r for r in m["to_s6"] + m["to_s10"] if _score(r) < 0.5]
+    repin = prep.get("history_repin") or {}
+    for r in survivors + restored + fixchecked:  # scan_prep found the secret only under another commit
+        if r.get("commit") and r.get("id") in repin:
+            r["commit"] = repin[r["id"]]
     rejected = finalize_rejected(sorted(rejected, key=lambda r: r["_c"]["seq"]),
                                  survivors + restored + fixchecked + low)
     rejected += [dict({k: v for k, v in _rej(r, "LOW_CONFIDENCE", "confidence below 0.5 or malformed").items()
