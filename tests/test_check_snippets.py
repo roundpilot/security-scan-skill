@@ -440,59 +440,73 @@ class TestRedactedCredential(unittest.TestCase):
                     leaked.append(name)
             self.assertEqual(leaked, [], rel)  # file names only, never the value
 
-    def test_marker_matches_only_with_its_context_and_a_value(self):
-        cases = [('KEY = "abc123"', 'KEY = "[REDACTED]"', True),
-                 ('KEY = "abc123"  # nosec', 'KEY = "[REDACTED]"', True),  # with a pragma left out
-                 ('KEY = "abc123"', 'TOKEN = "[REDACTED]"', False),  # missing prefix
-                 ('KEY = "abc123"', 'KEY = "[REDACTED]";', False),  # missing suffix
-                 ('KEY = ""', 'KEY = "[REDACTED]"', False),  # empty gap
-                 ('ab', 'ab[REDACTED]b', False),  # prefix and suffix would overlap
-                 ('KEY = "abc123"', '[REDACTED]', False),  # a bare marker line
-                 ('os.system(cmd)', 'os.system([REDACTED])', False),  # code, not a literal
-                 ('KEY = abc123', 'KEY = [REDACTED]', True),  # an unquoted value after `=` and spaces
-                 ('STRIPE_KEY=abc123', 'STRIPE_KEY=[REDACTED]', True),  # a .env line
-                 ('API_KEY=abc123  # live', 'API_KEY=[REDACTED]', True),  # before a trailing comment
-                 ('token: abc123', 'token: [REDACTED]', True),  # YAML
-                 ('KEY=', 'KEY=[REDACTED]', False),  # no value after `=`
-                 ('ENV SECRET_KEY abc123', 'ENV SECRET_KEY [REDACTED]', True),  # a token after whitespace
-                 ('KEY=abc123;run(x)', 'KEY=[REDACTED];run(x)', False),  # an unquoted marker that is not last
-                 ('URL = "postgres://u:pw@h/db"', 'URL = "[REDACTED]"', True),  # the whole literal
-                 ('URL = "postgres://u:pw@h/db"', 'URL = "postgres://u:[REDACTED]@h/db"', False),  # part of it
-                 ('H = {"Authorization": "Bearer abc123"}', 'H = {"Authorization": "Bearer [REDACTED]"}', False),
-                 ("KEY = 'abc123\"", "KEY = '[REDACTED]\"", False),  # quotes that do not pair
-                 ('KEY = "a" + run(x) + "b"', 'KEY = "[REDACTED]"', False),  # a gap spanning code between literals
-                 ('run("a" + cmd + "b")', 'run("[REDACTED]"[REDACTED]"[REDACTED]")', False),  # a lone quote bridging code
-                 ("x = 'a' + shlex.quote(cmd) + 'b'", "x = '[REDACTED]'[REDACTED]'[REDACTED]'", False),
-                 ('KEY = "a\\"b"', 'KEY = "[REDACTED]"', True),  # an escaped quote inside the value
-                 ('PAIR = ("k1", "k2")', 'PAIR = ("[REDACTED]", "[REDACTED]")', True),  # two values on one line
-                 ("PAIR = ('k1', 'k2')  # nosec", "PAIR = ('[REDACTED]', '[REDACTED]')", True),
-                 ('PAIR = ("k1", "")', 'PAIR = ("[REDACTED]", "[REDACTED]")', False),  # the second gap empty
-                 ('PAIR = ("k1", "k2")', 'PAIR = ("[REDACTED]", "k2", "[REDACTED]")', False),  # pieces out of order
-                 ('cursor.execute("SELECT * FROM users WHERE id=" + uid + "")',
-                  'cursor.execute("SELECT * FROM users WHERE id=[REDACTED]', False),  # `=` inside a literal
-                 ('safe = shlex.quote(cmd)', 'safe = [REDACTED]', True),  # one whitespace-free token
-                 ('KEY = "a" + run(x) + "b"', 'KEY = [REDACTED]', False),
-                 ('if user.is_admin: os.system(cmd)', 'if user.is_admin: [REDACTED]', True),
-                 ('if a: os.system(cmd) # x', 'if a: [REDACTED] # x', True),
-                 ('cmd = "DB_PASSWORD=abc node app.js"', 'cmd = "DB_PASSWORD=[REDACTED] node app.js"', True),
-                 ('cmd = "run abc node"', 'cmd = "run [REDACTED] node"', False),  # in a literal, only after = or :
-                 ('k = "x"+y', 'k = "x[REDACTED]', False),  # a closing quote is not a token's start
-                 ("v = b'abc'", "v = b'[REDACTED]'", True),  # prefixed literal
-                 ('v = @"a""b";', 'v = @"[REDACTED]";', True),  # C# verbatim literal
-                 ('e = "K = \\"abc\\" x"', 'e = "K = \\"[REDACTED]\\" x"', True),  # escaped JSON literal
-                 ('password:  # set from vault', 'password: [REDACTED]', False),  # a comment, not a value
-                 ('KEY=  # empty', 'KEY=[REDACTED]', False),
-                 ('URL = "postgres://u:pw@h/db"', 'URL = "postgres://u:[REDACTED]', False),  # `:` inside a literal
-                 ('H = {"Authorization": "Bearer abc123"}', 'H = {"Authorization": [REDACTED]', False),
-                 ('KEY=abc123', 'KEY=[REDACTED]', True),  # .env
-                 ('token: abc123', 'token: [REDACTED]', True),  # YAML
-                 ('KEY=abc123  # rotate', 'KEY=[REDACTED]', True),
-                 ('token: abc123  # rotate', 'token: [REDACTED]', True),
-                 # a template literal is a quoted literal too, so its = is not a delimiter
-                 ('q = `SELECT * FROM t WHERE id=`+uid', 'q = `SELECT * FROM t WHERE id=[REDACTED]', False)]
-        for source, snippet, expected in cases:
-            with self.subTest(source=source, snippet=snippet):
-                self.assertIs(mod._line_matches(source, snippet), expected)
+    def test_marker_stands_only_where_the_masker_puts_it(self):
+        py, env, yml = "a.py", ".env", "a.yml"
+        cases = [(py, 'API_KEY = "abc123"', 'API_KEY = "[REDACTED]"', True),
+                 (py, 'API_KEY = "abc123"  # nosec', 'API_KEY = "[REDACTED]"', True),  # with a pragma left out
+                 (py, 'API_KEY = "abc123"', 'API_KEY = "abc123"', False),  # an unmasked credential
+                 (py, 'os.system(cmd)', 'os.system(cmd)', True),  # a line the masker leaves alone
+                 (py, 'API_KEY = "abc123"', 'TOKEN = "[REDACTED]"', False),  # missing prefix
+                 (py, 'API_KEY = "abc123"', 'API_KEY = "[REDACTED]";', False),  # missing suffix
+                 (py, 'API_KEY = ""', 'API_KEY = "[REDACTED]"', False),  # empty literal
+                 (py, 'ab', 'ab[REDACTED]b', False),
+                 (py, 'API_KEY = "abc123"', '[REDACTED]', False),  # a bare marker line
+                 (py, 'os.system(cmd)', 'os.system([REDACTED])', False),  # code, not a credential
+                 (py, 'ENV SECRET_KEY abc123', 'ENV SECRET_KEY [REDACTED]', False),  # not where the masker puts it
+                 ("Dockerfile", 'ENV SECRET_KEY abc123', 'ENV SECRET_KEY [REDACTED]', True),
+                 (py, 'safe = shlex.quote(cmd)', 'safe = [REDACTED]', False),
+                 (py, 'if user.is_admin: os.system(cmd)', 'if user.is_admin: [REDACTED]', False),
+                 (env, 'STRIPE_KEY=abc123', 'STRIPE_KEY=[REDACTED]', True),
+                 (env, 'API_KEY=abc123  # live', 'API_KEY=[REDACTED]', True),  # before a trailing comment
+                 (env, 'API_KEY=', 'API_KEY=[REDACTED]', False),  # no value
+                 (env, 'API_KEY=abc123;run(x)', 'API_KEY=[REDACTED];run(x)', False),  # the masker takes the token
+                 (env, 'API_KEY=  # empty', 'API_KEY=[REDACTED]', False),
+                 (yml, 'token: abc123', 'token: [REDACTED]', True),
+                 (yml, 'token: abc123  # rotate', 'token: [REDACTED]', True),
+                 (yml, 'password:  # set from vault', 'password: [REDACTED]', False),  # a comment, not a value
+                 (py, 'URL = "postgres://u:pw@h/db"', 'URL = "postgres://u:[REDACTED]@h/db"', True),  # the password
+                 (py, 'URL = "postgres://u:pw@h/db"', 'URL = "[REDACTED]"', False),
+                 (py, 'URL = "postgres://u:pw@h/db"', 'URL = "postgres://u:[REDACTED]', False),
+                 (py, 'H = {"Authorization": "Bearer abc123"}', 'H = {"Authorization": "[REDACTED]"}', True),
+                 (py, 'H = {"Authorization": "Bearer abc123"}', 'H = {"Authorization": "Bearer [REDACTED]"}', False),
+                 (py, 'H = {"Authorization": "Bearer abc123"}', 'H = {"Authorization": [REDACTED]', False),
+                 (py, "API_KEY = 'abc123\"", "API_KEY = '[REDACTED]\"", False),  # quotes that do not pair
+                 (py, 'API_KEY = "a" + run(x) + "b"', 'API_KEY = "[REDACTED]"', False),
+                 (py, 'API_KEY = "a" + run(x) + "b"', 'API_KEY = [REDACTED]', False),
+                 (py, 'run("a" + cmd + "b")', 'run("[REDACTED]"[REDACTED]"[REDACTED]")', False),
+                 (py, "x = 'a' + shlex.quote(cmd) + 'b'", "x = '[REDACTED]'[REDACTED]'[REDACTED]'", False),
+                 (py, 'API_KEY = "a\\"b"', 'API_KEY = "[REDACTED]"', True),  # an escaped quote inside the value
+                 (py, 'TOKENS = ("k1", "k2")', 'TOKENS = ("[REDACTED]", "[REDACTED]")', True),  # two values
+                 (py, "TOKENS = ('k1', 'k2')  # nosec", "TOKENS = ('[REDACTED]', '[REDACTED]')", True),
+                 (py, 'TOKENS = ("k1", "")', 'TOKENS = ("[REDACTED]", "[REDACTED]")', False),  # the second empty
+                 (py, 'TOKENS = ("k1", "k2")', 'TOKENS = ("[REDACTED]", "k2", "[REDACTED]")', False),
+                 (py, 'cursor.execute("SELECT * FROM users WHERE id=" + uid + "")',
+                  'cursor.execute("SELECT * FROM users WHERE id=[REDACTED]', False),
+                 (py, 'cmd = "DB_PASSWORD=abc node app.js"', 'cmd = "DB_PASSWORD=[REDACTED] node app.js"', True),
+                 (py, 'cmd = "run abc node"', 'cmd = "run [REDACTED] node"', False),
+                 (py, "api_key = b'abc'", "api_key = b'[REDACTED]'", True),  # prefixed literal
+                 ("a.cs", 'pwd = @"a""b";', 'pwd = @"[REDACTED]";', True),  # C# verbatim literal
+                 (py, 'e = "API_KEY = \\"abc\\" x"', 'e = "API_KEY = \\"[REDACTED]\\" x"', True),  # escaped JSON
+                 (py, 'q = `SELECT * FROM t WHERE id=`+uid', 'q = `SELECT * FROM t WHERE id=[REDACTED]', False)]
+        for path, source, snippet, expected in cases:
+            with self.subTest(path=path, source=source, snippet=snippet):
+                self.assertIs(mod._line_matches(mod.mask_lines([source], path)[0], snippet), expected)
+
+    def test_masked_by_the_whole_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            _write(d, "app.yml", b"db:\n  password: |\n    s3cretValue99\n  user: app\n")
+            _write(d, "id_rsa", b"-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEAq8Zr\n-----END RSA PRIVATE KEY-----\n")
+            for name, line, snippet, ok in (("app.yml", 3, "[REDACTED]", True), ("app.yml", 3, "s3cretValue99", False),
+                                            ("app.yml", 2, "password: |", True),
+                                            ("id_rsa", 1, "-----BEGIN RSA PRIVATE KEY-----", True),
+                                            ("id_rsa", 2, "MIIEowIBAAKCAQEAq8Zr", False)):  # a dropped body line
+                with self.subTest(name=name, snippet=snippet):
+                    problems = []
+                    mod.check_finding(_finding(file=name, line_start=line, line_end=line, code_snippet=snippet,
+                                               source_ref="%s:%d" % (name, line), sink_ref="%s:%d" % (name, line)),
+                                      d, problems)
+                    self.assertEqual(problems == [], ok, problems)
+                    self.assertFalse(not ok and snippet in " ".join(problems))
 
 
 class TestWindowContent(unittest.TestCase):
@@ -584,6 +598,8 @@ class TestCommitPinned(unittest.TestCase):
             self.assertEqual(self._check(d, commit), [])
             wrong = self._check(d, commit, code_snippet="API_KEY = 'zzz'")
             self.assertTrue(any("code_snippet" in p for p in wrong), wrong)
+            raw = self._check(d, commit, code_snippet="API_KEY = 'abc123'")  # the blob is masked like a file
+            self.assertTrue(any("unredacted credential" in p for p in raw), raw)
 
     def test_missing_path_or_bad_commit_reported_not_raised(self):
         with tempfile.TemporaryDirectory() as d:

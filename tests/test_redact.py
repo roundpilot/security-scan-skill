@@ -97,7 +97,8 @@ CORPUS = [
     ("app/settings.py", 'API_KEY = """abcd1234efgh"""', 'API_KEY = """[REDACTED]"""', "abcd1234efgh"),
     # a credential shape anywhere: literal form inside a literal, token form outside
     ("app/x.py", 'x = "%s"' % GH, 'x = "[REDACTED]"', GH),
-    ("app/db.py", 'URL = "postgres://admin:Sup3rPass@db/app"', 'URL = "[REDACTED]"', "Sup3rPass"),
+    ("app/db.py", 'URL = "postgres://admin:Sup3rPass@db/app"', 'URL = "postgres://admin:[REDACTED]@db/app"', "Sup3rPass"),
+    ("app/cache.py", 'REDIS = "redis://:Sup3rPass@cache:6379/0"', 'REDIS = "redis://:[REDACTED]@cache:6379/0"', "Sup3rPass"),
     ("app/aws.py", "# old key %s was rotated" % AKIA, "# old key [REDACTED] was rotated", AKIA),
     ("app/jwt.py", 'session = "%s"' % JWT, 'session = "[REDACTED]"', JWT),
     ("app/slack.py", 'SLACK = "%s"' % SLACK, 'SLACK = "[REDACTED]"', SLACK),
@@ -124,7 +125,7 @@ CORPUS = [
     ("config/app.yml", "  api_key: 'abcd1234efgh'", "  api_key: '[REDACTED]'", "abcd1234efgh"),
     ("config/app.yml", "Authorization: Bearer abcd1234efgh", "Authorization: Bearer [REDACTED]", "abcd1234efgh"),
     ("config/aws.yml", "aws_access_key_id: %s" % AKIA, "aws_access_key_id: [REDACTED]", AKIA),
-    ("config/app.yml", "url: postgres://admin:Sup3rPass@db/app", "url: [REDACTED]", "Sup3rPass"),
+    ("config/app.yml", "url: postgres://admin:Sup3rPass@db/app", "url: postgres://admin:[REDACTED]@db/app", "Sup3rPass"),
     ("docker-compose.yml", "      - POSTGRES_PASSWORD=%s" % PW, "      - POSTGRES_PASSWORD=[REDACTED]", PW),
     ("docker-compose.yml", '    environment: ["POSTGRES_PASSWORD=%s"]' % PW,
      '    environment: ["POSTGRES_PASSWORD=[REDACTED]"]', PW),
@@ -155,6 +156,103 @@ CORPUS = [
     (PROSE, "token: hunter22hunter", "token: [REDACTED]", "hunter22hunter"),
     (PROSE, "Send Authorization: Bearer abcd1234efgh to the API", "Send Authorization: Bearer [REDACTED] to the API",
      "abcd1234efgh"),
+    # more config files: AWS, MySQL, s3cmd, git, boto, pgpass, systemd, Ansible
+    (".aws/credentials", "aws_secret_access_key = wJalrXUtnFEMIabcd1234xyz", "aws_secret_access_key = [REDACTED]",
+     "wJalrXUtnFEMIabcd1234xyz"),
+    (".aws/config", "aws_session_token=FwoGZXIvYXdzEBYabcd1234", "aws_session_token=[REDACTED]", "FwoGZXIvYXdzEBYabcd1234"),
+    ("etc/mysql/my.cnf", "password = %s" % PW, "password = [REDACTED]", PW),
+    (".my.cnf", "password=%s" % PW, "password=[REDACTED]", PW),
+    (".s3cfg", "secret_key = abcd1234efgh5678", "secret_key = [REDACTED]", "abcd1234efgh5678"),
+    (".gitconfig", "\textraheader = AUTHORIZATION: basic YWJjZDEyMzRlZmdo", "\textraheader = AUTHORIZATION: basic [REDACTED]",
+     "YWJjZDEyMzRlZmdo"),
+    (".boto", "aws_secret_access_key = abcd1234efgh5678", "aws_secret_access_key = [REDACTED]", "abcd1234efgh5678"),
+    (".pgpass", "db.example.com:5432:app:admin:%s" % PW, "db.example.com:5432:app:admin:[REDACTED]", PW),
+    ("deploy/app.service", "Environment=DB_PASSWORD=%s APP_ENV=prod" % PW, "Environment=DB_PASSWORD=[REDACTED] APP_ENV=prod",
+     PW),
+    ("deploy/app.socket", 'Environment="API_TOKEN=abcd1234efgh"', 'Environment="API_TOKEN=[REDACTED]"', "abcd1234efgh"),
+    ("group_vars/all", "ansible_become_pass: %s" % PW, "ansible_become_pass: [REDACTED]", PW),
+    ("host_vars/web1", "db_password: %s" % PW, "db_password: [REDACTED]", PW),
+    ("inventory/prod", "web1 ansible_host=10.0.0.5 ansible_password=%s ansible_user=deploy" % PW,
+     "web1 ansible_host=10.0.0.5 ansible_password=[REDACTED] ansible_user=deploy", PW),
+    ("hosts", "db1 ansible_ssh_pass=%s" % PW, "db1 ansible_ssh_pass=[REDACTED]", PW),
+    ("deploy/secrets", "DB_PASSWORD=%s" % PW, "DB_PASSWORD=[REDACTED]", PW),  # no extension, no shebang
+    # shell startup files and makefiles
+    (".bashrc", "export GITHUB_TOKEN=abcd1234efgh5678", "export GITHUB_TOKEN=[REDACTED]", "abcd1234efgh5678"),
+    (".bash_profile", "export DB_PASSWORD=%s" % PW, "export DB_PASSWORD=[REDACTED]", PW),
+    (".profile", "API_KEY=abcd1234efgh; export API_KEY", "API_KEY=[REDACTED]; export API_KEY", "abcd1234efgh"),
+    (".zshrc", "export NPM_TOKEN=abcd1234efgh5678", "export NPM_TOKEN=[REDACTED]", "abcd1234efgh5678"),
+    ("scripts/prod.env.sh", "DB_PASSWORD=%s" % PW, "DB_PASSWORD=[REDACTED]", PW),
+    ("Makefile", "API_TOKEN := abcd1234efgh5678", "API_TOKEN := [REDACTED]", "abcd1234efgh5678"),
+    ("build/rules.mk", "DB_PASS = %s" % PW, "DB_PASS = [REDACTED]", PW),
+    # templates and backups take the type of their inner extension
+    (".env.example", "DB_PASSWORD=%s" % PW, "DB_PASSWORD=[REDACTED]", PW),
+    ("config/app.yml.j2", "password: %s" % PW, "password: [REDACTED]", PW),
+    ("app/settings.py.bak", 'PASSWORD = "%s"' % PW, 'PASSWORD = "[REDACTED]"', PW),
+    ("app/settings.py.orig", "password = form_password", None, None),
+    ("config/app.ini.dist", "password = %s" % PW, "password = [REDACTED]", PW),
+    ("config/app.json.sample", '  "token": "abcd1234efgh",', '  "token": "[REDACTED]",', "abcd1234efgh"),
+    ("config/app.conf.tmpl", "token = abcd1234efgh", "token = [REDACTED]", "abcd1234efgh"),
+    ("config/app.yaml.template", "api_key: abcd1234efgh", "api_key: [REDACTED]", "abcd1234efgh"),
+    # a config value of several words loses every word
+    ("config/app.yml", "password: correct horse battery staple",
+     "password: [REDACTED] [REDACTED] [REDACTED] [REDACTED]", "correct horse battery staple"),
+    (".env", "DB_PASSWORD=abcd efgh ijkl", "DB_PASSWORD=[REDACTED] [REDACTED] [REDACTED]", "abcd efgh ijkl"),
+    # the other quote kind inside a literal is a literal of its own
+    ("app/x.py", "payload = '{\"password\":\"%s\"}'" % PW, "payload = '{\"password\":\"[REDACTED]\"}'", PW),
+    ("app/x.py", "payload = \"{'token': 'abcd1234efgh'}\"", "payload = \"{'token': '[REDACTED]'}\"", "abcd1234efgh"),
+    # escaped JSON with quoted keys
+    (None, '"body": "{\\"password\\": \\"%s\\"}"' % PW, '"body": "{\\"password\\": \\"[REDACTED]\\"}"', PW),
+    (None, '"body": "{\\"token\\":\\"abcd1234efgh\\"}"', '"body": "{\\"token\\":\\"[REDACTED]\\"}"', "abcd1234efgh"),
+    # more names: whole-word pass, *_KEY, *_PASS
+    (".env", "APP_KEY=base64:abcd1234efgh5678", "APP_KEY=[REDACTED]", "abcd1234efgh5678"),
+    ("app/crypto.py", 'ENCRYPTION_KEY = "abcd1234efgh5678"', 'ENCRYPTION_KEY = "[REDACTED]"', "abcd1234efgh5678"),
+    ("app/sign.py", 'SIGNING_KEY = b"abcd1234efgh5678"', 'SIGNING_KEY = b"[REDACTED]"', "abcd1234efgh5678"),
+    (".env", "DB_PASS=%s" % PW, "DB_PASS=[REDACTED]", PW),
+    (".env", "SMTP_PASS=%s" % PW, "SMTP_PASS=[REDACTED]", PW),
+    ("src/db.js", 'const pass = "%s";' % PW, 'const pass = "[REDACTED]";', PW),
+    ("app/db.py", "if x: pass", None, None),
+    # a fallback literal after a sensitive name's lookup
+    ("app/settings.py", 'API_KEY = os.environ.get("API_KEY") or "dev-abcd1234efgh"',
+     'API_KEY = os.environ.get("API_KEY") or "[REDACTED]"', "dev-abcd1234efgh"),
+    ("src/config.js", 'const token = process.env.API_TOKEN || "abcd1234efgh";',
+     'const token = process.env.API_TOKEN || "[REDACTED]";', "abcd1234efgh"),
+    ("src/config.ts", 'const secret = getenv("JWT_SECRET") ?? "abcd1234efgh";',
+     'const secret = getenv("JWT_SECRET") ?? "[REDACTED]";', "abcd1234efgh"),
+    # name/value pairs on one line
+    ("k8s/env.json", '{"name": "DB_PASSWORD", "value": "%s"}' % PW, '{"name": "DB_PASSWORD", "value": "[REDACTED]"}', PW),
+    ("k8s/deploy.yaml", "env: [{name: API_TOKEN, value: abcd1234efgh}]", "env: [{name: API_TOKEN, value: [REDACTED]}]",
+     "abcd1234efgh"),
+    ("app/Web.config", '  <add key="ApiToken" value="abcd1234efgh" />', '  <add key="ApiToken" value="[REDACTED]" />',
+     "abcd1234efgh"),
+    # typed declarations, #define, XML elements
+    ("src/main.rs", 'const API_KEY: &str = "abcd1234efgh";', 'const API_KEY: &str = "[REDACTED]";', "abcd1234efgh"),
+    ("src/a.ts", 'let password: string | undefined = "%s";' % PW, 'let password: string | undefined = "[REDACTED]";', PW),
+    ("src/a.c", 'char password[] = "%s";' % PW, 'char password[] = "[REDACTED]";', PW),
+    ("src/a.h", '#define API_TOKEN "abcd1234efgh"', '#define API_TOKEN "[REDACTED]"', "abcd1234efgh"),
+    ("config/app.xml", "  <password>%s</password>" % PW, "  <password>[REDACTED]</password>", PW),
+    # command-line flags
+    ("deploy.sh", "mysql -u root --password=%s app" % PW, "mysql -u root --password=[REDACTED] app", PW),
+    ("deploy.sh", "vault login --token abcd1234efgh", "vault login --token [REDACTED]", "abcd1234efgh"),
+    (".github/workflows/ci.yml", "      run: curl -u deploy:abcd1234efgh https://x.example",
+     "      run: curl -u deploy:[REDACTED] https://x.example", "abcd1234efgh"),
+    ("Dockerfile", 'RUN ./setup --api-key "abcd1234efgh"', 'RUN ./setup --api-key "[REDACTED]"', "abcd1234efgh"),
+    ("deploy.sh", "docker login --password-stdin --username deploy", None, None),
+    # prose: emphasis between the name and the value
+    (PROSE, "**Password:** %s" % PW, "**Password:** [REDACTED]", PW),
+    ("README.md", "**Password**: %s" % PW, "**Password**: [REDACTED]", PW),
+    # evidence values are never masked
+    (".github/workflows/ci.yml", "  authorization: disabled", None, None),
+    (".github/workflows/ci.yml", "      persist-credentials: false", None, None),
+    (".github/workflows/ci.yml", "    secrets: inherit", None, None),
+    (".github/workflows/ci.yml", "  id-token: write", None, None),
+    (".env", "PASSWORD_FILE=/run/secrets/db_password", None, None),
+    ("package.json", '    "jsonwebtoken": "^8.5.1",', None, None),
+    ("app/settings.py", 'PASSWORD_HASHERS = ["django.contrib.auth.hashers.MD5PasswordHasher"]', None, None),
+    (".env", "TOKEN=$(cat /run/secrets/token)", None, None),
+    ("config/app.yml", "password_min_length: 4", None, None),
+    ("deploy.sh", 'curl -u "deploy:$DEPLOY_TOKEN" https://x.example', None, None),
+    (".env", "DB_PASSWORD=${DB_PASSWORD:-}", None, None),
+    (".env", "DB_PASSWORD=${DB_PASSWORD:-hunter2default}", "DB_PASSWORD=[REDACTED]", "hunter2default"),
 ]
 
 # (file, text, expected masked text, credential values): values that span lines
@@ -185,16 +283,39 @@ MULTILINE = [
      "-----BEGIN RSA PRIVATE KEY-----\n", [PEM_BODY]),
     ("keys/id_rsa", "-----BEGIN RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,AB\n\n%s\n" % PEM_BODY,
      "-----BEGIN RSA PRIVATE KEY-----\n", [PEM_BODY]),
+    ("k8s/deploy.yaml", "env:\n  - name: DB_PASSWORD\n    value: %s\n  - name: LOG_LEVEL\n    value: debug\n" % PW,
+     "env:\n  - name: DB_PASSWORD\n    value: [REDACTED]\n  - name: LOG_LEVEL\n    value: debug\n", [PW]),
+    ("bin/run", "#!/bin/sh\nDB_PASSWORD=%s ./server --port 80\n" % PW, "#!/bin/sh\nDB_PASSWORD=[REDACTED] ./server --port 80\n",
+     [PW]),
+    ("bin/run", "#!/usr/bin/env python3\npassword = form_password\n", "#!/usr/bin/env python3\npassword = form_password\n",
+     []),
 ]
 
 
 def _mask(path, text):
-    return mod.mask_credentials(text, prose=True) if path == PROSE else mod.mask_credentials(text, path)
+    return mod.mask_credentials(text, kind="prose") if path == PROSE else mod.mask_credentials(text, path)
 
 
 def _leaks(secret, text):
     """True when any 4-character piece of secret is still in text."""
     return any(secret[i:i + 4] in text for i in range(len(secret) - 3))
+
+
+def _check(path, text, snippet):
+    """The snippet check's problems for snippet quoted from text saved at path (no path: a .py file)."""
+    import tempfile
+    rel = path or "app/unknown.py"
+    with tempfile.TemporaryDirectory() as root:
+        full = os.path.join(root, *rel.split("/"))
+        os.makedirs(os.path.dirname(full), exist_ok=True)
+        with open(full, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(text if text.endswith("\n") else text + "\n")
+        n = len(text.splitlines())
+        f = {"id": "x", "file": rel, "line_start": 1, "line_end": n, "code_snippet": snippet,
+             "source_ref": rel + ":1", "sink_ref": rel + ":1"}
+        problems = []
+        chk.check_finding(f, root, problems)
+        return problems
 
 
 class Corpus(unittest.TestCase):
@@ -209,13 +330,31 @@ class Corpus(unittest.TestCase):
                 self.assertEqual(_mask(path, text)[0], want)
 
     def test_p1_snippet_check_accepts_the_masked_line(self):
-        for path, line, _, _ in CORPUS:
-            with self.subTest(path=path, line=line):
-                self.assertTrue(chk._line_matches(line.strip(), _mask(path, line)[0].strip()))
-        for path, text, _, _ in MULTILINE:
-            with self.subTest(path=path, text=text):
-                found = chk._find_occurrences(chk._normalised_lines(text), chk._normalised_lines(_mask(path, text)[0]))
-                self.assertTrue(found)
+        for path, text, _, _ in CORPUS + MULTILINE:
+            if path != PROSE:
+                with self.subTest(path=path, text=text):
+                    self.assertEqual(_check(path, text, _mask(path, text)[0]), [])
+
+    def test_snippet_check_rejects_an_unmasked_credential(self):
+        for path, text, _, secret in CORPUS + MULTILINE:
+            if path != PROSE and secret:
+                with self.subTest(path=path, text=text):
+                    problems = _check(path, text, text)
+                    self.assertEqual(len(problems), 1)
+                    self.assertIn("unredacted credential", problems[0])
+                    self.assertFalse(any(s in problems[0] for s in ([secret] if isinstance(secret, str) else secret)))
+
+    def test_a_40kb_line_masks_and_checks_fast(self):
+        import time
+        unit = 'x%d = {"password": "%s", "note": "plain text here", "url": "https://example.com/a/b"}, '
+        line = "".join(unit % (i, PW) for i in range(400))[:40000]
+        start = time.perf_counter()
+        masked = mod.mask_credentials(line, "app/big.js")[0]
+        problems = _check("app/big.js", line, masked)
+        elapsed = time.perf_counter() - start
+        self.assertEqual(problems, [])
+        self.assertFalse(PW in masked)
+        self.assertLess(elapsed, 2.0)  # about 0.1 s here; the bound only catches a quadratic scan
 
     def test_p2_no_part_of_a_credential_survives(self):
         cases = [(p, line, [s]) for p, line, _, s in CORPUS if s] + [(p, t, s) for p, t, _, s in MULTILINE]
@@ -237,6 +376,8 @@ class Corpus(unittest.TestCase):
             masked = _mask(path, text)[0]
             with self.subTest(path=path, text=text):
                 self.assertEqual(_mask(path, masked), (masked, 0))
+
+
 AUTH_CODE = [
     'password = form["password"]',
     'token = request.headers.get("Authorization")',
@@ -257,19 +398,20 @@ class RedactTests(unittest.TestCase):
         self.assertEqual(mod.mask_credentials('API_KEY = "sk_live_abcdef123456"'),
                          ('API_KEY = "[REDACTED]"', 1))
 
-    def test_unquoted_value_one_token(self):
+    def test_unquoted_value_tokens(self):
         self.assertEqual(mod.mask_credentials("token: " + GH), ("token: [REDACTED]", 1))
-        self.assertEqual(mod.mask_credentials("DB_PASSWORD=abcd efgh", prose=True), ("DB_PASSWORD=[REDACTED] efgh", 1))
-        # a config value of several tokens is left, as the rule says; a credential shape in it is not
-        self.assertEqual(mod.mask_credentials("DB_PASSWORD=abcd efgh", ".env"), ("DB_PASSWORD=abcd efgh", 0))
-        self.assertEqual(mod.mask_credentials("TOKEN=x %s y" % GH, ".env"), ("TOKEN=x [REDACTED] y", 1))
+        self.assertEqual(mod.mask_credentials("DB_PASSWORD=abcd efgh", kind="prose"), ("DB_PASSWORD=[REDACTED] efgh", 1))
+        # a config value of several words loses every word
+        self.assertEqual(mod.mask_credentials("DB_PASSWORD=abcd efgh", ".env"), ("DB_PASSWORD=[REDACTED] [REDACTED]", 2))
+        self.assertEqual(mod.mask_credentials("TOKEN=x %s y" % GH, ".env"),
+                         ("TOKEN=[REDACTED] [REDACTED] [REDACTED]", 3))
 
     def test_token_shape_in_literal_without_key(self):
         self.assertEqual(mod.mask_credentials('x = "%s"' % GH), ('x = "[REDACTED]"', 1))
 
-    def test_url_password_whole_literal(self):
+    def test_url_password_only(self):
         self.assertEqual(mod.mask_credentials('URL = "postgres://u:pw1@h/db"'),
-                         ('URL = "[REDACTED]"', 1))
+                         ('URL = "postgres://u:[REDACTED]@h/db"', 1))
 
     def test_mask_record_skips_structural_fields(self):
         rec = {"sink_ref": "app/secrets.py:42", "d": ["API_KEY = \"sk_live_abcdef123456\""]}
@@ -366,9 +508,9 @@ class RedactTests(unittest.TestCase):
         self.assertEqual(mod.mask_credentials('if password == "hunter22":'), ('if password == "[REDACTED]":', 1))
         self.assertEqual(mod.mask_credentials("if password == other:"), ("if password == other:", 0))
 
-    def test_shared_grammar(self):
-        self.assertIs(chk.literal_spans, mod.literal_spans)
-        self.assertIs(chk.token_ok, mod.token_ok)
+    def test_checker_uses_the_masker(self):
+        self.assertIs(chk.mask_lines, mod.mask_lines)
+        self.assertFalse(hasattr(mod, "token_ok"))
 
     def test_auth_lines_pass_the_snippet_check(self):
         import tempfile

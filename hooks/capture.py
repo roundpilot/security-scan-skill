@@ -19,6 +19,7 @@ SAFE_ID = re.compile(r"^[A-Za-z0-9_-]+$")
 ARROW = re.compile(r"(?= -> )")
 FIELD = re.compile(r"\s*`?[A-Za-z_][\w.]*`?\s*")
 JSON_STRING = re.compile(r'"(?:\\.|[^"\\\n])*"')
+ID_LINE = re.compile(r"\s*ID:\s*(\S+)")
 
 
 def marker_path():
@@ -82,25 +83,49 @@ def _correction(line):
     return None
 
 
-def _mask_reply(raw):
-    """Mask an s6/s10 reply like mask_credentials, except a CORRECTED line's head and JSON value: the value is
-    decoded, its strings masked (a structural field's for token shapes only) and re-encoded."""
+def _bundle_files(work_dir):
+    """{finding id: file} from the s6 and s10 bundles in work_dir; unreadable bundles are skipped."""
+    out = {}
+    for sub in ("s6", "s10"):
+        folder = os.path.join(work_dir, sub)
+        for name in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
+            if not (name.startswith("group-") and name.endswith(".json")):
+                continue
+            try:
+                with open(os.path.join(folder, name), encoding="utf-8") as f:
+                    data = json.load(f)
+            except (OSError, ValueError, RecursionError):
+                continue
+            recs = data.get("findings") if isinstance(data, dict) else data
+            for r in recs if isinstance(recs, list) else []:
+                if isinstance(r, dict) and isinstance(r.get("id"), str) and isinstance(r.get("file"), str):
+                    out[r["id"]] = r["file"]
+    return out
+
+
+def _mask_reply(raw, files=None):
+    """Mask an s6/s10 reply as prose, except a CORRECTED line's head and JSON value: the value is decoded, its
+    strings masked by the rules of the file of the finding its `ID:` block names (strictest rules when that file
+    is unknown; a structural field's for token shapes only) and re-encoded."""
     from redact import mask_credentials, mask_record
-    out, run, hit = [], "", 0
+    out, run, hit, fid = [], "", 0, None
     for line in raw.splitlines(keepends=True):
+        m = ID_LINE.match(line)
+        fid = m.group(1) if m else fid
         parts = _correction(line)
         if parts is None:
             run += line
             continue
         head, prose, field, value, vtext = parts
-        (masked, n), (prose, m) = mask_credentials(run, prose=True), mask_credentials(prose, prose=True)
-        value, k = mask_record({field.split(".")[0]: value})
+        (masked, n), (prose, m) = mask_credentials(run, kind="prose"), mask_credentials(prose, kind="prose")
+        path = (files or {}).get(fid)
+        value, k = mask_record({field.split(".")[0]: value}, path, None if path else "strict")
         if k:
             body = vtext.rstrip("\r\n")
             vtext = json.dumps(next(iter(value.values())), ensure_ascii=False) + vtext[len(body):]
         out += [masked, head, prose, " -> ", vtext]
         hit, run = hit + n + m + k, ""
-    masked, n = mask_credentials(run, prose=True)
+    masked, n = mask_credentials(run, kind="prose")
     return "".join(out) + masked, hit + n
 
 
@@ -114,18 +139,18 @@ def _mask_json_text(raw):
             text = json.loads(m.group(0))
         except (ValueError, RecursionError):
             return m.group(0)
-        masked, n = mask_credentials(text, prose=True)
+        masked, n = mask_credentials(text, kind="prose")
         hit[0] += n
         return json.dumps(masked, ensure_ascii=False) if n else m.group(0)
-    masked, n = mask_credentials(JSON_STRING.sub(one, raw), prose=True)
+    masked, n = mask_credentials(JSON_STRING.sub(one, raw), kind="prose")
     return masked, hit[0] + n
 
 
-def parse(agent_type, raw):
+def parse(agent_type, raw, files=None):
     from redact import mask_credentials, mask_record
     injection, hit = [], 0
     for m in INJECTION.findall(raw):
-        masked, n = mask_credentials(m, prose=True)
+        masked, n = mask_credentials(m, kind="prose")
         injection.append(masked)
         hit += n
     result, status = None, "unparsed"
@@ -148,7 +173,7 @@ def parse(agent_type, raw):
         # JSON escapes can hide a credential from the line masker, so a parsed reply keeps only its masked result
         text = "".join("INJECTION: %s\n" % i for i in injection) + json.dumps(result, indent=2)
     else:
-        text, n = _mask_json_text(raw) if agent_type in JSON_AGENTS else _mask_reply(raw)
+        text, n = _mask_json_text(raw) if agent_type in JSON_AGENTS else _mask_reply(raw, files)
         hit += n
     return {"status": status, "injection": injection, "result": result, "text": text, "masked": hit > 0}
 
@@ -178,14 +203,14 @@ def record(work_dir, event, info):
     rec["type"] = info["agent_type"]
     if info["description"]:
         from redact import mask_credentials
-        rec["description"], n = mask_credentials(info["description"], prose=True)
+        rec["description"], n = mask_credentials(info["description"], kind="prose")
         rec["masked"] = rec.get("masked", False) or n > 0
     rec.setdefault("description", "")
     rec.setdefault("masked", False)
     if info["transcript_path"]:
         rec["transcript_path"] = info["transcript_path"]
     if info["text"] and (event == "PreToolUse" or not rec["text"]):
-        new = parse(info["agent_type"], info["text"])
+        new = parse(info["agent_type"], info["text"], _bundle_files(work_dir))
         new["masked"] = new["masked"] or rec["masked"]
         rec.update(new)
     tmp = path + ".tmp"

@@ -9,10 +9,10 @@ the file." A snippet that splices together two lines that are not actually
 adjacent in the source (e.g. a function's signature spliced onto its last
 statement, skipping the body in between) describes code that does not
 exist, and must fail here even though every individual line it quotes is
-real. A `[REDACTED]` in a snippet line stands for the whole contents of one
-quoted literal (a credential value; a line may hold several) or for one
-whitespace-free token, the two forms redact.py masks with; redact.literal_spans
-and redact.token_ok define both, for the masker and for this check.
+real. Each snippet line must equal its source line as redact.py masks the
+whole file (the file's type picks the rules): `[REDACTED]` stands only where
+the masker puts it, and a line the masker would change fails when quoted raw,
+so an unredacted credential never passes.
 
 Usage: python check_snippets_match_source.py <findings.json> <target-repo-root> [--windows [N]]
        python check_snippets_match_source.py <findings.json> <target-repo-root> --write-bundles <dir>
@@ -37,21 +37,20 @@ A finding with a `commit` is read from that commit (git cat-file blob), not the 
 
 Standard library only.
 """
+import functools
 import json
 import os
-import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from file_hash import git_blob  # noqa: E402
-from redact import MARK, literal_spans, token_ok  # noqa: E402
+from redact import mask_lines  # noqa: E402
 
 DEFAULT_RADIUS = 30
 GROUP_MAX = 5
 USAGE = ("usage: check_snippets_match_source.py <findings.json> <target-repo-root> "
          "[--windows [N] | --write-bundles <dir> [--skip-ids <file> --restored <s5.json>]]")
 MAX_LINE = 500
-REDACTED = MARK  # stands for a credential value in a snippet line
 CONTROLS = {code: 0xFFFD for code in range(32) if code != 9}  # C0 controls other than tab
 
 
@@ -106,64 +105,28 @@ def _normalised_lines(text):
     return kept
 
 
-def _line_matches(source_line, snippet_line):
-    """True if a (normalised) snippet line matches a (normalised) source
-    line: either they're identical, or the source line is the snippet
-    line plus a trailing inline `# ...` comment. Tool-suppression pragmas
-    (`# nosec`, `# nosemgrep`, and similar) are routinely left out when a
-    finding quotes "the vulnerable lines" -- that omission is not a
-    fabrication. The exact match is always tried first; the
-    comment-tolerant form only ever narrows a SOURCE line by stripping a
-    trailing comment, never rewrites a snippet line, so it cannot paper
-    over missing or extra code -- only a trailing comment. Each REDACTED
-    marker in the snippet line stands for the non-empty contents of one
-    quoted literal of the source line, or for one token redact.token_ok allows."""
-    if _same_line(source_line, snippet_line):
-        return True
-    comment_at = source_line.find(" #")
-    if comment_at > 0:
-        return _same_line(source_line[:comment_at].rstrip(), snippet_line)
-    return False
-
-
-def _same_line(source_line, snippet_line):
-    """True if the lines are equal, or the snippet is the source with some literals' contents or tokens marked."""
-    pieces = snippet_line.split(REDACTED)
-    if len(pieces) == 1:
-        return source_line == snippet_line
-    if (len(pieces[0]) + len(pieces[-1]) > len(source_line) or not source_line.startswith(pieces[0])
-            or not source_line.endswith(pieces[-1])):
+def _line_matches(masked_line, snippet_line):
+    """True if a (normalised) snippet line equals the (normalised) source line as redact.py masks it, or that
+    line less a trailing inline `# ...` comment: tool-suppression pragmas (`# nosec`, `# nosemgrep`) are
+    routinely left out when a finding quotes "the vulnerable lines", and the comment-tolerant form only ever
+    narrows the source line, so it cannot paper over missing or extra code. A line the masker drops (a PEM
+    body) matches nothing."""
+    if masked_line is None:
         return False
-    spans = literal_spans(source_line)
-    contents = {sp[1]: sp[2] for sp in spans if sp[2] > sp[1]}
-    n, m, k = len(source_line), len(snippet_line), len(REDACTED)
-    # reach[j]: the source positions that snippet_line[:j] can stand for
-    reach = [set() for _ in range(m + 1)]
-    reach[0].add(0)
-    for j in range(m):
-        for i in reach[j]:
-            if snippet_line.startswith(REDACTED, j):
-                after = snippet_line[j + k] if j + k < m else None
-                if i in contents:
-                    reach[j + k].add(contents[i])
-                e = i + 1
-                while e <= n and not source_line[e - 1].isspace():
-                    if (source_line[e] == after if e < n else after is None) and token_ok(source_line, i, e, spans):
-                        reach[j + k].add(e)
-                    e += 1
-            if i < n and source_line[i] == snippet_line[j]:
-                reach[j + 1].add(i + 1)
-    return n in reach[m]
+    if snippet_line == masked_line:
+        return True
+    comment_at = masked_line.find(" #")
+    return comment_at > 0 and masked_line[:comment_at].rstrip() == snippet_line
 
 
 def _find_occurrences(source_kept, snippet_kept):
     """Return [(first_line_no, last_line_no), ...] for every place the
     ordered, non-blank, normalised snippet lines occur as a CONTIGUOUS run
-    within source_kept. Contiguity (after blank lines are dropped from
-    both sides) is what catches a snippet that splices together lines
-    that are not actually adjacent in the source: each individual line
-    may be real, but if other non-blank source lines fall between them,
-    no contiguous window matches and this returns no occurrence.
+    within source_kept, [(line_no, masked normalised text), ...]. Contiguity
+    (after blank lines are dropped from both sides) is what catches a snippet
+    that splices together lines that are not actually adjacent in the source:
+    each individual line may be real, but if other non-blank source lines fall
+    between them, no contiguous window matches and this returns no occurrence.
     """
     if not snippet_kept:
         return []
@@ -176,6 +139,18 @@ def _find_occurrences(source_kept, snippet_kept):
         if all(_line_matches(window[i], snippet_texts[i]) for i in range(n)):
             occurrences.append((source_kept[start][0], source_kept[start + n - 1][0]))
     return occurrences
+
+
+@functools.lru_cache(maxsize=16)
+def _masked_source(file_rel, source_text):
+    """(raw, masked) [(line_no, normalised text), ...] for every non-blank source line, masked as a whole file."""
+    lines = _split_lines(source_text)
+    raw, masked = [], []
+    for line_no, (line, mask) in enumerate(zip(lines, mask_lines(lines, file_rel)), start=1):
+        if line.strip():
+            raw.append((line_no, line.strip()))
+            masked.append((line_no, None if mask is None else mask.strip()))
+    return raw, masked
 
 
 def _check_ref(fid, field, ref, target_root, problems, commit=None):
@@ -231,7 +206,7 @@ def check_finding(finding, target_root, problems):
             return
         source_text = _read_source(file_abs)
     source_line_count = len(_split_lines(source_text))
-    source_kept = _normalised_lines(source_text)
+    raw_kept, source_kept = _masked_source(file_rel, source_text)
 
     snippet = finding.get("code_snippet")
     line_start = finding.get("line_start")
@@ -240,7 +215,10 @@ def check_finding(finding, target_root, problems):
         problems.append("%s: code_snippet: missing, empty, or not a string" % fid)
     else:
         occurrences = _find_occurrences(source_kept, _normalised_lines(snippet))
-        if not occurrences:
+        if not occurrences and _find_occurrences(raw_kept, _normalised_lines(snippet)):
+            problems.append("%s: code_snippet: holds an unredacted credential value -- quote the lines as "
+                            "redact.py masks them, or cite a line that names the value without it" % fid)
+        elif not occurrences:
             problems.append(
                 "%s: code_snippet: does not appear verbatim (whitespace/blank-line normalised) "
                 "anywhere in %s -- it may splice together lines that are not contiguous in the source"

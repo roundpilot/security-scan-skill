@@ -222,6 +222,26 @@ class CaptureTests(unittest.TestCase):
         self.assertEqual(got[3], lines[2])
         self.assertEqual(got[4], "CORRECTED: description: bad value -> token: [REDACTED]")
 
+    def test_corrections_masked_by_their_finding_file(self):
+        for sub, body in (("s10", {"findings": [{"id": "envid", "file": ".env"}, {"id": "pyid", "file": "app/v.py"}],
+                                   "precheck": [], "ranges": []}),
+                          ("s6", [{"id": "s6id", "file": "config/app.yml"}])):
+            os.makedirs(os.path.join(self.work, sub))
+            with open(os.path.join(self.work, sub, "group-1.json"), "w", encoding="utf-8") as f:
+                json.dump(body, f)
+        pw = "hunter2" + "hunter2"
+        text = ('ID: envid\nCORRECTED: code_snippet: quotes it -> "DB_PASSWORD=%s"\n'
+                'ID: pyid\nCORRECTED: code_snippet: reads it -> "password = form_password"\n'
+                'ID: other\nCORRECTED: code_snippet: unknown -> "password = form_password"\n'
+                'ID: s6id\nCORRECTED: code_snippet: quotes it -> "password: %s extra"\n') % (pw, pw)
+        self.run_hook(handback("security-scan:s10", text))
+        got = self.rec()["text"].splitlines()
+        self.assertEqual(got[1], 'CORRECTED: code_snippet: quotes it -> "DB_PASSWORD=[REDACTED]"')
+        self.assertEqual(got[3], 'CORRECTED: code_snippet: reads it -> "password = form_password"')  # code rules
+        self.assertEqual(got[5], 'CORRECTED: code_snippet: unknown -> "password = [REDACTED]"')  # strictest rules
+        self.assertEqual(got[7], 'CORRECTED: code_snippet: quotes it -> "password: [REDACTED] [REDACTED]"')
+        self.assertNotIn(pw, json.dumps(self.rec()))
+
     def test_hook_command_falls_back_to_python3(self):
         with open(os.path.join(os.path.dirname(HERE), "hooks", "hooks.json"), encoding="utf-8") as f:
             hooks = json.load(f)["hooks"]
