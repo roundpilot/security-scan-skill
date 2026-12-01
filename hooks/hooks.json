@@ -1,0 +1,19 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "^SubagentHandback$",
+        "hooks": [
+          {"type": "command", "command": "python -I \"${CLAUDE_PLUGIN_ROOT}/hooks/capture.py\""}
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {"type": "command", "command": "python -I \"${CLAUDE_PLUGIN_ROOT}/hooks/capture.py\""}
+        ]
+      }
+    ]
+  }
+}

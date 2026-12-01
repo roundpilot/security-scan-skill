@@ -1,0 +1,147 @@
+#!/usr/bin/env python3
+"""Test suite for hooks/capture.py."""
+import contextlib
+import io
+import json
+import os
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(os.path.dirname(HERE), "hooks"))
+
+import capture as mod  # noqa: E402
+
+FIX = os.path.join(HERE, "fixtures", "hook-payloads")
+SID = "sess-1"
+AID = "a8de1c9bfbd587251"
+S4_JSON = ('```json\n{"candidates": [{"title": "t", "evidence": "%s"}], "positive_controls": [], '
+           '"files_examined": 1, "held_back": ""}\n```')
+LIVE = "sk_live_" + "abcdef1234567890"
+
+
+def sample(name, **kw):
+    with open(os.path.join(FIX, name), encoding="utf-8") as f:
+        p = json.load(f)
+    p.update(kw)
+    return p
+
+
+def handback(agent_type, text, **kw):
+    kw.setdefault("session_id", SID)
+    p = sample("pretooluse-subagenthandback.json", agent_type=agent_type, **kw)
+    p["tool_input"] = {"message": text}
+    return p
+
+
+class CaptureTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.work = os.path.join(self.tmp.name, "work")
+        os.makedirs(self.work)
+        self.marker = os.path.join(self.tmp.name, "active-run.json")
+        orig = mod.marker_path
+        mod.marker_path = lambda: self.marker
+        self.addCleanup(setattr, mod, "marker_path", orig)
+        with open(self.marker, "w", encoding="utf-8") as f:
+            json.dump({"work_dir": self.work, "session_id": SID}, f)
+
+    def run_hook(self, payload):
+        raw = payload if isinstance(payload, str) else json.dumps(payload)
+        out = io.StringIO()
+        old = sys.stdin
+        sys.stdin = io.StringIO(raw)
+        try:
+            with contextlib.redirect_stdout(out):
+                code = mod.main()
+        finally:
+            sys.stdin = old
+        self.assertEqual(out.getvalue(), "")
+        self.assertEqual(code, 0)
+
+    def path(self):
+        return os.path.join(self.work, "agents", AID + ".json")
+
+    def rec(self):
+        with open(self.path(), encoding="utf-8") as f:
+            return json.load(f)
+
+    def test_ignores_other_agents(self):
+        self.run_hook(handback("spike:probe", "hello"))
+        self.assertFalse(os.path.exists(os.path.join(self.work, "agents")))
+        self.assertIsNone(mod.extract(handback("spike:probe", "hello")))
+
+    def test_noop_without_marker(self):
+        os.remove(self.marker)
+        self.run_hook(handback("security-scan:s4", S4_JSON % "x"))
+        self.assertFalse(os.path.exists(os.path.join(self.work, "agents")))
+
+    def test_other_session_ignored(self):
+        self.run_hook(handback("security-scan:s4", S4_JSON % "x", session_id="other"))
+        self.assertFalse(os.path.exists(os.path.join(self.work, "agents")))
+
+    def test_s4_json_captured(self):
+        self.run_hook(handback("security-scan:s4", S4_JSON % "x"))
+        r = self.rec()
+        self.assertEqual(r["status"], "ok")
+        self.assertEqual(len(r["result"]["candidates"]), 1)
+        self.assertEqual(r["type"], "security-scan:s4")
+
+    def test_unparsed_reply(self):
+        self.run_hook(handback("security-scan:s4", "just prose"))
+        r = self.rec()
+        self.assertEqual(r["status"], "unparsed")
+        self.assertIsNone(r["result"])
+        self.assertEqual(r["text"], "just prose")
+
+    def test_input_not_read(self):
+        self.run_hook(handback("security-scan:s6", "INPUT NOT READ: /tmp/x.json"))
+        self.assertEqual(self.rec()["status"], "input-not-read")
+
+    def test_injection_lines_kept(self):
+        self.run_hook(handback("security-scan:s4", "INJECTION: a/b.py:12\n" + S4_JSON % "x"))
+        self.assertEqual(self.rec()["injection"], ["a/b.py:12"])
+
+    def test_credential_masked(self):
+        self.run_hook(handback("security-scan:s4", S4_JSON % ('API_KEY = \\"%s\\"' % LIVE)))
+        cand = self.rec()["result"]["candidates"][0]
+        self.assertIn("[REDACTED]", cand["evidence"])
+        self.assertTrue(cand["masked"])
+        with open(self.path(), encoding="utf-8") as f:
+            self.assertNotIn(LIVE, f.read())
+
+    def test_s6_verdict_ok(self):
+        self.run_hook(handback("security-scan:s6", "VERDICT: confirmed\nCVSS: 7.5"))
+        r = self.rec()
+        self.assertEqual((r["status"], r["result"]), ("ok", None))
+        self.assertIn("VERDICT:", r["text"])
+
+    def test_stop_records_transcript_and_fallback(self):
+        stop = sample("subagentstop.json", agent_type="security-scan:s10", session_id=SID)
+        self.run_hook(stop)
+        self.assertTrue(self.rec()["transcript_path"].endswith(".jsonl"))
+        self.assertEqual(self.rec()["description"], "Read BENCHMARK.md first line")
+        stop["last_assistant_message"] = "VERIFIED"
+        self.run_hook(stop)
+        self.assertEqual(self.rec()["status"], "ok")
+        self.run_hook(handback("security-scan:s10", "REJECTED: no"))
+        stop["last_assistant_message"] = "VERIFIED"
+        self.run_hook(stop)
+        self.assertEqual(self.rec()["text"], "REJECTED: no")
+
+    def test_never_rewrites_report(self):
+        for p in (handback("security-scan:s4", "x"), sample("subagentstop.json"),
+                  sample("posttooluse-agent-async.json"), sample("posttooluse-read-in-subagent.json")):
+            self.run_hook(p)
+
+    def test_never_raises(self):
+        self.run_hook("not json {{{")
+        self.run_hook("[]")
+        self.run_hook(handback("security-scan:s4", "x", agent_id="../evil"))
+        self.assertTrue(os.path.exists(os.path.join(self.work, "hook-errors.log")))
+
+
+if __name__ == "__main__":
+    unittest.main()
