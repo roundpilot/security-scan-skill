@@ -1,0 +1,47 @@
+{
+  "agent_id": "a8de1c9bfbd587251",
+  "agent_transcript_path": "C:\\Users\\USER\\.claude\\projects\\C--Projects-AI-bench-session\\36fe7cc4-9e47-4118-9ca6-57de3b8f13a2\\subagents\\agent-a8de1c9bfbd587251.jsonl",
+  "agent_type": "spike:probe",
+  "background_tasks": [
+    {
+      "agent_type": "spike:probe",
+      "description": "Read BENCHMARK.md first line",
+      "id": "a8de1c9bfbd587251",
+      "status": "running",
+      "type": "subagent"
+    },
+    {
+      "agent_type": "spike:probe",
+      "description": "Read BENCHMARK.md first line",
+      "id": "ad32433d6d4dad0aa",
+      "status": "running",
+      "type": "subagent"
+    },
+    {
+      "agent_type": "spike:probe",
+      "description": "Read BENCHMARK.md first line",
+      "id": "a5d2ed87d880a7036",
+      "status": "running",
+      "type": "subagent"
+    },
+    {
+      "agent_type": "spike:probe",
+      "description": "Read BENCHMARK.md first line",
+      "id": "ad596305ffe5ed501",
+      "status": "running",
+      "type": "subagent"
+    }
+  ],
+  "cwd": "C:\\Projects\\AI\\bench\\session",
+  "effort": {
+    "level": "high"
+  },
+  "hook_event_name": "SubagentStop",
+  "permission_mode": "auto",
+  "prompt_id": "343268fb-858c-4a4d-9bde-7617a2274fe4",
+  "scratchpad_dir": "C:\\Users\\USER\\AppData\\Local\\Temp\\claude\\05eeb978885be293\\36fe7cc4-9e47-4118-9ca6-57de3b8f13a2\\scratchpad",
+  "session_crons": [],
+  "session_id": "36fe7cc4-9e47-4118-9ca6-57de3b8f13a2",
+  "stop_hook_active": false,
+  "transcript_path": "C:\\Users\\USER\\.claude\\projects\\C--Projects-AI-bench-session\\36fe7cc4-9e47-4118-9ca6-57de3b8f13a2.jsonl"
+}

@@ -1,0 +1,31 @@
+{
+  "cwd": "C:\\Projects\\AI\\bench\\session",
+  "duration_ms": 24,
+  "effort": {
+    "level": "high"
+  },
+  "hook_event_name": "PostToolUse",
+  "permission_mode": "auto",
+  "prompt_id": "343268fb-858c-4a4d-9bde-7617a2274fe4",
+  "scratchpad_dir": "C:\\Users\\USER\\AppData\\Local\\Temp\\claude\\05eeb978885be293\\36fe7cc4-9e47-4118-9ca6-57de3b8f13a2\\scratchpad",
+  "session_id": "36fe7cc4-9e47-4118-9ca6-57de3b8f13a2",
+  "tool_input": {
+    "description": "Read BENCHMARK.md first line",
+    "prompt": "<prompt>",
+    "subagent_type": "spike:probe"
+  },
+  "tool_name": "Agent",
+  "tool_response": {
+    "agentId": "a8de1c9bfbd587251",
+    "canContinueAgent": true,
+    "canReadOutputFile": true,
+    "description": "Read BENCHMARK.md first line",
+    "isAsync": true,
+    "outputFile": "C:\\Users\\USER\\AppData\\Local\\Temp\\claude\\91cd892ca9d010e7\\36fe7cc4-9e47-4118-9ca6-57de3b8f13a2\\tasks\\a8de1c9bfbd587251.output",
+    "prompt": "<prompt>",
+    "resolvedModel": "claude-mythos-5-2",
+    "status": "async_launched"
+  },
+  "tool_use_id": "toolu_01TJcecwvUxrtcYCR24XA7V3",
+  "transcript_path": "C:\\Users\\USER\\.claude\\projects\\C--Projects-AI-bench-session\\36fe7cc4-9e47-4118-9ca6-57de3b8f13a2.jsonl"
+}

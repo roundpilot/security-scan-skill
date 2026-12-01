@@ -1,0 +1,19 @@
+{
+  "agent_id": "a8de1c9bfbd587251",
+  "agent_type": "spike:probe",
+  "cwd": "C:\\Projects\\AI\\bench\\session",
+  "effort": {
+    "level": "high"
+  },
+  "hook_event_name": "PreToolUse",
+  "permission_mode": "auto",
+  "prompt_id": "343268fb-858c-4a4d-9bde-7617a2274fe4",
+  "scratchpad_dir": "C:\\Users\\USER\\AppData\\Local\\Temp\\claude\\05eeb978885be293\\36fe7cc4-9e47-4118-9ca6-57de3b8f13a2\\scratchpad",
+  "session_id": "36fe7cc4-9e47-4118-9ca6-57de3b8f13a2",
+  "tool_input": {
+    "message": "<report text>"
+  },
+  "tool_name": "SubagentHandback",
+  "tool_use_id": "toolu_01VsTBJXLoHjrUQUaqsntUsK",
+  "transcript_path": "C:\\Users\\USER\\.claude\\projects\\C--Projects-AI-bench-session\\36fe7cc4-9e47-4118-9ca6-57de3b8f13a2.jsonl"
+}

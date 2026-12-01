@@ -1,0 +1,31 @@
+{
+  "agent_id": "a8de1c9bfbd587251",
+  "agent_type": "spike:probe",
+  "cwd": "C:\\Projects\\AI\\bench\\session",
+  "duration_ms": 13,
+  "effort": {
+    "level": "high"
+  },
+  "hook_event_name": "PostToolUse",
+  "permission_mode": "auto",
+  "prompt_id": "343268fb-858c-4a4d-9bde-7617a2274fe4",
+  "scratchpad_dir": "C:\\Users\\USER\\AppData\\Local\\Temp\\claude\\05eeb978885be293\\36fe7cc4-9e47-4118-9ca6-57de3b8f13a2\\scratchpad",
+  "session_id": "36fe7cc4-9e47-4118-9ca6-57de3b8f13a2",
+  "tool_input": {
+    "file_path": "C:\\Projects\\AI\\bench\\BENCHMARK.md",
+    "limit": 1
+  },
+  "tool_name": "Read",
+  "tool_response": {
+    "file": {
+      "content": "<file text>",
+      "filePath": "C:\\Projects\\AI\\bench\\BENCHMARK.md",
+      "numLines": 1,
+      "startLine": 1,
+      "totalLines": 48
+    },
+    "type": "text"
+  },
+  "tool_use_id": "toolu_017Xqu3x4HkfyCAn5EgC1W3T",
+  "transcript_path": "C:\\Users\\USER\\.claude\\projects\\C--Projects-AI-bench-session\\36fe7cc4-9e47-4118-9ca6-57de3b8f13a2.jsonl"
+}
