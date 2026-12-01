@@ -45,6 +45,21 @@ class RedactTests(unittest.TestCase):
         self.assertEqual(mod.mask_credentials(masked), (masked, 0))
         self.assertFalse(mod.looks_unredacted(masked))
 
+    def test_truncated_pem_masked(self):
+        body1, body2 = "MIIEowIBAAKCAQEA" + "x" * 20, "Zm9vYmFyYmF6" + "y" * 10
+        pem = "-----BEGIN RSA PRIVATE KEY-----\n%s\n%s\n" % (body1, body2)
+        masked, n = mod.mask_credentials(pem)
+        self.assertEqual((masked, n), ("-----BEGIN RSA PRIVATE KEY-----\n", 1))
+        self.assertTrue(mod.looks_unredacted(pem))
+        self.assertFalse(mod.looks_unredacted(masked))
+
+    def test_complete_then_truncated_pem(self):
+        b = "MIIEowIBAAKCAQEA" + "z" * 20
+        head = "-----BEGIN PRIVATE KEY-----\n"
+        pem = head + b + "\n-----END PRIVATE KEY-----\nmid\n" + head + b + "\n"
+        masked, n = mod.mask_credentials(pem)
+        self.assertEqual((masked, n), (head + "mid\n" + head, 2))
+
     def test_idempotent_and_looks_unredacted(self):
         masked, _ = mod.mask_credentials('password = "hunter22"')
         self.assertEqual(mod.mask_credentials(masked), (masked, 0))

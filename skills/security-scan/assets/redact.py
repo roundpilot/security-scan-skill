@@ -16,7 +16,8 @@ _SHAPE = re.compile(
     r"gh[pousr]_[A-Za-z0-9]{20,}|sk_(?:live|test)_[A-Za-z0-9]{8,}|AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9-]{10,}"
     r"|eyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]*|[a-z][a-z0-9+.-]*://[^\s/:@\"']+:[^\s/@\"']+@")
 _PEM_BEGIN = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")
-_PEM_END = re.compile(r"-----END [A-Z ]*PRIVATE KEY-----")
+_PEM_BODY = re.compile(r"[A-Za-z0-9+/=]+")
+_PEM_END =re.compile(r"-----END [A-Z ]*PRIVATE KEY-----")
 _ASSIGN_END = re.compile(r"[:=]\s*$")
 
 
@@ -77,11 +78,14 @@ def mask_credentials(text: str) -> tuple[str, int]:
         i += 1
         if _PEM_BEGIN.search(line):
             out.append(line)
-            end = next((j for j in range(i, len(lines)) if _PEM_END.search(lines[j])), None)
-            # a block with no END line is already just its opening line
-            if end is not None and not _PEM_END.search(line):
+            j = i
+            while j < len(lines) and _PEM_BODY.fullmatch(lines[j].strip()):
+                j += 1
+            has_end = j < len(lines) and bool(_PEM_END.search(lines[j]))
+            # body lines (or an END line) after the opening line make a block; a bare citation stays as is
+            if j > i and (has_end or len(lines[i].strip()) >= 16) or (has_end and j == i):
                 count += 1
-                i = end + 1
+                i = j + 1 if has_end else j
             continue
         body = line.rstrip("\r\n")
         eol = line[len(body):]
