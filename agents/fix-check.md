@@ -51,7 +51,8 @@ path, or, for a sink that is gone, says where you searched for it.
 
 **A finding with a `commit`** is a secret found only in git history. You cannot run git: the
 bundle's `history_reachable` is your only evidence about history. Answer `fixed` only when it is
-`false`; otherwise answer `inconclusive`, since rotating a key happens outside the repo.
+`false`; otherwise answer `inconclusive`, since rotating a key happens outside the repo. Its
+citation stays as the bundle has it.
 
 **Records.** For `still-present`, `gap` and `inconclusive`, `record` is the bundle's record
 refreshed against the current code: `file`, `line_start`, `line_end`, `source_ref`, `sink_ref`,

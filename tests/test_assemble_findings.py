@@ -411,6 +411,23 @@ class FixCheck(Base):
         self.reply("")  # s6 never decided: nothing is claimed fixed
         self.assertEqual(self.assemble(s6_failed=[A, B])["run"]["fixed"], [])
 
+    def test_carried_inconclusive_and_moved_gap(self):
+        kept = restored(self.target, "CWE-89", "run", 2,
+                        fix_check={"verdict": "inconclusive", "overridden": False, "reason": "depends on env"})
+        old = restored(self.target, "CWE-79", "third", 10, fix_check={"verdict": "gap", "overridden": False,
+                                                                     "reason": "r", "run": 1})
+        moved = survivor("CWE-78", "other", 6, moved_from=C,
+                         fix_check={"verdict": "gap", "overridden": False, "reason": "via helper"})
+        self.s5([moved], restored=[kept, old], fixchecked=[], fixed=[], overridden=[], dropped=[],
+                moved={B: C}, failed_fixcheck=[])
+        self.reply(block(B))
+        doc = self.assemble()
+        f = byid(doc)
+        self.assertEqual((f[A]["fix_check"]["run"], f[old["id"]]["fix_check"]["run"], f[B]["moved_from"]), (2, 1, C))
+        self.assertEqual((doc["run"]["fixed"], errors(doc)), ([], []))
+        self.reply(block(B, "FALSE_POSITIVE"))
+        self.assertEqual(self.assemble()["run"]["fixed"], [C])
+
     def test_failed_fixcheck_noted(self):
         self.s5([survivor("CWE-89", "run", 2)], fixchecked=[], fixed=[], overridden=[], dropped=[],
                 failed_fixcheck=["f1"])

@@ -15,7 +15,8 @@ counting for it (<work_dir>/s6-superseded.json) and no output is written. A surv
 note instead. Records s5 restored whole go into findings[] as they are. Fix-check results: s5's
 `fixchecked` records enter findings[] (verified_by ["fix-check"]) for s10, its `fixed` ids go to
 run.fixed, and a survivor carrying fix_check that s6 confirms keeps it (overridden when s5 listed it
-in `overridden`) while an s6 rejection puts its id in run.fixed.
+in `overridden`) while an s6 rejection puts its prior id (s5's `moved` maps a moved one back) in
+run.fixed. A restored record whose fix_check has no `run` was carried by this run's fix-check.
 
 s7.json is [{"survivor": id, "collapsed": [id, ...]}], applied per references/reporting.md (s7);
 s8.json lists the chains, each with ordered `steps` (finding ids), or is
@@ -142,9 +143,9 @@ def assemble(work_dir, run, merges, chains, positive_controls, coverage, s6_fail
     for s in survivors:
         v = verdicts[s["id"]]
         fc = s.get("fix_check")
-        # s6 rejecting a gap's path or an s4 re-find leaves the id fixed
+        # s6 rejecting a gap's path or an s4 re-find leaves the prior id fixed
         if fc and v is not None and (v["verdict"] == "FALSE_POSITIVE" or v["confidence"] < MIN_CONFIDENCE):
-            fixed.append(s["id"])
+            fixed.append(s5.get("moved", {}).get(s["id"], s["id"]))
         if v is None:
             rejected.append(_rejection(s, "LOW_CONFIDENCE", S6_FAILED, None))
             gave_up.append(s["id"])
@@ -171,6 +172,9 @@ def assemble(work_dir, run, merges, chains, positive_controls, coverage, s6_fail
     findings += [dict(r, fix_check=dict(r["fix_check"], run=run["n"]),
                       verification={"verdict": "TRUE_POSITIVE", "verified_by": ["fix-check"], "corrections": []})
                  for r in fixchecked]
+    for r in restored:  # an unchanged inconclusive finding carried with this run's fix-check
+        if isinstance(r.get("fix_check"), dict) and "run" not in r["fix_check"]:
+            r["fix_check"] = dict(r["fix_check"], run=run["n"])
     verified = len(findings) + len(restored)
     findings += restored
 

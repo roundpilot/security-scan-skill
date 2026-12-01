@@ -26,6 +26,8 @@ VERDICTS = ("fixed", "still-present", "gap", "inconclusive")
 BOOK = {"id", "status", "first_seen_run", "fix_check", "moved_from"}
 # what a fix-check may refresh: never the cwe its id derives from, nor a history secret's pin
 REFRESH = (KEEP - BOOK - {"cwe", "commit", "secret_hash8"}) | {"also_seen_at"}
+# a history-only secret's citation stays the bundle's: the agent cannot open its commit
+FROZEN = {"file", "line_start", "line_end", "code_snippet"}
 
 
 def _load(path):
@@ -67,7 +69,8 @@ def _rej(c, code, reason):
 
 
 def _score(c):
-    s = (c.get("confidence") or {}).get("score")
+    conf = c.get("confidence")
+    s = conf.get("score") if isinstance(conf, dict) else None
     ok = isinstance(s, (int, float)) and not isinstance(s, bool) and s == s
     return s if ok else -1.0
 
@@ -141,13 +144,28 @@ def _base_id(c):
                       txt(c.get("sink_symbol")))
 
 
-def assign_ids(kept):
-    """Set id on each record in place; shared ids ordered by sink_ref line, ties by input order."""
-    seen = {}
+def _nth(base, n):
+    return base if n == 1 else "%s-%d" % (base, n)
+
+
+def assign_ids(kept, pinned=None):
+    """Set id on each record in place; shared ids ordered by sink_ref line, ties by input order.
+
+    pinned maps a fix-check's id to its (base id, sink_ref): only the record matching both takes it."""
+    free = dict(pinned or {})
+    taken, seen = set(free), {}
     for c in sorted(kept, key=lambda c: _line(c.get("sink_ref"))):
         base = _base_id(c)
-        seen[base] = seen.get(base, 0) + 1
-        c["id"] = base if seen[base] == 1 else "%s-%d" % (base, seen[base])
+        fid = next((i for i, key in free.items() if key == (base, c.get("sink_ref"))), None)
+        if fid is None:
+            n = seen.get(base, 0) + 1
+            while _nth(base, n) in taken:
+                n += 1
+            seen[base], fid = n, _nth(base, n)
+        else:
+            del free[fid]
+        taken.add(fid)
+        c["id"] = fid
     return kept
 
 
@@ -294,7 +312,15 @@ def contested_ids(prior_docs, target_root):
         if k is None or any(s and s != sides[k] for s in sides[k + 1:]) \
                 or changed_findings({"findings": [recs[k]]}, target_root):
             out.add(i)
-    return out
+    # an id a fix-check found fixed stays settled until a later run reports it again
+    fixed_in = {}
+    for j, d in enumerate(prior_docs):
+        listed = d["run"].get("fixed") if isinstance(d.get("run"), dict) else None
+        for i in listed if isinstance(listed, list) else []:
+            if isinstance(i, str):
+                fixed_in[i] = j
+    return {i for i in out if i not in fixed_in
+            or any(i in conf[j] or i in rej[j] for j in range(fixed_in[i] + 1, len(prior_docs)))}
 
 
 def _restore(rec):
@@ -307,8 +333,8 @@ def _pin_key(r):
     return k if all(isinstance(v, str) for v in k) else None
 
 
-def carry_forward(kept, prior_docs, target_root, mode):
-    """cross-run.md s5: CWE pinning, the DUPLICATE_OF swap, ids, then each known-confirmed case."""
+def carry_forward(kept, prior_docs, target_root, mode, pinned=None):
+    """cross-run.md s5: CWE pinning, the DUPLICATE_OF swap, ids (pinned per assign_ids), then each known-confirmed case."""
     prior_docs = [] if mode == "fresh" else list(prior_docs)
     conf = [_confirmed(d) for d in prior_docs]
     last = conf[-1] if conf else {}
@@ -322,7 +348,7 @@ def carry_forward(kept, prior_docs, target_root, mode):
     kept, rejected = drop_duplicates(kept, prefer)
     kept, rej = collapse_same_sink(kept, prefer)
     rejected += rej
-    assign_ids(kept)
+    assign_ids(kept, pinned)
     contested = contested_ids(prior_docs, target_root)
     changed = _compare(prior_docs[-1], target_root) if prior_docs else None
     to_s6, restored = [], []
@@ -397,11 +423,12 @@ def _check(item, sent, files):
             verdict not in ("fixed", "inconclusive")
             or verdict == "fixed" and prior.get("history_reachable") is not False):
         return None
+    prior = {k: v for k, v in prior.items() if k != "history_reachable"}
     if verdict != "fixed":
         if not isinstance(rec, dict):
             return None
-        rec = dict({k: v for k, v in prior.items() if k != "history_reachable"},
-                   **{k: v for k, v in rec.items() if k in REFRESH})
+        fields = REFRESH - FROZEN if prior.get("commit") else REFRESH
+        rec = dict(prior, **{k: v for k, v in rec.items() if k in fields})
         if _malformed(rec) or not isinstance(rec.get("also_seen_at", []), list):
             return None
         info = files.get(rec["file"])
@@ -410,11 +437,11 @@ def _check(item, sent, files):
             return None
     else:
         rec = None
-    return mask_record({"id": fid, "verdict": verdict, "reason": item["reason"], "record": rec})[0]
+    return mask_record({"id": fid, "verdict": verdict, "reason": item["reason"], "record": rec, "prior": prior})[0]
 
 
 def load_checks(work_dir, files):
-    """(fix-check results, each record completed from its bundle's; fix-check agents that failed or broke the brief)."""
+    """(fix-check results, each record completed from its bundle's `prior`; fix-check agents that failed or broke the brief)."""
     sent, groups = {}, []
     fdir = os.path.join(work_dir, "fixcheck")
     for name in sorted(os.listdir(fdir)) if os.path.isdir(fdir) else []:
@@ -444,35 +471,49 @@ def load_checks(work_dir, files):
 
 
 def _new_id(ch):
-    """The id a check's record holds: the check's own, or the base id of a sink that moved."""
-    base = _base_id(ch["record"]) if ch["record"] is not None else None
+    """The base id a check's record derives when its sink moved (file or function), else the check's own id."""
+    rec = None if ch.get("unchanged") else ch["record"]
+    base = _base_id(rec) if rec is not None else None
     return ch["id"] if base in (None, ch["id"].split("-")[0]) else base
 
 
 def _claims(checks):
-    """({id: record} the fix-checks keep open, {id: check} they close); a gap at another sink closes its id."""
+    """({id: (check, record)} the fix-checks keep open, {id: check} they found fixed).
+
+    A moved record takes its new id, or the next free suffix of it, and links back with moved_from; an
+    inconclusive one whose cited files are unchanged (`unchanged`) carries forward as it was."""
+    taken = {ch["id"] for ch in checks}
     held, closed = {}, {}
-    for ch in sorted(checks, key=lambda ch: _new_id(ch) != ch["id"]):  # an unmoved record keeps its id
-        nid = _new_id(ch)
-        if ch["verdict"] == "fixed" or ch["verdict"] == "gap" and nid != ch["id"]:
+    for ch in sorted(checks, key=lambda ch: _new_id(ch) != ch["id"]):  # unmoved records keep their ids first
+        if ch["verdict"] == "fixed":
             closed[ch["id"]] = ch
-        elif nid not in held:
-            rec = dict(ch["record"], id=nid, status="carried",
-                       fix_check={"verdict": ch["verdict"], "overridden": False, "reason": ch["reason"]})
+            continue
+        base, n = _new_id(ch), 1
+        while base != ch["id"] and _nth(base, n) in taken:
+            n += 1
+        nid = _nth(base, n)
+        taken.add(nid)
+        if ch.get("unchanged"):
+            rec = _restore(ch["prior"])
+            ver = rec["verification"]
+            rec["verification"] = dict(ver, verified_by=list(ver.get("verified_by") or []) + ["fix-check"])
+        else:
+            rec = dict(ch["record"], id=nid, status="carried")
             if nid != ch["id"]:
                 rec["moved_from"] = ch["id"]
-            held[nid] = rec
-    for i in held:
-        closed.pop(i, None)
+        rec["fix_check"] = {"verdict": ch["verdict"], "overridden": False, "reason": ch["reason"]}
+        held[nid] = (ch, rec)
     return held, closed
 
 
 def merge_fix_checks(kept, checks):
-    """Spec item 11's precedence: a fix-check result and an s4 record with the same id are one finding."""
+    """Spec item 11's precedence: a fix-check result and the s4 record paired with its id are one finding."""
     held, closed = _claims(checks)
-    out = {"to_s6": [], "to_s10": [], "fixed": [], "overridden": [], "dropped": []}
-    for rec in held.values():
-        out["to_s6" if rec["fix_check"]["verdict"] == "gap" else "to_s10"].append(rec)
+    out = {"to_s6": [], "to_s10": [], "carried": [], "fixed": [], "overridden": [], "dropped": [], "moved": {}}
+    for nid, (ch, rec) in held.items():
+        out["to_s6" if ch["verdict"] == "gap" else "carried" if ch.get("unchanged") else "to_s10"].append(rec)
+        if nid != ch["id"]:
+            out["moved"][nid] = ch["id"]
     for c in kept:
         c = {k: v for k, v in c.items() if k not in ("fix_check", "moved_from")}  # only a fix-check sets these
         if c["id"] in held:
@@ -495,25 +536,31 @@ def all_changed(prior_docs, target_root):
 
 def run(work_dir, target, prior_docs=(), mode="additive"):
     cands, failed = load_candidates(work_dir)
+    cands = [dict(c, seq=i) for i, c in enumerate(cands)]
     prep = _load(os.path.join(work_dir, "scan-prep.json"))
     files = {f["path"]: f for f in prep.get("files", [])}
     checks, fc_failed = load_checks(work_dir, files)
-    # a gap reaching another sink is a new candidate (spec item 11)
-    cands += [{k: v for k, v in ch["record"].items() if k in KEEP - BOOK}
-              for ch in checks if ch["verdict"] == "gap" and _new_id(ch) != ch["id"]]
-    cands = [dict(c, seq=i) for i, c in enumerate(cands)]
+    for ch in checks:  # spec item 11: inconclusive is refreshed for s10 only when its cited files changed
+        ch["unchanged"] = ch["verdict"] == "inconclusive" and not changed_findings({"findings": [ch["prior"]]}, target)
+    held, closed = _claims(checks)
+    # every fix-check id is reserved; only the s4 candidate at its base id and sink_ref takes it
+    pins = {i: (i.split("-")[0], rec.get("sink_ref")) for i, (_, rec) in held.items()}
+    pins.update((i, (i.split("-")[0], ch["prior"].get("sink_ref"))) for i, ch in closed.items())
     kept, rejected = apply_filters(cands, files)
     kept, rej = attach_secret_hash(kept, prep.get("history_leads", []))
     rejected += rej
-    survivors, restored, rej = carry_forward(kept, prior_docs, target, mode)
+    survivors, restored, rej = carry_forward(kept, prior_docs, target, mode, pins)
     rejected += rej
-    held, closed = _claims(checks)
-    claimed = set(held) | set(closed)
     # a restored re-find of a checked id is the fix-check's to decide
-    m = merge_fix_checks(survivors + [r for r in restored if r["id"] in claimed], checks)
-    survivors, fixchecked = m["to_s6"], m["to_s10"]
-    restored = [r for r in restored if r["id"] not in claimed]
-    rejected = finalize_rejected(sorted(rejected, key=lambda r: r["_c"]["seq"]), survivors + restored + fixchecked)
+    m = merge_fix_checks(survivors + [r for r in restored if r["id"] in pins], checks)
+    restored = [r for r in restored if r["id"] not in pins] + m["carried"]
+    # a fix-check record meets the s5 confidence floor like any candidate (s4 ones already have)
+    survivors, fixchecked = ([r for r in m[k] if _score(r) >= 0.5] for k in ("to_s6", "to_s10"))
+    low = [r for r in m["to_s6"] + m["to_s10"] if _score(r) < 0.5]
+    rejected = finalize_rejected(sorted(rejected, key=lambda r: r["_c"]["seq"]),
+                                 survivors + restored + fixchecked + low)
+    rejected += [dict({k: v for k, v in _rej(r, "LOW_CONFIDENCE", "confidence below 0.5 or malformed").items()
+                       if k != "_c"}, id=r["id"]) for r in low]
     for s in survivors:
         for k in set(s) - KEEP:
             del s[k]
@@ -523,7 +570,7 @@ def run(work_dir, target, prior_docs=(), mode="additive"):
         with open(os.path.join(sdir, "group-%d.json" % k), "w", encoding="utf-8") as fh:
             json.dump(g, fh, indent=2)
     out = {"survivors": survivors, "rejected": rejected, "restored": restored, "fixchecked": fixchecked,
-           "fixed": m["fixed"], "overridden": m["overridden"], "dropped": m["dropped"],
+           "fixed": m["fixed"], "overridden": m["overridden"], "dropped": m["dropped"], "moved": m["moved"],
            "groups": [[c["id"] for c in g] for g in groups], "failed_agents": failed, "failed_fixcheck": fc_failed}
     with open(os.path.join(work_dir, "s5.json"), "w", encoding="utf-8") as fh:
         json.dump(out, fh, indent=2)
