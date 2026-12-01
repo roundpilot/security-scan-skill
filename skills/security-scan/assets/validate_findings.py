@@ -168,6 +168,20 @@ def cross_checks(doc, errs):
             errs.append(("/findings/%d/id" % index, "%r does not recompute from (file, cwe, sink_symbol): expected %r"
                          % (fid, expected)))
 
+    for index, item in enumerate(findings):
+        if isinstance(item, dict) and "commit" in item and "secret_hash8" not in item:
+            errs.append(("/findings/%d" % index, "missing required property 'secret_hash8' (finding has commit)"))
+
+    # fields new in 1.2 are optional in the schema so 1.1 documents stay valid
+    if doc.get("schema_version") == "1.2":
+        run = doc.get("run")
+        if isinstance(run, dict) and "fixed" not in run:
+            errs.append(("/run", "missing required property 'fixed'"))
+        cov = doc.get("coverage")
+        for key in ("deep_dived_total", "attack_surface_total"):
+            if isinstance(cov, dict) and key not in cov:
+                errs.append(("/coverage", "missing required property %r" % key))
+
     coverage = doc.get("coverage")
     if isinstance(coverage, dict):
         planned = coverage.get("chunks_planned")

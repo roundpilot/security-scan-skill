@@ -7,6 +7,10 @@ Usage:
     file_hash.py <repo-root> <path> [<path>...]
         Print one line per path: <path> TAB <sha256>. Exit 2 if a path is missing or outside the root.
 
+    file_hash.py --commit <40-hex-commit> <repo-root> <path> [<path>...]
+        The same, hashing each path as it is in that commit (git show), for a file that may be gone at HEAD.
+        Exit 2 if the commit is not 40 lowercase hex or a path is not in it.
+
     file_hash.py --compare <prior-findings.json> <repo-root>
         Print the id of each prior finding whose cited files changed or lack hashes.
         Exit 2 on an unreadable or invalid prior document, or a missing repo root.
@@ -17,9 +21,11 @@ import hashlib
 import json
 import os
 import re
+import subprocess
 import sys
 
 _FINDING_ID = re.compile(r"[0-9a-f]{16}(-[0-9]+)?")
+_COMMIT = re.compile(r"[0-9a-f]{40}")
 
 
 def normalised_sha256(data: bytes) -> str:
@@ -40,10 +46,32 @@ def _real_under(repo_root: str, rel: str) -> str | None:
         return None
 
 
-def hash_files(repo_root: str, paths: list[str]) -> list[tuple[str, str]]:
-    """Return (path, sha256) per path in input order; the first missing or outside path raises."""
+def git_blob(repo_root: str, commit: str, rel: str) -> bytes:
+    """Return the bytes of rel (relative to repo_root) at commit; a bad commit, a missing path or a git failure raises OSError."""
+    # the 40-hex check keeps a value like --output=x out of the command
+    if not isinstance(commit, str) or not _COMMIT.fullmatch(commit):
+        raise FileNotFoundError("commit is not 40 lowercase hex: %r" % (commit,))
+    rel = rel.replace(chr(92), "/")
+    if os.path.isabs(rel) or os.path.splitdrive(rel)[0]:
+        raise FileNotFoundError("no such file at commit: %s" % rel)
+    try:
+        proc = subprocess.run(
+            ["git", "-C", repo_root, "-c", "core.fsmonitor=false", "--no-optional-locks", "show",
+             "%s:./%s" % (commit, rel)], capture_output=True)
+    except ValueError as exc:  # a NUL in an argument
+        raise FileNotFoundError("no such file at commit: %s" % rel) from exc
+    if proc.returncode != 0:
+        raise FileNotFoundError("no such file at commit %s: %s" % (commit[:8], rel))
+    return proc.stdout
+
+
+def hash_files(repo_root: str, paths: list[str], commit: str | None = None) -> list[tuple[str, str]]:
+    """Return (path, sha256) per path in input order, from commit's blobs if given; the first missing or outside path raises."""
     out = []
     for p in paths:
+        if commit is not None:
+            out.append((p, normalised_sha256(git_blob(repo_root, commit, p))))
+            continue
         full = _real_under(repo_root, p)
         if full is None or not os.path.isfile(full):
             raise FileNotFoundError("no such file: %s" % p)
@@ -58,11 +86,12 @@ def _unchanged(finding: dict, repo_root: str) -> bool:
     if not isinstance(cited, list) or not cited:
         return False
     hashed = set()
+    commit = finding.get("commit")
     for entry in cited:
         if not isinstance(entry, dict) or not isinstance(entry.get("path"), str):
             return False
         try:
-            _, now = hash_files(repo_root, [entry["path"]])[0]
+            _, now = hash_files(repo_root, [entry["path"]], commit)[0]
         except (OSError, ValueError):
             return False
         if now != entry.get("sha256"):
@@ -94,7 +123,7 @@ def _load_prior(path: str) -> dict:
 
 
 def _print_usage():
-    print("usage: file_hash.py <repo-root> <path> [<path>...]", file=sys.stderr)
+    print("usage: file_hash.py [--commit <sha>] <repo-root> <path> [<path>...]", file=sys.stderr)
     print("       file_hash.py --compare <prior-findings.json> <repo-root>", file=sys.stderr)
 
 
@@ -117,11 +146,17 @@ def main(argv):
             return 2
         sys.stdout.write("".join(changed_id + "\n" for changed_id in changed_findings(prior, argv[3])))
         return 0
+    commit = None
+    if len(argv) >= 2 and argv[1] == "--commit":
+        if len(argv) < 5:
+            _print_usage()
+            return 2
+        commit, argv = argv[2], argv[:1] + argv[3:]
     if len(argv) < 3:
         _print_usage()
         return 2
     try:
-        rows = hash_files(argv[1], argv[2:])
+        rows = hash_files(argv[1], argv[2:], commit)
     except (OSError, ValueError) as exc:
         print("file_hash: %s" % exc, file=sys.stderr)
         return 2

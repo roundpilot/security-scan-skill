@@ -440,5 +440,76 @@ class TestSchema11(unittest.TestCase):
                 self.assertNotIn("Traceback", out)
 
 
+VALID12 = os.path.join(HERE, "fixtures", "valid-1.2.json")
+EVIDENCE = os.path.join(HERE, "fixtures", "vulnerable-app", "security-scan")
+
+
+def load_valid12():
+    with open(VALID12, encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+class TestSchema12(unittest.TestCase):
+    def test_valid_12_fixture_accepted(self):
+        code, out = validate_path(VALID12)
+        self.assertEqual(code, 0, out)
+
+    def test_committed_11_evidence_still_valid(self):
+        names = [n for n in sorted(os.listdir(EVIDENCE)) if n.endswith("_findings.json")]
+        self.assertTrue(names)
+        for name in names:
+            with self.subTest(name=name):
+                code, out = validate_path(os.path.join(EVIDENCE, name))
+                self.assertEqual(code, 0, out)
+
+    def test_bad_commit_rejected(self):
+        for bad in ("abc", "A" * 40):
+            with self.subTest(commit=bad):
+                doc = load_valid12()
+                doc["findings"][1]["commit"] = bad
+                code, out = validate_doc(doc)
+                self.assertEqual(code, 1, out)
+                self.assertIn("does not match pattern", out)
+
+    def test_commit_needs_secret_hash8(self):
+        doc = load_valid12()
+        del doc["findings"][1]["secret_hash8"]
+        code, out = validate_doc(doc)
+        self.assertEqual(code, 1, out)
+        self.assertIn("secret_hash8", out)
+
+    def test_unknown_fix_check_verdict_rejected(self):
+        doc = load_valid12()
+        doc["findings"][0]["fix_check"]["verdict"] = "maybe"
+        code, out = validate_doc(doc)
+        self.assertEqual(code, 1, out)
+        self.assertIn("not in", out)
+
+    def test_missing_fixed_rejected_in_12(self):
+        doc = load_valid12()
+        del doc["run"]["fixed"]
+        code, out = validate_doc(doc)
+        self.assertEqual(code, 1, out)
+        self.assertIn("fixed", out)
+
+    def test_missing_coverage_totals_rejected_in_12(self):
+        for key in ("deep_dived_total", "attack_surface_total"):
+            with self.subTest(key=key):
+                doc = load_valid12()
+                del doc["coverage"][key]
+                code, out = validate_doc(doc)
+                self.assertEqual(code, 1, out)
+                self.assertIn(key, out)
+
+    def test_incremental_mode_accepted(self):
+        doc = load_valid12()
+        doc["run"]["mode"] = "incremental"
+        code, out = validate_doc(doc)
+        self.assertEqual(code, 0, out)
+
+    def test_11_document_needs_no_new_fields(self):
+        code, out = validate_path(VALID)
+        self.assertEqual(code, 0, out)
+
 if __name__ == "__main__":
     unittest.main()

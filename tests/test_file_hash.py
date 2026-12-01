@@ -270,5 +270,62 @@ class TestChangedFindings(unittest.TestCase):
             self.assertEqual(mod.changed_findings({"findings": [full]}, d), ["bbbb1111bbbb2222"])
 
 
+def _git_repo(d, name, data, deleted=False):
+    """Make a repo holding name=data at one commit; return the commit id."""
+    def git(*a):
+        return subprocess.run(["git", "-C", d, "-c", "user.name=t", "-c", "user.email=t@example.invalid"] + list(a),
+                              capture_output=True, encoding="utf-8", check=True).stdout.strip()
+    git("init", "-q")
+    os.makedirs(os.path.dirname(os.path.join(d, name)), exist_ok=True)
+    _write(d, name, data)
+    git("add", name)
+    git("commit", "-q", "-m", "c1")
+    commit = git("rev-parse", "HEAD")
+    if deleted:
+        git("rm", "-q", name)
+        git("commit", "-q", "-m", "c2")
+    return commit
+
+
+class TestCommitPinned(unittest.TestCase):
+    def test_commit_pinned_hash(self):
+        with tempfile.TemporaryDirectory() as d:
+            commit = _git_repo(d, "old.py", b"k = 1\r\n", deleted=True)
+            self.assertFalse(os.path.exists(os.path.join(d, "old.py")))
+            rows = mod.hash_files(d, ["old.py"], commit)
+            self.assertEqual(rows, [("old.py", mod.normalised_sha256(b"k = 1\n"))])
+
+    def test_commit_pinned_subfolder_target(self):
+        with tempfile.TemporaryDirectory() as d:
+            commit = _git_repo(d, "sub/a.py", b"k = 2\n")
+            self.assertEqual(mod.hash_files(os.path.join(d, "sub"), ["a.py"], commit)[0][1],
+                             mod.normalised_sha256(b"k = 2\n"))
+
+    def test_bad_commit_and_missing_path_fail_cleanly(self):
+        with tempfile.TemporaryDirectory() as d:
+            commit = _git_repo(d, "a.py", b"k = 1\n")
+            for bad, path in (("--output=x", "a.py"), ("abc", "a.py"), ("0" * 40, "a.py"), (commit, "nope.py")):
+                with self.subTest(commit=bad, path=path):
+                    with self.assertRaises(OSError):
+                        mod.hash_files(d, [path], bad)
+
+    def test_pinned_finding_unchanged_after_delete(self):
+        with tempfile.TemporaryDirectory() as d:
+            commit = _git_repo(d, "old.py", b"k = 1\n", deleted=True)
+            f = dict(_finding("aaaa1111bbbb2222", "old.py", b"k = 1\n"), file="old.py", commit=commit)
+            self.assertEqual(mod.changed_findings({"findings": [f]}, d), [])
+            plain = {k: v for k, v in f.items() if k != "commit"}
+            self.assertEqual(mod.changed_findings({"findings": [plain]}, d), ["aaaa1111bbbb2222"])
+            f["cited_file_hashes"][0]["sha256"] = "0" * 64
+            self.assertEqual(mod.changed_findings({"findings": [f]}, d), ["aaaa1111bbbb2222"])
+
+    def test_cli_commit_flag(self):
+        with tempfile.TemporaryDirectory() as d:
+            commit = _git_repo(d, "old.py", b"k = 1\n", deleted=True)
+            r = _run(["--commit", commit, d, "old.py"])
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(r.stdout.strip(), "old.py\t" + mod.normalised_sha256(b"k = 1\n"))
+            self.assertEqual(_run(["--commit", "abc", d, "old.py"]).returncode, 2)
+
 if __name__ == "__main__":
     unittest.main()

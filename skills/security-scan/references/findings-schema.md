@@ -8,11 +8,11 @@ This document is the pipeline's source of truth for the shape and meaning of `fi
 
 ## Top-level shape
 
-`findings.json` is a single JSON object with exactly seven top-level keys. Every one of them is required, and — like every object at every level of this schema — no other key is allowed (`additionalProperties: false` everywhere). There are no optional fields anywhere in `findings.schema.json`: if a field appears in a table or list below, it is required, full stop.
+`findings.json` is a single JSON object with exactly seven top-level keys. Every one of them is required, and — like every object at every level of this schema — no other key is allowed (`additionalProperties: false` everywhere). Every field below is required, except those marked optional (new in schema 1.2): they are absent unless the section says when they appear. A 1.1 document stays valid; where a 1.2 document must carry a new field, the validator requires it when `schema_version` is `"1.2"`.
 
 ```json
 {
-  "schema_version": "1.1",
+  "schema_version": "1.2",
   "run": { ... },
   "findings": [ ... ],
   "rejected": [ ... ],
@@ -22,7 +22,7 @@ This document is the pipeline's source of truth for the shape and meaning of `fi
 }
 ```
 
-- `schema_version` — string, currently always `"1.1"`. The validator rejects any value not in the schema's known-versions list.
+- `schema_version` — string, `"1.2"` for new documents; `"1.1"` documents still validate. The validator rejects any value not in the schema's known-versions list.
 - `run` — one object describing this scan invocation. See `run` below.
 - `findings` — array of confirmed true-positive findings. See `findings[]` below.
 - `rejected` — array: the audit trail of findings that were considered and turned down. See `rejected[]` below.
@@ -45,8 +45,9 @@ One `run` object per scan invocation.
 | `date` | string | ISO 8601 beginning `YYYY-MM-DD`; the renderer exits 1 otherwise |
 | `file_count` | int | files in scope after exclusions |
 | `tech_stack` | string[] | from s1 |
-| `mode` | enum | `additive` or `fresh` |
+| `mode` | enum | `additive`, `fresh` or `incremental` |
 | `prior_runs` | object[] | one entry per earlier run |
+| `fixed` | string[] | required in 1.2: ids a fix-check confirmed fixed; `[]` when no fix-check ran |
 | `apparently_fixed` | string[] | every known-confirmed id (see `cross-run.md`) absent from this run's `findings[]`; filled after s10, immediately before the final validation, so s10 rejections and id recomputes are reflected; s11 renders it as "No longer detected"; `[]` when there are none |
 
 Each entry in `prior_runs` is its own object with three required fields: `n` (that prior run's number), `date` (that run's date), and `findings_count` (how many confirmed findings it had). These reuse two of the same field names as the outer `run` object but describe a different, earlier run each time.
@@ -85,11 +86,21 @@ One entry per confirmed true positive. Every field below is required.
 | `verification` | object | `{verdict, verified_by, corrections}` — detailed below |
 | `first_seen_run` | int | run N where this id first appeared confirmed |
 | `status` | enum | `new`, `carried`, `regressed` — semantics below |
+| `commit` | string | optional: 40 lowercase hex; the finding is pinned to this git commit, for a secret found only in history. `cited_file_hashes` hash `git show <commit>:<file>`, and `check_snippets_match_source.py` reads the lines from that blob, so the file may be gone at HEAD. Produce the hash with `file_hash.py --commit <commit> <target> <path>` |
+| `secret_hash8` | string | 8 lowercase hex; required whenever `commit` is present: the first 8 hex of the secret's hash, so the value itself is never written |
+| `fix_check` | object | optional: the latest fix-check result, `{verdict, run, overridden, reason}` — detailed below |
+| `moved_from` | string | optional: the id the finding had before its file or symbol moved |
 
 **`severity`** has three required sub-fields, each its own enum:
 - `likelihood` — one of `low`, `medium`, `high`
 - `impact` — one of `low`, `medium`, `high`, `critical`
 - `overall` — one of `informational`, `low`, `medium`, `high`, `critical`
+
+**`fix_check`** has four required sub-fields:
+- `verdict` — one of `fixed`, `still-present`, `gap`, `inconclusive`
+- `run` — int, the run number that made the check
+- `overridden` — bool, whether a person overrode the verdict
+- `reason` — string
 
 **`confidence`** has two required sub-fields:
 - `score` — number, `0.0`–`1.0`
@@ -167,6 +178,8 @@ One object recording what was actually scanned. Silent truncation reads as full 
 - `files_in_scope` — int
 - `files_examined` — int
 - `truncation_notes` — string[]
+- `deep_dived_total` — int or null; required in 1.2; null until a ledger exists
+- `attack_surface_total` — int or null; required in 1.2; null until a ledger exists
 - `stage_counts` — object, `{raw, filtered, verified, deduped, s10_skipped_unchanged}`, each a non-negative int: `raw` is the finding count s4 produced before any filtering, `filtered` is how many survived s5 pre-filter, `verified` is how many survived s6, counting records restored whole at s5 as survivors, and `deduped` is the count remaining after s7 dedup — the same total s9 packages into `findings[]` (s8 only connects findings into chains, it doesn't add or remove any, and s10 fact-verification runs after this document is assembled, so `deduped` doesn't reflect it). `s10_skipped_unchanged` is how many carried findings s10 skipped because `file_hash.py --compare` did not list them and the tree was unchanged (see `cross-run.md`); s9 writes `0` and s10 sets the real count. It cannot exceed the number of entries in `findings[]`; the renderer exits 1 when it does. The first four are the source `report-template.html`'s `{{RAW_FINDINGS}}`, `{{FILTERED_COUNT}}`, `{{VERIFIED_COUNT}}`, and `{{DEDUPED_COUNT}}` placeholders render, and `s10_skipped_unchanged` is the source of the S10 tile and the Coverage section's Fact-verification (s10) line — see `reporting.md`'s placeholder map.
 
 ## Deriving `id`
@@ -213,6 +226,8 @@ The validator checks more than the static shape in `findings.schema.json`. It al
 - every finding's `cited_file_hashes` includes an entry whose `path` is that finding's `file`,
 - every finding's `id`, collision suffix stripped, recomputes from its `file`, `cwe` and `sink_symbol`,
 - `coverage.chunks_completed` does not exceed `coverage.chunks_planned`,
+- every finding with a `commit` has a `secret_hash8`,
+- in a `"1.2"` document, `run.fixed`, `coverage.deep_dived_total` and `coverage.attack_surface_total` are present,
 - `schema_version` is one of the schema's known versions.
 
 None of these cross-document rules can be expressed in static JSON Schema alone; they only run inside `validate_findings.py`, so running it — not just eyeballing the JSON against the tables above — is the only way to know a `findings.json` is actually acceptable.

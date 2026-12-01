@@ -1,5 +1,5 @@
 {
-  "x-known-versions": ["1.1"],
+  "x-known-versions": ["1.1", "1.2"],
   "type": "object",
   "additionalProperties": false,
   "required": ["schema_version", "run", "findings", "rejected", "chains", "positive_controls", "coverage"],
@@ -19,7 +19,7 @@
         "date": {"type": "string"},
         "file_count": {"type": "integer", "minimum": 0},
         "tech_stack": {"type": "array", "items": {"type": "string"}},
-        "mode": {"type": "string", "enum": ["additive", "fresh"]},
+        "mode": {"type": "string", "enum": ["additive", "fresh", "incremental"]},
         "prior_runs": {
           "type": "array",
           "items": {
@@ -33,7 +33,8 @@
             }
           }
         },
-        "apparently_fixed": {"type": "array", "items": {"type": "string", "pattern": "^[0-9a-f]{16}(-[0-9]+)?$"}}
+        "apparently_fixed": {"type": "array", "items": {"type": "string", "pattern": "^[0-9a-f]{16}(-[0-9]+)?$"}},
+        "fixed": {"type": "array", "items": {"type": "string", "pattern": "^[0-9a-f]{16}(-[0-9]+)?$"}}
       }
     },
     "findings": {
@@ -155,7 +156,21 @@
           },
           "first_seen_run": {"type": "integer", "minimum": 1},
           "status": {"type": "string", "enum": ["new", "carried", "regressed"]},
-          "sink_symbol": {"type": "string", "minLength": 1}
+          "sink_symbol": {"type": "string", "minLength": 1},
+          "commit": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+          "secret_hash8": {"type": "string", "pattern": "^[0-9a-f]{8}$"},
+          "moved_from": {"type": "string", "pattern": "^[0-9a-f]{16}(-[0-9]+)?$"},
+          "fix_check": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["verdict", "run", "overridden", "reason"],
+            "properties": {
+              "verdict": {"type": "string", "enum": ["fixed", "still-present", "gap", "inconclusive"]},
+              "run": {"type": "integer", "minimum": 1},
+              "overridden": {"type": "boolean"},
+              "reason": {"type": "string"}
+            }
+          }
         }
       }
     },
@@ -251,6 +266,8 @@
         "files_in_scope": {"type": "integer", "minimum": 0},
         "files_examined": {"type": "integer", "minimum": 0},
         "truncation_notes": {"type": "array", "items": {"type": "string"}},
+        "deep_dived_total": {"type": ["integer", "null"], "minimum": 0},
+        "attack_surface_total": {"type": ["integer", "null"], "minimum": 0},
         "stage_counts": {
           "type": "object",
           "additionalProperties": false,

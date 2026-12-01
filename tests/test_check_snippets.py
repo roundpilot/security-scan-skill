@@ -544,5 +544,56 @@ class TestWindowContent(unittest.TestCase):
         self.assertEqual(out, "### app.py:2-2\n    2| a" + bad + "b" + bad + "[31mc" + chr(9) + "d")
 
 
+def _git_repo(d, name, data):
+    """Commit name=data, then delete it at HEAD; return the first commit id."""
+    def git(*a):
+        return subprocess.run(["git", "-C", d, "-c", "user.name=t", "-c", "user.email=t@example.invalid"] + list(a),
+                              capture_output=True, encoding="utf-8", check=True).stdout.strip()
+    git("init", "-q")
+    _write(d, name, data)
+    git("add", name)
+    git("commit", "-q", "-m", "c1")
+    commit = git("rev-parse", "HEAD")
+    git("rm", "-q", name)
+    git("commit", "-q", "-m", "c2")
+    return commit
+
+
+class TestCommitPinned(unittest.TestCase):
+    SRC = b"import os\nAPI_KEY = 'abc123'\nprint(1)\n"
+
+    def _check(self, d, sha, **fields):
+        base = {"commit": sha, "file": "cfg.py", "line_start": 2, "line_end": 2,
+                "code_snippet": "API_KEY = '[REDACTED]'", "source_ref": "cfg.py:2", "sink_ref": "cfg.py:2"}
+        base.update(fields)
+        problems = []
+        mod.check_finding(dict(_finding(), **base), d, problems)
+        return problems
+
+    def test_commit_pinned_snippet(self):
+        with tempfile.TemporaryDirectory() as d:
+            commit = _git_repo(d, "cfg.py", self.SRC)
+            self.assertFalse(os.path.exists(os.path.join(d, "cfg.py")))
+            self.assertEqual(self._check(d, commit), [])
+            wrong = self._check(d, commit, code_snippet="API_KEY = 'zzz'")
+            self.assertTrue(any("code_snippet" in p for p in wrong), wrong)
+
+    def test_missing_path_or_bad_commit_reported_not_raised(self):
+        with tempfile.TemporaryDirectory() as d:
+            commit = _git_repo(d, "cfg.py", self.SRC)
+            for fields in ({"file": "gone.py"}, {"commit": "0" * 40}, {"commit": "abc"}, {"commit": "--output=x"}):
+                with self.subTest(fields=fields):
+                    self.assertTrue(self._check(d, commit, **fields))
+
+    def test_cli_and_windows_read_the_blob(self):
+        with tempfile.TemporaryDirectory() as d:
+            commit = _git_repo(d, "cfg.py", self.SRC)
+            path = _doc(d, [_finding(commit=commit, file="cfg.py", line_start=2, line_end=2,
+                                     code_snippet="API_KEY = '[REDACTED]'",
+                                     source_ref="cfg.py:2", sink_ref="cfg.py:2")])
+            r = _run([path, d, "--windows", "1"])
+            self.assertEqual(r.returncode, 0, r.stdout)
+            self.assertIn("API_KEY = 'abc123'", r.stdout)
+
 if __name__ == "__main__":
     unittest.main()

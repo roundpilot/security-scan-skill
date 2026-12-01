@@ -23,12 +23,17 @@ finding, `## <id>` and the lines within N (default 30) of source_ref, sink_ref a
 every line from line_start to line_end, as `### <path>:<first>-<last>` blocks
 (overlapping or touching windows merged, lines capped at 500 characters).
 
+A finding with a `commit` is read from that commit (git show), not the working tree.
+
 Standard library only.
 """
 import json
 import os
 import re
 import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from file_hash import git_blob  # noqa: E402
 
 DEFAULT_RADIUS = 30
 USAGE = "usage: check_snippets_match_source.py <findings.json> <target-repo-root> [--windows [N]]"
@@ -50,6 +55,14 @@ def _split_lines(text):
     if lines[-1] == "":
         lines.pop()
     return lines
+
+
+def _commit_text(root, commit, rel):
+    """Return the text of rel at commit, or None if the commit or path is not usable."""
+    try:
+        return git_blob(root, commit, rel).decode("utf-8", errors="replace")
+    except OSError:
+        return None
 
 
 def _real_under(root, rel):
@@ -147,7 +160,7 @@ def _find_occurrences(source_kept, snippet_kept):
     return occurrences
 
 
-def _check_ref(fid, field, ref, target_root, problems):
+def _check_ref(fid, field, ref, target_root, problems, commit=None):
     """Verify a `path:line` ref (source_ref/sink_ref) cites a file that
     exists under target_root, at a line number that exists in that file."""
     if not isinstance(ref, str) or ":" not in ref:
@@ -159,11 +172,16 @@ def _check_ref(fid, field, ref, target_root, problems):
     except ValueError:
         problems.append("%s: %s: %r has a non-integer line number" % (fid, field, ref))
         return
-    ref_abs = _real_under(target_root, ref_path)
-    if ref_abs is None or not os.path.isfile(ref_abs):
-        problems.append("%s: %s: cited file %r does not exist under target root" % (fid, field, ref_path))
+    if commit is not None:
+        ref_text = _commit_text(target_root, commit, ref_path)
+    else:
+        ref_abs = _real_under(target_root, ref_path)
+        ref_text = _read_source(ref_abs) if ref_abs is not None and os.path.isfile(ref_abs) else None
+    if ref_text is None:
+        where = "at commit" if commit is not None else "under target root"
+        problems.append("%s: %s: cited file %r does not exist %s" % (fid, field, ref_path, where))
         return
-    line_count = len(_split_lines(_read_source(ref_abs)))
+    line_count = len(_split_lines(ref_text))
     if ref_line < 1 or ref_line > line_count:
         problems.append(
             "%s: %s: line %d does not exist in %r (%d lines)"
@@ -178,12 +196,18 @@ def check_finding(finding, target_root, problems):
     if not isinstance(file_rel, str):
         problems.append("%s: file: missing or not a string" % fid)
         return
-    file_abs = _real_under(target_root, file_rel)
-    if file_abs is None or not os.path.isfile(file_abs):
-        problems.append("%s: file: %r does not exist under target root" % (fid, file_rel))
-        return
-
-    source_text = _read_source(file_abs)
+    commit = finding.get("commit")
+    if commit is not None:
+        source_text = _commit_text(target_root, commit, file_rel)
+        if source_text is None:
+            problems.append("%s: file: %r does not exist at commit %r" % (fid, file_rel, commit))
+            return
+    else:
+        file_abs = _real_under(target_root, file_rel)
+        if file_abs is None or not os.path.isfile(file_abs):
+            problems.append("%s: file: %r does not exist under target root" % (fid, file_rel))
+            return
+        source_text = _read_source(file_abs)
     source_line_count = len(_split_lines(source_text))
     source_kept = _normalised_lines(source_text)
 
@@ -218,11 +242,14 @@ def check_finding(finding, target_root, problems):
             )
 
     for field in ("source_ref", "sink_ref"):
-        _check_ref(fid, field, finding.get(field), target_root, problems)
+        _check_ref(fid, field, finding.get(field), target_root, problems, commit)
 
 
-def _read_lines(target_root, rel):
-    """Return the lines of rel under target_root, or None if it is outside the root or unreadable."""
+def _read_lines(target_root, rel, commit=None):
+    """Return the lines of rel under target_root (at commit if given), or None if it is outside the root or unreadable."""
+    if commit is not None:
+        text = _commit_text(target_root, commit, rel)
+        return None if text is None else _split_lines(text)
     try:
         full = _real_under(target_root, rel)
         if full is None or not os.path.isfile(full):
@@ -276,7 +303,7 @@ def windows_for_finding(finding: dict, target_root: str, radius: int = DEFAULT_R
     for path, first, last in cited:
         key = path.replace(chr(92), "/")
         if key not in files:
-            files[key] = (_read_lines(target_root, key), [])
+            files[key] = (_read_lines(target_root, key, finding.get("commit")), [])
         lines, ranges = files[key]
         if lines is None:
             continue
