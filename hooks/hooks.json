@@ -4,14 +4,14 @@
       {
         "matcher": "^SubagentHandback$",
         "hooks": [
-          {"type": "command", "command": "python -I \"${CLAUDE_PLUGIN_ROOT}/hooks/capture.py\""}
+          {"type": "command", "command": "python -I \"${CLAUDE_PLUGIN_ROOT}/hooks/capture.py\" || python3 -I \"${CLAUDE_PLUGIN_ROOT}/hooks/capture.py\""}
         ]
       }
     ],
     "SubagentStop": [
       {
         "hooks": [
-          {"type": "command", "command": "python -I \"${CLAUDE_PLUGIN_ROOT}/hooks/capture.py\""}
+          {"type": "command", "command": "python -I \"${CLAUDE_PLUGIN_ROOT}/hooks/capture.py\" || python3 -I \"${CLAUDE_PLUGIN_ROOT}/hooks/capture.py\""}
         ]
       }
     ]

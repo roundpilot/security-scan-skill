@@ -222,6 +222,14 @@ class CaptureTests(unittest.TestCase):
         self.assertEqual(got[3], lines[2])
         self.assertEqual(got[4], "CORRECTED: description: bad value -> token: [REDACTED]")
 
+    def test_hook_command_falls_back_to_python3(self):
+        with open(os.path.join(os.path.dirname(HERE), "hooks", "hooks.json"), encoding="utf-8") as f:
+            hooks = json.load(f)["hooks"]
+        script = '-I "${CLAUDE_PLUGIN_ROOT}/hooks/capture.py"'
+        commands = [h["command"] for event in hooks.values() for entry in event for h in entry["hooks"]]
+        self.assertEqual(sorted(hooks), ["PreToolUse", "SubagentStop"])
+        self.assertEqual(commands, ["python %s || python3 %s" % (script, script)] * 2)
+
     def test_never_raises(self):
         self.run_hook("not json {{{")
         self.run_hook("[]")
