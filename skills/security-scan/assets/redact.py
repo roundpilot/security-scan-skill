@@ -70,15 +70,18 @@ def _mask_shapes(line: str) -> tuple[str, int]:
 
 def mask_credentials(text: str) -> tuple[str, int]:
     """Return (masked text, number of masks applied)."""
-    out, count, in_pem = [], 0, False
-    for line in text.splitlines(keepends=True):
-        if in_pem:
-            in_pem = not _PEM_END.search(line)
-            continue
+    lines = text.splitlines(keepends=True)
+    out, count, i = [], 0, 0
+    while i < len(lines):
+        line = lines[i]
+        i += 1
         if _PEM_BEGIN.search(line):
             out.append(line)
-            count += 1
-            in_pem = not _PEM_END.search(line)
+            end = next((j for j in range(i, len(lines)) if _PEM_END.search(lines[j])), None)
+            # a block with no END line is already just its opening line
+            if end is not None and not _PEM_END.search(line):
+                count += 1
+                i = end + 1
             continue
         body = line.rstrip("\r\n")
         eol = line[len(body):]

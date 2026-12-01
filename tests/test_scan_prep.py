@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ASSETS = os.path.join(os.path.dirname(HERE), "skills", "security-scan", "assets")
@@ -117,7 +118,48 @@ class ScanPrepTests(unittest.TestCase):
         _write(root, ".gitignore", b"secret.txt\n")
         doc = mod.build(root)
         self.assertEqual(doc["ignored_tracked"], ["secret.txt"])
-        self.assertNotIn("secret.txt", _paths(doc))
+        self.assertIn("secret.txt", _paths(doc))
+
+    def test_subfolder_of_repo(self):
+        root = self._tmp({"pkg/app.py": b"x\n", "pkg/.env": b"K=v\n", "outside.py": b"y\n"}, b"pkg/.env\n")
+        pkg = os.path.join(root, "pkg")
+        doc = mod.build(pkg)
+        self.assertTrue(doc["git"])
+        self.assertEqual(len(doc["commit"]), 40)
+        self.assertEqual(_paths(doc), ["app.py"])
+        self.assertFalse(doc["dirty"])
+        _write(root, "pkg/security-scan/o.json", b"{}")
+        self.assertFalse(mod.build(pkg)["dirty"])
+        _write(root, "outside2.py", b"z\n")
+        self.assertFalse(mod.build(pkg)["dirty"])
+        _write(root, "pkg/new.py", b"z\n")
+        self.assertTrue(mod.build(pkg)["dirty"])
+
+    @unittest.skipUnless(hasattr(os, "symlink"), "no symlinks")
+    def test_symlink_outside_target_skipped(self):
+        root = self._tmp({"a.py": b"x\n"})
+        with tempfile.TemporaryDirectory() as other:
+            _write(other, "secret.txt", b"s\n")
+            try:
+                os.symlink(os.path.join(other, "secret.txt"), os.path.join(root, "link.txt"))
+            except OSError:
+                self.skipTest("cannot create symlinks")
+            doc = mod.build(root)
+        self.assertEqual(doc["skipped_links"], ["link.txt"])
+        self.assertNotIn("link.txt", _paths(doc))
+
+    def test_unreadable_file_listed(self):
+        root = self._tmp({"a.py": b"x\n", "b.py": b"y\n"})
+        real = mod._read
+
+        def fake(full):
+            if full.endswith("b.py"):
+                raise PermissionError("denied")
+            return real(full)
+        with mock.patch.object(mod, "_read", fake):
+            doc = mod.build(root)
+        self.assertEqual(doc["unreadable"], ["b.py"])
+        self.assertEqual(_paths(doc), ["a.py"])
 
     def test_dangerous_config_exits_3(self):
         root = self._tmp({"a.py": b"x\n"})

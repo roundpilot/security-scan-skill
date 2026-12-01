@@ -91,8 +91,9 @@ def _list_paths(target: str, is_git: bool):
     """Return (scoped paths, ignored-but-tracked paths)."""
     if is_git:
         listed = _lines(_git(target, "ls-files", "-z", "--cached", "--others", "--exclude-standard"), b"\0")
-        ignored = set(_lines(_git(target, "ls-files", "-z", "--cached", "--ignored", "--exclude-standard"), b"\0"))
-        return sorted(set(listed) - ignored), sorted(ignored)
+        ignored = _lines(_git(target, "ls-files", "-z", "--cached", "--ignored", "--exclude-standard"), b"\0")
+        # tracked files stay in scope even when an ignore pattern matches them
+        return sorted(set(listed)), sorted(ignored)
     found = []
     for dirpath, dirs, names in os.walk(target):
         dirs[:] = [d for d in dirs if d != ".git"]
@@ -102,28 +103,30 @@ def _list_paths(target: str, is_git: bool):
 
 
 def _is_git(target: str) -> bool:
-    proc = _git(target, "rev-parse", "--show-toplevel")
-    return proc.returncode == 0 and canonical_path(proc.stdout.decode("utf-8", "replace").strip()) == canonical_path(target)
+    proc = _git(target, "rev-parse", "--is-inside-work-tree")
+    return proc.returncode == 0 and proc.stdout.strip() == b"true"
 
 
 def _git_state(target: str):
     head = _git(target, "rev-parse", "HEAD")
     commit = head.stdout.decode().strip() if head.returncode == 0 else None
-    status = _lines(_git(target, "status", "--porcelain", "--ignore-submodules=dirty"))
-    # the scan's own output folder never counts as a change
-    dirty = any(not s[3:].startswith("security-scan/") for s in status)
+    prefix = _git(target, "rev-parse", "--show-prefix").stdout.decode("utf-8", "replace").strip()
+    status = _lines(_git(target, "status", "--porcelain", "--ignore-submodules=dirty", "--", "."))
+    # the target's own security-scan output folder never counts as a change
+    dirty = any(not s[3:].lstrip('"').startswith(prefix + "security-scan/") for s in status)
     return commit, dirty
 
 
-def _file_entry(target: str, rel: str):
-    full = os.path.join(target, rel)
-    if not os.path.isfile(full):
-        return None
+def _read(full: str) -> bytes:
     with open(full, "rb") as fh:
-        data = fh.read()
-    cls = classify(rel, data[:8192])
-    lines = 0 if cls == "binary" else data.count(b"\n") + (1 if data and not data.endswith(b"\n") else 0)
-    return {"path": rel, "class": cls, "lines": lines, "sha256": normalised_sha256(data)}
+        return fh.read()
+
+
+def _inside(root: str, full: str) -> bool:
+    try:
+        return os.path.commonpath([root, os.path.realpath(full)]) == root
+    except ValueError:  # different drives
+        return False
 
 
 def _scope(target: str, is_git: bool) -> dict:
@@ -131,8 +134,25 @@ def _scope(target: str, is_git: bool) -> dict:
     lockfiles = [p for p in paths if p.rsplit("/", 1)[-1] in LOCKFILES]
     bundles = [p for p in paths if any(fnmatch.fnmatch(p.rsplit("/", 1)[-1], b) for b in BUNDLES)]
     skip = set(lockfiles) | set(bundles)
-    files = [e for e in (_file_entry(target, p) for p in paths if p not in skip) if e]
-    return {"files": files, "ignored_tracked": ignored, "lockfiles": lockfiles, "excluded_bundles": bundles}
+    root = os.path.realpath(target)
+    files, links, unreadable = [], [], []
+    for rel in paths:
+        full = os.path.join(target, rel)
+        if rel in skip or not os.path.isfile(full):
+            continue
+        if not _inside(root, full):
+            links.append(rel)
+            continue
+        try:
+            data = _read(full)
+        except OSError:
+            unreadable.append(rel)
+            continue
+        cls = classify(rel, data[:8192])
+        n = 0 if cls == "binary" else data.count(b"\n") + (1 if data and not data.endswith(b"\n") else 0)
+        files.append({"path": rel, "class": cls, "lines": n, "sha256": normalised_sha256(data)})
+    return {"files": files, "ignored_tracked": ignored, "lockfiles": lockfiles, "excluded_bundles": bundles,
+            "skipped_links": links, "unreadable": unreadable}
 
 
 def build(target: str) -> dict:

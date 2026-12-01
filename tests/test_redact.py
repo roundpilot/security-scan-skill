@@ -38,6 +38,13 @@ class RedactTests(unittest.TestCase):
         self.assertEqual(mod.mask_credentials(pem),
                          ("-----BEGIN RSA PRIVATE KEY-----\nafter", 1))
 
+    def test_pem_idempotent(self):
+        pem = "-----BEGIN RSA PRIVATE KEY-----\nAAAA\n-----END RSA PRIVATE KEY-----\nafter\n"
+        masked, n = mod.mask_credentials(pem)
+        self.assertEqual(n, 1)
+        self.assertEqual(mod.mask_credentials(masked), (masked, 0))
+        self.assertFalse(mod.looks_unredacted(masked))
+
     def test_idempotent_and_looks_unredacted(self):
         masked, _ = mod.mask_credentials('password = "hunter22"')
         self.assertEqual(mod.mask_credentials(masked), (masked, 0))
