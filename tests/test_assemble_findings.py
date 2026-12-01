@@ -105,9 +105,9 @@ class Base(unittest.TestCase):
         with open(os.path.join(self.work, name), "w", encoding="utf-8") as fh:
             json.dump(data, fh)
 
-    def s5(self, survivors=(), restored=(), rejected=()):
+    def s5(self, survivors=(), restored=(), rejected=(), failed=()):
         self.write("s5.json", {"survivors": list(survivors), "rejected": list(rejected), "restored": list(restored),
-                               "groups": [[s["id"]] for s in survivors], "failed_agents": []})
+                               "groups": [[s["id"]] for s in survivors], "failed_agents": list(failed)})
 
     def agent(self, name, kind, **rec):
         self.write(os.path.join("agents", name + ".json"),
@@ -182,6 +182,9 @@ class S6(Base):
         self.assertIn("weak trace", low["reason"])
         self.assertNotIn("sink_ref", low)
         self.assertEqual(errors(doc), [])
+        self.s5([survivor("CWE-89", "run", 2, source_ref="gone.py:1")])  # an unhashable cite fails like a finding's
+        with self.assertRaisesRegex(ValueError, "%s: cited_file_hashes" % A):
+            self.assemble()
 
     def test_s6_appended_to_verified_by(self):
         self.s5([survivor("CWE-89", "run", 2), survivor("CWE-78", "other", 6, status="carried", first_seen_run=1)])
@@ -229,9 +232,25 @@ class S6(Base):
     def test_missing_severity_is_an_error(self):
         self.s5([dict(survivor("CWE-89", "run", 2), severity={"likelihood": "high"})])
         self.reply(block(A))
+        os.makedirs(os.path.dirname(self.out))
+        for path in (self.out, os.path.join(self.work, "s10-applied.json")):
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write("previous")
         code, out = self.cli()
         self.assertEqual(code, 1, out)
         self.assertIn("/findings/0/severity", out)
+        for path in (self.out, os.path.join(self.work, "s10-applied.json")):  # an invalid document writes nothing
+            with open(path, encoding="utf-8") as fh:
+                self.assertEqual(fh.read(), "previous")
+        self.assertFalse(os.path.exists(self.out + ".tmp"))
+
+    def test_failed_s4_agents_noted(self):
+        self.s5([survivor("CWE-89", "run", 2)], failed=["a3", "a4"])
+        self.reply(block(A))
+        notes = self.assemble()["coverage"]["truncation_notes"]
+        self.assertEqual(len(notes), 1)
+        self.assertIn("a3", notes[0])
+        self.assertIn("a4", notes[0])
 
 
 class S7(Base):
@@ -285,6 +304,16 @@ class S7(Base):
         self.assertIn(A, note)
         self.assertIn(old["id"], note)
         self.assertEqual(errors(doc), [])
+
+    def test_s7_location_already_listed_adds_nothing(self):
+        old = restored(self.target, "CWE-89", "run", 2, also_seen_at=["lib.py:2"],
+                       cited_file_hashes=hashes(self.target, "app.py", "lib.py"))
+        self.s5([survivor("CWE-89", "entry", 2, file="lib.py")], restored=[old])
+        self.reply(block(L))
+        doc = self.assemble(merges=[{"survivor": A, "collapsed": [L]}])
+        self.assertEqual(doc["findings"], [old])
+        self.assertEqual(doc["coverage"]["truncation_notes"], [])
+        self.assertEqual(skip_set({A}, [old], doc["findings"]), {A})
 
     def test_s7_restored_new_location_leaves_skip_set(self):
         old = restored(self.target, "CWE-89", "run", 2)

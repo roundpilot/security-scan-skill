@@ -14,10 +14,11 @@ go into findings[] as they are.
 
 s7.json is [{"survivor": id, "collapsed": [id, ...]}], applied per references/reporting.md (s7);
 s8.json lists the chains, each with ordered `steps` (finding ids); coverage.json holds
-chunks_planned, chunks_completed, lenses_run, lenses_skipped and truncation_notes. Writing the
-output deletes <work_dir>/s10-applied.json.
+chunks_planned, chunks_completed, lenses_run, lenses_skipped and truncation_notes; s5's failed s4
+agents add a truncation note. Only a valid document is written, and writing it deletes
+<work_dir>/s10-applied.json.
 
-Exit: 0 | 1 the written document fails validation | 2 bad input or arguments | 3 ids await re-dispatch.
+Exit: 0 | 1 the document fails validation, nothing written | 2 bad input or arguments | 3 ids await re-dispatch.
 """
 import argparse
 import json
@@ -101,6 +102,13 @@ def _verdicts(work_dir, ids, replies):
     return out
 
 
+def _hash(f, target):
+    """Fill f's cited_file_hashes; ValueError naming its id when a cited file cannot be hashed."""
+    err = _rehash(f, target)
+    if err:
+        raise ValueError("%s: cited_file_hashes: %s" % (f["id"], err))
+
+
 def _rejection(rec, code, reason, cvss, duplicate_of=None):
     return {"id": rec["id"], "title": rec["title"], "file": rec["file"], "line_start": rec["line_start"],
             "reason_code": code, "reason": reason, "rejected_at_stage": "s6", "duplicate_of": duplicate_of,
@@ -123,8 +131,8 @@ def assemble(work_dir, run, merges, chains, positive_controls, coverage):
             r = _rejection(s, "FALSE_POSITIVE", v["reason"], v["cvss"])
             if "sink_ref" in s:
                 r["sink_ref"] = s["sink_ref"]
-            if _rehash(s, target) is None:  # without hashes it cannot settle a contested id, which fails safe
-                r["cited_file_hashes"] = s["cited_file_hashes"]
+            _hash(s, target)
+            r["cited_file_hashes"] = s["cited_file_hashes"]
             rejected.append(r)
         elif v["confidence"] < MIN_CONFIDENCE:
             rejected.append(_rejection(s, "LOW_CONFIDENCE", "s6 confidence %g/10: %s" % (v["confidence"], v["reason"]),
@@ -142,7 +150,8 @@ def assemble(work_dir, run, merges, chains, positive_controls, coverage):
     # s7 (references/reporting.md): collapsed ids alias their survivor
     by_id = {f["id"]: f for f in findings}
     was_restored = {r["id"] for r in restored}
-    alias, notes, grown = {}, [], set()
+    alias, grown = {}, set()
+    notes = ["s4: no result from %s" % ", ".join(s5["failed_agents"])] if s5["failed_agents"] else []
 
     def resolve(i):
         while i in alias:
@@ -164,17 +173,17 @@ def assemble(work_dir, run, merges, chains, positive_controls, coverage):
             rejected.append(_rejection(c, "DUPLICATE_OF", "s7: same defect as %s" % keep["id"], c["cvss_vector"],
                                        keep["id"]))
             for loc in [c.get("sink_ref")] + c["also_seen_at"]:
-                if loc != keep.get("sink_ref") and loc not in keep["also_seen_at"]:
+                if loc is not None and loc == keep.get("sink_ref"):
+                    if keep["id"] in was_restored:
+                        notes.append("s7: %s collapsed into restored %s at the same location %s"
+                                     % (i, keep["id"], loc))
+                elif loc not in keep["also_seen_at"]:
                     keep["also_seen_at"].append(loc)
                     grown.add(keep["id"])
-                elif keep["id"] in was_restored:
-                    notes.append("s7: %s collapsed into restored %s at the same location %s" % (i, keep["id"], loc))
     findings = [f for f in findings if f["id"] in by_id]
     for f in findings:
         if f["id"] not in was_restored or f["id"] in grown:
-            err = _rehash(f, target)
-            if err:
-                raise ValueError("%s: cited_file_hashes: %s" % (f["id"], err))
+            _hash(f, target)
     for r in rejected:
         r["duplicate_of"] = resolve(r["duplicate_of"])
 
@@ -216,22 +225,23 @@ def main(argv):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     try:
         doc = assemble(a.work_dir, _load(a.run), _load(a.s7), _load(a.s8), [], _load(a.coverage))
-        os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
-        tmp = a.out + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as fh:
-            json.dump(doc, fh, indent=2)
-        # apply_s10's ledger describes the previous document, never this one
-        ledger = os.path.join(a.work_dir, S10_LEDGER)
-        if os.path.exists(ledger):
-            os.remove(ledger)
-        os.replace(tmp, a.out)
+        errs = _errors(doc, _load(SCHEMA))
+        if not errs:
+            os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
+            tmp = a.out + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as fh:
+                json.dump(doc, fh, indent=2)
+            # apply_s10's ledger describes the previous document, never this one
+            ledger = os.path.join(a.work_dir, S10_LEDGER)
+            if os.path.exists(ledger):
+                os.remove(ledger)
+            os.replace(tmp, a.out)
     except Pending as exc:
         print("re-dispatch: %s" % " ".join(exc.ids))
         return 3
     except (OSError, ValueError, KeyError, TypeError, RecursionError) as exc:
         print("error: %r" % exc, file=sys.stderr)
         return 2
-    errs = _errors(doc, _load(SCHEMA))
     for ptr, msg in errs:
         print("%s: %s" % (ptr or "/", msg))
     if errs:
