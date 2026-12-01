@@ -10,7 +10,7 @@ chunk can match more than one block (e.g. Spring + JPA); point it at all that ma
 matches none, use the generic s4 quality bar alone.
 
 These are additive to — not a replacement for — the quality-bar / exclusion-rules / self-verification
-text in `stage-prompts.md`.
+text in `agents/s4.md`.
 
 ---
 

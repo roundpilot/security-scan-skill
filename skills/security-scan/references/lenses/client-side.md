@@ -37,7 +37,7 @@ support-chat SDK call to the vendor's own hardcoded API endpoint, or a `postMess
 with a specific, already-embedded widget's verified origin — is also not a finding: it satisfies
 (c) alone, not (d) — shape 2 needs a recipient the attacker chose, influenced, or that was never
 verified, not merely a recipient outside the page's own origin.
-Per exclusion rule C in `stage-prompts.md`, server-side bug classes (SSRF, authZ, path traversal)
+Per exclusion rule C in `agents/s4.md`, server-side bug classes (SSRF, authZ, path traversal)
 raised against pure client code are already out of scope — do not relabel them here; this lens is
 for bugs the browser's origin model itself creates.
 

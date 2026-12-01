@@ -1,0 +1,5 @@
+{
+  "name": "security-scan",
+  "version": "1.4.0",
+  "description": "11-stage agentic security review run through Claude Code's own tools."
+}

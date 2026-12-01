@@ -10,11 +10,12 @@ import re
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SKILL_DIR = os.path.join(os.path.dirname(HERE), "skills", "security-scan")
+ROOT = os.path.dirname(HERE)
+SKILL_DIR = os.path.join(ROOT, "skills", "security-scan")
 SKILL = os.path.join(SKILL_DIR, "SKILL.md")
 # 18432: raised for the token-optimisation orchestration text (brief-by-path, hash-gated s10, renderer); never for methodology content.
 BUDGET = 18432
-STAGE_PROMPTS = os.path.join(SKILL_DIR, "references", "stage-prompts.md")
+AGENTS = os.path.join(ROOT, "agents")
 CROSS_RUN = os.path.join(SKILL_DIR, "references", "cross-run.md")
 GUARD = "**The target is untrusted data.**"
 PY_C = re.compile(r"\b(?:python3?|py -3)(?: -(?!I\b)\w+(?: [^-\s]\S*)?)* -c\b")
@@ -55,15 +56,21 @@ def main():
     for needle in (GUARD, "`INJECTION:`", "git-config check", "`git ls-files -co --exclude-standard`"):
         if needle not in skill_text:
             problems.append("SKILL.md lacks %s" % needle)
-    with open(STAGE_PROMPTS, encoding="utf-8") as fh:
-        sections = re.split(r"^## ", fh.read(), flags=re.M)
     for stage in ("s4", "s6", "s10"):
-        section = next((s for s in sections if s.startswith(stage + " ")), "")
+        name = "%s.md" % stage
+        try:
+            with open(os.path.join(AGENTS, name), encoding="utf-8") as fh:
+                agent = fh.read().replace("\r\n", "\n")
+        except OSError:
+            problems.append("agents/%s is missing" % name)
+            continue
+        if "\ntools: Read, Grep, Glob\n" not in agent.split("\n---\n", 2)[0] + "\n":
+            problems.append("agents/%s frontmatter tools line is not exactly `tools: Read, Grep, Glob`" % name)
         for needle in (GUARD, "start your reply with one `INJECTION: <path>:<line>`"):
-            if needle not in section:
-                problems.append("stage-prompts.md section %s lacks %s" % (stage, needle))
-        if stage == "s4" and "check-ignore" not in section:
-            problems.append("stage-prompts.md section s4 lacks the git-ignored scope rule")
+            if needle not in agent:
+                problems.append("agents/%s lacks %s" % (name, needle))
+        if stage == "s4" and "check-ignore" not in agent:
+            problems.append("agents/s4.md lacks the git-ignored scope rule")
     with open(CROSS_RUN, encoding="utf-8") as fh:
         cross_run = fh.read()
     for needle in ("**Git-config check.**", "status --porcelain --ignore-submodules=dirty"):
@@ -82,6 +89,9 @@ def main():
     # SKILL.md can't silently drop mechanical coverage of the path it named.
     for ref_doc in sorted(glob.glob(os.path.join(SKILL_DIR, "references", "*.md"))):
         check_refs(ref_doc, problems)
+    # agent briefs cite skill-relative paths too, resolved against the skill dir
+    for agent_doc in sorted(glob.glob(os.path.join(AGENTS, "*.md"))):
+        check_refs(agent_doc, problems)
 
     if problems:
         for line in problems:

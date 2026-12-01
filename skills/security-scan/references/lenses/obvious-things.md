@@ -11,7 +11,7 @@ do as much work as any specialist lens's.
 literal reading of this list turns up dozens of matches in most repos, and most of them are
 inert. A match is a lead, not a finding: before you file anything, run it through the same
 five-point self-verification gate every other lens uses — REACHABLE, UNMITIGATED, CONCRETE, IN
-SCOPE, CITED, defined in `stage-prompts.md` — and hold it to the same bar as a finding from any
+SCOPE, CITED, defined in `agents/s4.md` — and hold it to the same bar as a finding from any
 specialist lens. Four of these items fail that gate almost every time they're grepped blind, so
 confirm explicitly:
   - A cookie missing `HttpOnly`/`Secure`/`SameSite` is a finding only once you show BOTH that the
@@ -26,7 +26,7 @@ confirm explicitly:
   - A committed `.env`, `credentials.json`, `*.pem`, or `*.key` is a finding only once you open it
     and confirm the value inside is LIVE — rotated, obviously-placeholder (`CHANGE_ME`,
     `xxxxxxxx`), example/test-only, or also injected at runtime from Vault/KMS/CI secrets
-    (exclusion rule B, `stage-prompts.md`) is not a finding; read the value before you file it.
+    (exclusion rule B, `agents/s4.md`) is not a finding; read the value before you file it.
   - A credential-shaped match — `password\s*=\s*["']`, `api[_-]?key`, `secret`, `token\s*=`, or a
     cloud-key shape — is a finding only once you confirm it isn't a documented placeholder, a
     test-mode key (`sk_test_`, `AKIAIOSFODNN7EXAMPLE`, and similar), an unresolved template or
@@ -73,7 +73,7 @@ Where to look first (non-exhaustive — reason beyond this list):
   than the server does — a query param (`?debug=1`, `?test=true`), a header (`X-Debug-Mode`,
   `X-Test-Mode`), a cookie — is reachable by definition; a flag only an operator can set is not,
   unless it crosses a boundary a different team or service writes (exclusion rule A,
-  `stage-prompts.md`).
+  `agents/s4.md`).
 - Test/example/seed credentials still valid in production: default accounts from
   `seed.rb`/`seeds.py`/fixtures/migration scripts (`admin`/`admin`, a documented sample API key) —
   confirm the account authenticates against the production database, not just a test fixture, and

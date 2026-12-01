@@ -1,0 +1,11 @@
+{
+  "name": "security-scan",
+  "owner": {"name": "roundpilot"},
+  "plugins": [
+    {
+      "name": "security-scan",
+      "source": "./",
+      "description": "11-stage agentic security review run through Claude Code's own tools."
+    }
+  ]
+}

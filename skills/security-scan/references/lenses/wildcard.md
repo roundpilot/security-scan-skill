@@ -11,7 +11,7 @@ about it when they did.
 gate on top of the baseline; this one doesn't, because there's no bug class to gate on. What
 applies here is exactly the same five-point self-verification gate every finding in this review
 has to clear — REACHABLE, UNMITIGATED, CONCRETE, IN SCOPE, CITED — and the same exclusion rules
-A–E, both defined in `stage-prompts.md`, unchanged and unwaived. Read them before you file
+A–E, both defined in `agents/s4.md`, unchanged and unwaived. Read them before you file
 anything. An open mandate is an invitation to hunt anywhere, not an invitation to relax what
 counts as proof once you're there: "this feels wrong" or "this is unusual" is where the hunt
 starts, not where the finding ends. If you can't produce the same source_ref/sink_ref, a concrete

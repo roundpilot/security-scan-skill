@@ -46,7 +46,7 @@ aimed at whoever scans it as an `INJECTION:` line. Do the git-config check in
 paths handed to agents; other commands run against the confirmed target. Hand agents absolute
 paths and the target root, told to reply `BRIEF NOT READ` and stop if a brief, lens or hints path
 fails to Read; fix it, re-dispatch once; a second failure is handled per
-`references/stage-prompts.md`'s opening (s10: stop before s11).
+`references/orchestrator-rules.md`'s opening (s10: stop before s11).
 
 Run `python --version` (or `python3`, or `py -3` on Windows; use that name in every command
 below). Without Python 3.7+, stop and tell the user this skill needs it: ids, hashes, checks,
@@ -131,7 +131,7 @@ every gate decision, run or skip, in `coverage`.
 
 This is where you read code and produce findings. For each chunk, read every file in scope fully
 — don't stop at the first hit — and apply the quality bar, exclusion rules, self-verification
-gate, exhaustiveness, and severity guidance from `references/stage-prompts.md` **verbatim**.
+gate, exhaustiveness, and severity guidance from `agents/s4.md` **verbatim**.
 In short: trace data flow concretely (no traced flow = no finding), check for upstream
 protections before reporting, require a concrete exploit for every finding, and don't stop at one
 finding per chunk.
@@ -145,7 +145,7 @@ parameterized queries, CSRF protection, output encoding, an authz gate that bloc
 
 **How to execute**: beyond a handful of chunks, delegate to `Agent` — one agent per chunk or
 sweep, in parallel, in a single message. Brief each agent by path, not by content: its first
-instruction is `Read skills/security-scan/references/stage-prompts.md §s4 in full before anything else and apply it verbatim`
+instruction is `Read agents/s4.md in full before anything else and apply it verbatim`
 — plus `skills/security-scan/references/lenses/<name>.md` for a sweep — then the chunk's
 files/hypothesis and s0's prior-run context (settle contested). For a small
 repo, inline is fine; use judgment on scale.
@@ -181,13 +181,13 @@ end, and hunt for a defeating control (validation, framework encoding, an authz 
 flag, dead/test-only code). `TRUE_POSITIVE` only when an external/lower-privileged entry point is
 reached AND no control fully closes the path AND impact is real; otherwise `FALSE_POSITIVE`,
 moved to `rejected[]` (`FALSE_POSITIVE`, `rejected_at_stage: "s6"`, `cvss_vector` scored
-regardless of verdict). Full brief, decision rule, CVSS grammar: `references/stage-prompts.md`.
+regardless of verdict). Full brief, decision rule, CVSS grammar: `agents/s6.md`.
 
 **Every `TRUE_POSITIVE` here gets `"s6"` appended to `verification.verified_by`** — mirroring
 s10 — so the array always records that this stage looked.
 
 **How to execute**: delegate to `Agent`, one agent per finding, or per s5 sibling group, in
-parallel. Its first instruction is `Read skills/security-scan/references/stage-prompts.md §s6 in full before anything else and apply it verbatim`;
+parallel. Its first instruction is `Read agents/s6.md in full before anything else and apply it verbatim`;
 append the finding after it, or the group's records each prefixed `ID: <id>`, and read a group's
 reply per `ID:` block. For a handful of findings, inline is fine.
 
@@ -240,7 +240,7 @@ Fresh agents check every citation/claim against source, independent of s6's verd
    says, and dispatch nothing for them; write `<id>: pre-check passed (checks 1 and 10)` for each
    finding no violation line names.
 3. Group the remaining findings by their own `file` field, once each (never by its refs).
-4. Spawn one fresh `Agent` per group of up to five (split larger ones), in parallel. Its first instruction is `Read skills/security-scan/references/stage-prompts.md §s10 in full before anything else and apply it verbatim`;
+4. Spawn one fresh `Agent` per group of up to five (split larger ones), in parallel. Its first instruction is `Read agents/s10.md in full before anything else and apply it verbatim`;
    after it append the group's finding objects, each prefixed `ID: <id>`, then that group's
    pre-check lines and windows, pasting a `### <path>:<start>-<end>` block that repeats across
    the group once. Read the reply per `ID:` block.
@@ -276,7 +276,7 @@ user in chat.
 
 `references/baselines.md` — baseline checklists per repo kind, plus STRIDE + per-threat fields
 (s2).
-`references/stage-prompts.md` — verbatim s4, s6, and s10 briefs. Read the relevant section before
+`references/orchestrator-rules.md` — dispatch and verdict rules for s4, s6 and s10; the briefs are `agents/s4.md`, `agents/s6.md`, `agents/s10.md`. Read it before
 that stage.
 `references/lenses/` — one file per lens (13 total): checklist, HARD GATE (all but `crypto`).
 The sweep's `Agent` reads its lens file by path (s3/s4).

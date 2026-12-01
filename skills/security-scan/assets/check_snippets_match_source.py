@@ -2,7 +2,7 @@
 """Verify every findings[] entry's code_snippet, line range, and
 source_ref/sink_ref actually match the target repo's real source text.
 
-This is the mechanical check behind stage-prompts.md's s10 check #10:
+This is the mechanical check behind agents/s10.md's s10 check #10:
 `code_snippet` must match the actual source at the cited lines -- "not a
 paraphrase, not reformatted, not reconstructed from a different version of
 the file." A snippet that splices together two lines that are not actually
