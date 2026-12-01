@@ -68,7 +68,7 @@ def main():
     # pinned so a byte trim can't drop it from the orchestrator or any agent brief
     for needle in (GUARD, "`INJECTION:`", "git-config check", "`git ls-files -co --exclude-standard`",
                    "scan_prep.py", "prefilter.py", "assemble_findings.py", "apply_s10.py", "security-scan:s4",
-                   "CLAUDE.local.md"):
+                   "CLAUDE.local.md", "incremental"):
         if needle not in skill_text:
             problems.append("SKILL.md lacks %s" % needle)
     # the capture hook reads the marker the orchestrator writes
@@ -118,7 +118,8 @@ def main():
                 problems.append("%s lacks the upstream notice" % os.path.basename(doc))
     with open(CROSS_RUN, encoding="utf-8") as fh:
         cross_run = fh.read()
-    for needle in ("**Git-config check.**", "status --porcelain --ignore-submodules=dirty"):
+    for needle in ("**Git-config check.**", "status --porcelain --ignore-submodules=dirty", "## Incremental mode",
+                   "ledger.py diff", "No changes since run"):
         if needle not in cross_run:
             problems.append("cross-run.md lacks %s" % needle)
     # -I keeps a planted module in the target (the usual cwd) off sys.path

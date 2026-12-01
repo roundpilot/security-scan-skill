@@ -32,6 +32,8 @@ later run lives user-level, outside the target repository entirely:
     runs.json
     run-1/findings.json
     run-2/findings.json
+    ledger.json                              <- coverage ledger (assets/ledger.py)
+    survey-map.md, threat-model.md, boundary-files.json   <- s1-s2 state an incremental run reuses
     work/run-3/                              <- this run's work directory (scan-prep.json, agents/, s5.json, ...)
 ~/.claude/security-scan/active-run.json      <- marker while a scan runs (orchestrator-rules.md)
 ```
@@ -42,11 +44,20 @@ internals into a repository its owners didn't ask to have them in. Each run gets
 numbered directory holding that run's complete, verified `findings.json`; `runs.json` is the
 index across all of them for this one repository.
 
-`s0` reads this tree at the start of every run. `s11` writes to it at the end of every run: it
-copies this run's finished `findings.json` into a new `run-N/` directory and appends this run's
-summary to `runs.json`. In between, only this run's `work/run-<n>/` is written (by the scripts,
-the capture hook and the orchestrator's stage files, credentials masked); `s5` reads every prior
-`findings.json` for the carry-forward below.
+`s0` reads this tree at the start of every run. `s11` writes to it at the end of every run, in
+every mode: it copies this run's finished `findings.json` into a new `run-N/` directory, copies
+`ledger.json` from `<work-dir>/ledger/` and `survey-map.md`, `threat-model.md` and
+`boundary-files.json` from `<work-dir>` into `<memory-dir>`, and then appends this run's summary to
+`runs.json`:
+
+```bash
+python -I -c "import os,shutil,sys;os.makedirs(sys.argv[2],exist_ok=True);[shutil.copy(os.path.join(sys.argv[1],n),sys.argv[2]) for n in sys.argv[3:] if os.path.exists(os.path.join(sys.argv[1],n))]" "<from-dir>" "<to-dir>" <name> [<name> ...]
+```
+
+That copy command (it skips a name its source folder lacks) serves every copy in this file. In
+between, only this run's `work/run-<n>/` is written (by the scripts, the capture hook and the
+orchestrator's stage files, credentials masked), so a scan that stops before `s11` leaves no
+coverage credit or state behind; `s5` reads every prior `findings.json` for the carry-forward below.
 
 ## Deriving `repo-slug`
 
@@ -278,7 +289,8 @@ purpose: there a carried finding in a changed file kept its old verdict; now it 
    `.now`, and any prose field that quotes one), so a record from a run made before the
    redaction rule stops leaking on its next carry-forward. `s6` is skipped. `s10` skips it,
    subject to the snippet pre-check, only when the target is also unchanged as a whole: the prior run's `run.commit`
-   equals this run's and both runs have `dirty: false` (`findings-schema.md`). Otherwise (no
+   equals this run's and both runs have `dirty: false` (`findings-schema.md`; §Incremental mode
+   replaces this test in `incremental` mode). Otherwise (no
    commit, a different one, or a dirty tree) the record is still restored whole and skips `s6`, as
    v1.0 did, but is not in the skip set and goes to `s10`: reachability and preconditions can
    change in files a finding does not cite (middleware, route registration), and `s10` is what
@@ -367,10 +379,12 @@ chains — comparing this run's `chains[].id` set against a prior run's `chains[
 valid, complete recurrence check on its own, with no extra derivation step, because `chain_id` is
 already deterministic over its ordered steps.
 
-## Modes: `additive` vs `fresh`
+## Modes: `incremental`, `additive` and `fresh`
 
-`additive` is the default. `fresh` is what a user gets by asking for a "fresh scan" or to "ignore
-prior runs."
+`incremental` is the default once a prior run has saved the state it needs (§Incremental mode);
+until then `additive` is. `additive` (a full re-hunt that uses history as this file describes) and
+`fresh` stay available on request; `fresh` is what a user gets by asking for a "fresh scan" or to
+"ignore prior runs."
 
 **`fresh` does not mean the pipeline forgets.** `run.prior_runs` is a required field regardless of
 `mode` — there is no schema exception that lets a `fresh` run omit it — so run history is always
@@ -386,6 +400,119 @@ the contract is only that `s3`, `s5` and the end of `s10` must not act different
 The mode rule above covers `s11` too: in `fresh` mode `run.apparently_fixed` is `[]`, because
 fresh mode ignores history, so "Since last run" lists every finding as new and nothing as no
 longer detected. The run is still recorded for the next one, as above.
+
+`fresh` also restarts coverage: at `s0`, before `scan_prep.py`, run
+`python -I skills/security-scan/assets/ledger.py reset <memory-dir>`, so `s5` stages no prior
+ledger and the one `s11` saves holds only this run's reads.
+
+## Incremental mode
+
+A rescan that reviews what changed since the last run, re-checks each finding the change could
+affect and carries the rest. It needs what the last run saved in `<memory-dir>`: `ledger.json`,
+`survey-map.md`, `threat-model.md` and `boundary-files.json`; when one is missing (history from
+an older version, or a `fresh` run that stopped early), run `additive` instead. `SKILL.md` and the
+rest of this file apply except where this section says otherwise. In order:
+
+**1. s0.** As `SKILL.md` §0, passing `--prior` (the latest `run-N/findings.json`) to
+`scan_prep.py`, which fills `history_reachable` for the fix-checks, and `--mode incremental` to the
+contested command. Copy `survey-map.md`, `threat-model.md` and `boundary-files.json` from
+`<memory-dir>` into `<work-dir>` (copy command in §Storage layout), then compare the tree with
+the ledger:
+
+```bash
+python -I skills/security-scan/assets/ledger.py diff <memory-dir> <work-dir>
+```
+
+It writes `<work-dir>/changes.json`: `changed` (content differs from the ledger, added files
+included), `added`, `deleted`, `renamed` (`[old, new]` pairs, by git rename detection or identical
+content), `boundary_changed`, `lenses_changed` (lens files whose text changed), `uncovered`
+(attack-surface files never deep-dived at their current hash) and `coverage` (`deep_dived` and
+`attack_surface` before this run). Print its counts rather than counting by eye:
+
+```bash
+python -I -c "import json,sys;c=json.load(open(sys.argv[1],encoding='utf-8'));print(', '.join('%s %d'%(k,len(c[k])) for k in ('changed','added','deleted','renamed','lenses_changed','uncovered')),'| boundary_changed',c['boundary_changed'])" "<work-dir>/changes.json"
+```
+
+**Nothing changed** means `changed`, `deleted`, `renamed` and `lenses_changed` are all empty (a
+changed boundary file is a changed file). Step 2 is then skipped and step 3 plans only the
+coverage slice. With `uncovered` empty as well, no s4 agent is dispatched, `s7.json` is `[]`,
+`s8.json` is the prior run's chains less any step no longer in this run's `findings[]` (a chain
+left with no step is dropped), written after the s6-stage assembler run with:
+
+```bash
+python -I -c "import json,sys;L=lambda p:json.load(open(p,encoding='utf-8'));ids={f['id'] for f in L(sys.argv[2])['findings']};ch=[dict(c,steps=[s for s in c['steps'] if s in ids]) for c in L(sys.argv[1]).get('chains',[])];json.dump([c for c in ch if c['steps']],open(sys.argv[3],'w',encoding='utf-8'),indent=2)" "<prior findings.json>" "<output-dir>/findings.json" "<work-dir>/s8.json"
+```
+
+and the chat report at s11 opens with `No changes since run <N>.`, `<N>` being the prior run's
+number. Steps 4 to 7 still run, so the run record carries every finding forward, each contested id
+still gets its s6, and coverage is recorded.
+
+**2. s1 and s2: update, not rebuild.**
+- Classify each path in `added` and `changed`, and the new path of each `renamed` pair, by the
+  boundary-file rule (`orchestrator-rules.md` §s1); add those that qualify to
+  `<work-dir>/boundary-files.json`, and remove `deleted` paths and the old path of each renamed
+  pair. Then run `ledger.py diff` again: it reads the updated list, so a new middleware file sets
+  `boundary_changed` at once, as does deleting a file that was on the prior list. Every later step
+  reads this second `changes.json`.
+- Update `survey-map.md` for the changed, added, deleted and renamed files, within s1's limits (3 KB
+  or less, no source text or credential value).
+- Update `threat-model.md` the same way: every T-id keeps its number, a new threat takes the next
+  free one, and a threat whose boundary is gone is marked retired, never renumbered.
+
+**3. s3: the work plan.** Only this, each chunk and lens citing the T-ids it tests:
+- **Changed-file chunks:** the attack-surface files (code, config, template, CI/IaC, script) in
+  `changed`, grouped by module; hypothesis: what the change introduced or exposed. Each chunk
+  traces the callers of what changed, through re-exports and barrel files, rather than trusting an
+  import list.
+- **Lenses over the changed area** (the changed files and their modules in `survey-map.md`):
+  `obvious-things` over the changed files, test files included, and `history_leads`; every other
+  lens whose gate in `SKILL.md` §3 matches the changed files (an always-active lens always does).
+- **Whole-area reruns:** each lens in `lenses_changed`; and when `boundary_changed` is true, the
+  lenses that govern the changed boundary files: `access-control` and `web-protocol-auth` for auth,
+  session, middleware, routing, CORS/CSRF, DI or framework security config, `ai-llm` for LLM tool
+  registries and prompt builders, `iac` for CI, Docker and infrastructure files, each only when its
+  gate holds.
+- **Coverage slice:** `uncovered`, ranked as s3 ranks chunks (an unauthenticated entry point whose
+  data reaches a sink highest), chunked from the top until the slice holds about a quarter of
+  `coverage.attack_surface` files (rounded up); never less than one chunk.
+- No contested chunk (step 5 gives each contested id one s6) and no `wildcard`. Each lens not run
+  goes in `lenses_skipped` with reason `incremental: no change in its area` (`wildcard`:
+  `incremental: runs only in additive and fresh`).
+
+**4. Fix-checks, alongside s4.** After the last `ledger.py diff`, bundle them:
+
+```bash
+python -I skills/security-scan/assets/prefilter.py <work-dir> --fixcheck --history <memory-dir> --target <target> --mode incremental
+```
+
+It writes `<work-dir>/fixcheck/group-<k>.json` for every open confirmed finding of the last run
+whose cited files changed, were renamed or were deleted (every one when `boundary_changed` is
+true), and prints a `group-<k>: <ids>` line per bundle. Dispatch one `security-scan:fix-check`
+agent per bundle in the same message as the s4 wave, `description` `fix-check: group-<k>`; the
+prompt gives the target root and the absolute paths of the bundle, `scan-prep.json` and
+`survey-map.md`, and `agents/fix-check.md` is its brief, verbatim. A `fixed` verdict puts the id in
+`run.fixed`, unless s4 re-finds it and s6 confirms it: then it stays open, the verdict recorded as
+overridden. `still-present` and `inconclusive` refresh the record for s10 (an `inconclusive` one
+whose cited files are unchanged is carried as it was). `gap` sends the new path to s6, then s10;
+if s6 rejects it, the id is fixed. Failures: `orchestrator-rules.md` **Fix-check.**
+
+**5. s5.** `prefilter.py` with `--mode incremental` (`SKILL.md` §5, `--fixcheck-failed` per
+`orchestrator-rules.md`). Besides the additive rules, it restores whole, `status: carried`, with no
+s4 re-find needed, every open confirmed finding of the last run that is not contested, is in no
+fix-check bundle and has unchanged cited files (`--compare`) while `boundary_changed` is false; an
+s4 re-find of such an id is dropped as its duplicate. It puts each unsettled contested id's latest
+confirmed record into an s6 group unless s4 re-found it or a fix-check covers it. `s10-skip.json`
+lists the carried findings whose `verified_by` holds `"s10"` or `"s10-skipped-unchanged"`: in this
+mode that replaces the whole-tree commit and dirty test (§`s5`), and the snippet pre-check still
+applies. Then update the ledger, as in every mode (`orchestrator-rules.md` **Ledger.**).
+
+**6. s6 to s8.** As `SKILL.md`. s7 and s8 judge `findings[]` of the `findings.json` the s6-stage
+assembler wrote: carried, fix-checked, re-verified and new findings together, so chains across
+changed and unchanged code are kept and found.
+
+**7. s9 to s11.** `run.json` has `mode: "incremental"`. The assembler fills `run.fixed` from the
+fix-checks and the coverage totals from `ledger-totals.json`; `apply_s10.py` keeps fixed ids out
+of `run.apparently_fixed`. s11 renders and persists as in every mode (§Storage layout).
 
 ## ID stability
 

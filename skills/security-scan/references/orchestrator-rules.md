@@ -23,7 +23,8 @@ into a session started inside it.
 s5 would read as this run's: delete it before `scan_prep.py`. `scan_prep.py` exit 2 is a usage
 error or an unreadable `--prior`: fix it and re-run. Exit 3 wrote nothing: the scan continues only
 after the user removes the listed keys from the target's git config or points it at a fresh
-clone, and `scan_prep.py` then exits 0. Never write `scan-prep.json` yourself.
+clone, and `scan_prep.py` then exits 0. Never write `scan-prep.json` yourself. In `fresh` mode,
+reset the ledger first (`cross-run.md` §Modes).
 
 **Active-run marker.** After `scan_prep.py` exits 0, write the marker
 `~/.claude/security-scan/active-run.json`. While it exists, the plugin's capture hook
@@ -57,11 +58,12 @@ handler is not one.
 ## Dispatching s4, s6 and s10
 
 Dispatch each wave's agents by type — `security-scan:s4`, `security-scan:s6`,
-`security-scan:s10` — all in parallel, in a single message. Each agent's brief, `agents/s4.md`,
-`agents/s6.md` or `agents/s10.md` at the plugin root, is its system prompt, applied verbatim,
+`security-scan:s10`, and in an incremental s4 wave `security-scan:fix-check` — all in parallel, in
+a single message. Each agent's brief, `agents/s4.md`, `agents/s6.md`, `agents/s10.md` or
+`agents/fix-check.md` at the plugin root, is its system prompt, applied verbatim,
 never paraphrased: the briefs are the accumulated false-positive-suppression logic of the whole
 methodology, and paraphrasing them tends to quietly drop the precision they exist to add. Never
-run s4, s6 or s10 yourself, whatever the repo's size.
+run s4, s6, s10 or a fix-check yourself, whatever the repo's size.
 
 The prompt holds the absolute target root (repo-relative paths in the records resolve against it),
 the absolute paths of the inputs the stage's section in `SKILL.md` lists, and the task — never
@@ -79,12 +81,14 @@ delete the marker and tell the user.
 
 **Failure and re-dispatch.** An agent failed when its capture's `status` is not `ok` (read
 `<work-dir>/agents/*.json` after each wave), or when a script lists it: `prefilter.py`'s
-`failed agents: <ids>` (s4 agent ids), or the assembler's or `apply_s10.py`'s
-`re-dispatch: <ids>` (s6 and s10 finding ids). Fix a wrong input path and re-dispatch once with
-the same `description` (s6 and s10 ids as their paragraphs below say). Once the re-dispatch has
-replied, delete the failed capture `<work-dir>/agents/<agent-id>.json` (if there is no such file,
-leave it) — a capture whose `status` is not `ok`, or an s4 capture `prefilter.py` listed; never an
-`ok` s6 or s10 capture, whose other ids' verdicts still count. Then re-run the stage's script.
+`failed agents: <ids>` (s4 agent ids) or `failed fix-check agents: <ids>`, or the assembler's or
+`apply_s10.py`'s `re-dispatch: <ids>` (s6 and s10 finding ids). Fix a wrong input path and
+re-dispatch once with the same `description` (s6 and s10 ids as their paragraphs below say). Once
+the re-dispatch has replied, delete the failed capture `<work-dir>/agents/<agent-id>.json` (if
+there is no such file, leave it) — a capture whose `status` is not `ok`, or an s4 or fix-check
+capture `prefilter.py` listed; never an
+`ok` s6 or s10 capture, whose other ids' verdicts still count. Then re-run the stage's script
+(`prefilter.py` for s4 and fix-check agents).
 Each agent or id is re-dispatched at most once; after a second failure the stage's outcome below
 applies.
 
@@ -92,12 +96,37 @@ applies.
 sweep's lens moves from `lenses_run` to `lenses_skipped` with the reason; its capture stays, and
 s9 adds a `truncation_notes` entry for it.
 
+**Fix-check.** A fix-check agent is re-dispatched with the same bundle and `description`. When
+`prefilter.py`, re-run after that, still prints `fix-check unanswered: <ids>` (findings no valid
+reply covers), re-run it with `--fixcheck-failed <id>[,<id>...]` naming them, and pass that same
+flag on every later `prefilter.py` run. Each such finding is carried as it was, never fixed and
+never skipped at s10, and s9 adds one `truncation_notes` entry naming them.
+
 **s5.** `prefilter.py` prints `history: N runs`: fewer than `runs.json` lists means a wrong
 `--history` (fix it and re-run) or an `unreadable history:` run (note it in `truncation_notes`).
 `compare: every prior finding changed; check --target`: make `--target` the absolute repository
 root and re-run once (`cross-run.md` §`s5`). `failed agents: <ids>` names the s4 agents with no
 result; once their re-dispatches are in, it lists only second failures. `group-<k>: <ids>` lines
-are the s6 bundles.
+are the s6 bundles. `s5.json` holds `survivors` (the s6 candidates, bundled as `groups`),
+`rejected`, `restored` (prior records restored whole, carried ones included), `fixchecked`
+(fix-check records bound for s10), `fixed` (ids a fix-check found fixed), `overridden` (ids whose
+`fixed` verdict an s4 re-find takes to s6), `dropped` (s4 re-finds of a fix-checked or carried
+id), `moved` (new id to old id), `failed_agents`, `failed_fixcheck` (fix-check agent ids),
+`fixcheck_failed` and `fixcheck_unanswered` (finding ids); `s10-skip.json` lists the ids s10 may
+skip.
+
+**Ledger.** In every mode, once `prefilter.py` lists no s4 agent awaiting re-dispatch, stage the
+ledger and record this run's deep-dive reads (copy command: `cross-run.md` §Storage layout):
+
+```bash
+python -I -c "import os,shutil,sys;os.makedirs(sys.argv[2],exist_ok=True);[shutil.copy(os.path.join(sys.argv[1],n),sys.argv[2]) for n in sys.argv[3:] if os.path.exists(os.path.join(sys.argv[1],n))]" "<memory-dir>" "<work-dir>/ledger" ledger.json
+python -I skills/security-scan/assets/ledger.py update <work-dir>/ledger <work-dir> --run <n>
+```
+
+`update` writes `<work-dir>/ledger/ledger.json`, which s11 saves, and `<work-dir>/ledger-totals.json`,
+which every later assembler run reads for `coverage.deep_dived_total` and `attack_surface_total`.
+It never writes `<memory-dir>`, so a scan that stops before s11 credits no coverage. Exit 2 names
+bad input: fix it and re-run.
 
 **s6.** At the end of s6, write `run.json` and `coverage.json` (below), `[]` into `s7.json` and
 `s8.json`, and run the assembler command in `SKILL.md` §9. Exit 3 prints `re-dispatch: <ids>`:

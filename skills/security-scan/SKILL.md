@@ -18,15 +18,13 @@ description: >
 
 *Modified from [visa/visa-vulnerability-agentic-harness](https://github.com/visa/visa-vulnerability-agentic-harness) (Apache License 2.0, Copyright 2026 Visa, Inc.). See NOTICE for details.*
 
-You are about to act as an 11-stage static-application-security-testing pipeline, running the
-whole thing with your own tools instead of a separate scanner binary: survey → threat-model →
-decompose → deep-dive → prefilter → adversarial-verify → dedup → chain → emit/validate JSON →
-fact-verify → render. Each stage hardens the last; skipping one — especially s6 or s10 — is the
-single biggest cause of a false-positive-riddled report.
+You are about to act as an 11-stage static-application-security-testing pipeline, run with your
+own tools: survey → threat-model → decompose → deep-dive → prefilter → adversarial-verify → dedup →
+chain → emit/validate JSON → fact-verify → render. Each stage hardens the last; skipping one —
+especially s6 or s10 — is the single biggest cause of a false-positive-riddled report.
 
 Findings are **triage candidates for human review, not confirmed vulnerabilities** — say so in the
-report. Runs are non-deterministic; `references/cross-run.md` reconciles a second pass's
-differences across runs.
+report. Runs are non-deterministic; `references/cross-run.md` reconciles them across runs.
 
 ## 0. Before you start
 
@@ -58,7 +56,8 @@ the session from another folder.
 
 Then resolve run context per `references/cross-run.md`: derive `repo-slug`; `<memory-dir>` is
 `~/.claude/security-scan/<repo-slug>/`; its `runs.json` gives this run's `n` (1 when absent); set
-`mode` — `additive` (default) unless the user asked for a fresh scan ignoring history.
+`mode` — `incremental` when history allows (its §Incremental mode amends each stage), else
+`additive`; `fresh` (ignore history) or `additive` on request.
 `<work-dir>` is `<memory-dir>/work/run-<n>/`; `<output-dir>` is `<target-repo>/security-scan/`.
 Then (`--prior`: the latest prior `run-N/findings.json`):
 
@@ -109,7 +108,7 @@ sentences), assets (tag sensitivity `low|medium|high|critical`), trust boundarie
 untrusted input enters or privilege changes), and the threats at each boundary. The STRIDE
 walkthrough and the per-threat field list are in `references/baselines.md` — read them
 there, not from memory. Every boundary needs at least one threat; if none
-genuinely apply, say why rather than staying silent.
+genuinely apply, say why rather than staying silent. Save it as `<work-dir>/threat-model.md`.
 
 Classify the repo's kind(s) — can be more than one, each defined with its gate in
 `references/baselines.md` — and apply the matching baseline checklist there as a floor: keep an
