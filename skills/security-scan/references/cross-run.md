@@ -1,6 +1,6 @@
 # Cross-run memory reference
 
-Every `skills/security-scan/...`-rooted path below (e.g. `skills/security-scan/assets/finding_id.py`) resolves from wherever the skill is installed, such as `~/.claude/skills/security-scan/...` — not from this literal repo layout.
+Every `skills/security-scan/...`-rooted path below (e.g. `skills/security-scan/assets/finding_id.py`) resolves from this skill's base directory (the plugin's `skills/security-scan` folder) — not from this literal repo layout.
 
 ## Purpose
 
@@ -32,6 +32,8 @@ later run lives user-level, outside the target repository entirely:
     runs.json
     run-1/findings.json
     run-2/findings.json
+    work/run-3/                              <- this run's work directory (scan-prep.json, agents/, s5.json, ...)
+~/.claude/security-scan/active-run.json      <- marker while a scan runs (orchestrator-rules.md)
 ```
 
 Keeping machine state outside the target repo means it survives regardless of what happens to
@@ -42,8 +44,9 @@ index across all of them for this one repository.
 
 `s0` reads this tree at the start of every run. `s11` writes to it at the end of every run: it
 copies this run's finished `findings.json` into a new `run-N/` directory and appends this run's
-summary to `runs.json`. Nothing in between writes to it; `s5` reads every prior `findings.json` for
-the carry-forward below.
+summary to `runs.json`. In between, only this run's `work/run-<n>/` is written (by the scripts,
+the capture hook and the orchestrator's stage files, credentials masked); `s5` reads every prior
+`findings.json` for the carry-forward below.
 
 ## Deriving `repo-slug`
 
@@ -94,7 +97,7 @@ One `runs.json` per `repo-slug`, holding the full run history for that repositor
 
 ```json
 {
-  "schema_version": "1.1",
+  "schema_version": "1.2",
   "target_path": "...",
   "runs": [
     {
@@ -125,19 +128,21 @@ validated.
 
 ## What `s0` derives from run history
 
-**Git-config check.** Before any other git command in the target, run
+**Git-config check.** `assets/scan_prep.py` runs it before any other git command in the target:
 `git -C <target-repo> config --list --show-scope` (reading config runs nothing). If a `local` or
 `worktree` entry sets `core.fsmonitor`, `core.pager`, `diff.external`, `gpg.program`, or any
-`filter.*`, `diff.*.textconv`, `diff.*.command`, `gpg.*.program` or `hook.*` key, stop and ask the
-user: those make `git status` and `git log` run commands the repo chose. A fresh `git clone` never
-carries them. Run status as `git --no-optional-locks status --porcelain --ignore-submodules=dirty`,
+`filter.*`, `diff.*.textconv`, `diff.*.command`, `gpg.*.program` or `hook.*` key, it writes
+nothing, prints one `<scope> <key>` line each and exits 3: stop and ask the user, because those
+make `git status` and `git log` run commands the repo chose. A fresh `git clone` never carries
+them. It runs status as `git --no-optional-locks status --porcelain --ignore-submodules=dirty`,
 so it never rewrites the index, fires no hook and never runs git inside a submodule, whose own
-config this check does not read.
+config this check does not read. The orchestrator runs no git command in the target itself.
 
-Before `s1`, `s0` records `run.commit` (`git rev-parse HEAD`, null outside git) and `run.dirty`
-(true when that status command lists anything outside `<target-repo>/security-scan/`,
+`scan-prep.json` gives `s0` this run's `commit` (`git rev-parse HEAD`, null outside git) and
+`dirty` (true when that status command lists anything outside `<target-repo>/security-scan/`,
 untracked files included, and true outside git, since unknown counts as changed, so no `s10`
-skip happens there); `s5` compares them with the prior run's.
+skip happens there), which go into `run.commit` and `run.dirty`; `s5` compares them with the
+prior run's.
 
 `s0` loads every prior `run-N/findings.json` under this target's memory directory and derives
 three sets of finding ids. All three are scoped to *finding* ids only — chain continuity is a
@@ -225,28 +230,27 @@ adversarial-verification pass for that candidate, and only when the prior verdic
 describes this same sink in unchanged files (the first case below); every other known-confirmed
 candidate inherits history, never a verdict.
 
-`assets/file_hash.py` decides that. Every finding in a schema 1.1 `findings.json` carries
-`cited_file_hashes` (see `findings-schema.md`). `s5` runs:
+`assets/file_hash.py --compare` decides that. Every finding in a schema 1.1 `findings.json` carries
+`cited_file_hashes` (see `findings-schema.md`). `s5` is `assets/prefilter.py`, which runs the
+comparison in process, once per scan, as `file_hash.py --compare <prior findings.json> <target>`
+would:
 
 ```bash
-python skills/security-scan/assets/file_hash.py --compare <prior findings.json> <target>
+python -I skills/security-scan/assets/prefilter.py <work-dir> --target <target> --history <memory-dir> --mode <mode>
 ```
 
 `<prior findings.json>` is the highest-numbered `run-N/findings.json` under this target's memory
-directory; `<target>` is the repository root. Stdout is one finding id per line: every finding in
+directory (`--history`); `<target>` is the repository root. The comparison lists every finding in
 that document that is not provably unchanged. A finding counts as changed when it has no
 `cited_file_hashes`, when any entry is malformed or its hash differs from the file's current hash
 (or the file is gone), or when a file it cites — `file`, `source_ref`, `sink_ref` or
-`also_seen_at` — has no entry. On Windows each line ends in CRLF: strip the CR before matching
-ids.
+`also_seen_at` — has no entry.
 
-Check the exit status of `--compare` before reading its stdout. Exit 0 with empty stdout means
-nothing changed. Any non-zero exit means the comparison failed (it exits 2, with empty stdout, on
-an unreadable or invalid prior document or a missing `<target>`): treat every carried finding as
-changed, which is the second case below. Empty stdout after a failure is not "not listed".
-`--compare` is the only comparison. Never compare files, line numbers, or hashes by eye. If it
-lists every finding in the prior document, check that `<target>` is the absolute repository root
-and re-run once.
+A comparison that fails (an unreadable or invalid prior document, a missing `<target>`) treats
+every carried finding as changed, which is the second case below. `--compare` is the only
+comparison. Never compare files, line numbers, or hashes by eye. When it lists every finding in
+the prior document, `prefilter.py` prints `compare: every prior finding changed; check --target`:
+check that `<target>` is the absolute repository root and re-run once.
 
 Every `s5` report, candidate or `DUPLICATE_OF` rejection, whose `file`, `sink_symbol`, `sink_ref`
 and `vuln_class` equal a known-confirmed record's but whose `cwe` differs takes that record's
@@ -278,26 +282,20 @@ purpose: there a carried finding in a changed file kept its old verdict; now it 
    commit, a different one, or a dirty tree) the record is still restored whole and skips `s6`, as
    v1.0 did, but is not in the skip set and goes to `s10`: reachability and preconditions can
    change in files a finding does not cite (middleware, route registration), and `s10` is what
-   re-checks them. The mechanical snippet check, `assets/check_snippets_match_source.py`, still runs on
-   a restored record: a violation line (`<id>: <field>: ...`) that names a skipped finding removes
-   it from the skip set, and `s10` examines it like any other finding. Strip the CR from every
-   line of its output: violation lines `<id>: <field>: <message>`, a blank line and
-   `N violation(s)`, or for a pass the single line
-   `OK: N finding(s) checked against source under <target>`; then, after a blank line, the
-   `--windows` section, a `## <id>` block of `### <path>:<start>-<end>` windows for **every**
-   finding. Key pass/fail on the violation lines only. Proceed only on exit 0 (no violations) or 1
-   (violations listed); any other exit (2) means nothing was checked, so fix the invocation and
-   re-run it **once** before writing any pre-check line or finalising the skip set. If every
-   finding has a `file:` violation line saying its file does not exist under target root, the
-   `<target>` argument is wrong:
-   fix it and re-run (this counts as the one re-run). If the re-run also exits other than 0 or 1,
-   empty the skip set and dispatch every finding to `s10` without pre-check lines or windows, as a
-   failed `--compare` treats every carried finding as changed; a second failure is never retried,
-   whatever its `error:` line names. Empty output after a failure is never a pass. The skip set
-   holds only records this run restored whole in an unchanged tree; a restored record that `s7`
-   gave an `also_seen_at` entry is not in it. After that check, `s10` appends
-   `"s10-skipped-unchanged"` to `verification.verified_by` (once, if absent) on each finding it
-   finally skips and on no other, because the mark asserts a fact only `s10` knows.
+   re-checks them. `prefilter.py` writes the ids eligible for the skip to `s10-skip.json` in the
+   work directory. The mechanical snippet check, `assets/check_snippets_match_source.py`, still
+   runs on a restored record: a violation (`<id>: <field>: ...`) that names a skipped finding
+   removes it from the skip set, and `s10` examines it like any other finding. Its
+   `--write-bundles` run (`--skip-ids`, `--restored`) applies that and leaves every other
+   skip-listed finding out of the `s10` bundles. Proceed only on its exit 0 (no violations) or 1
+   (violations listed); any other exit (2) means nothing was checked: fix the invocation and
+   re-run it **once** (`orchestrator-rules.md`); a second failure stops the scan before `s11`,
+   since `s10` is never skipped. Empty output after a failure is never a pass. The skip set holds
+   only records this run restored whole in an unchanged tree; a restored record that `s7` gave an
+   `also_seen_at` entry is not in it. After the verdicts, `assets/apply_s10.py` appends
+   `"s10-skipped-unchanged"` to `verification.verified_by` (once, if absent) on each finding `s10`
+   finally skips and on no other, because the mark asserts a fact only `s10` knows, and counts
+   them into `coverage.stage_counts.s10_skipped_unchanged`.
 2. **Anything else** that is not contested: `--compare` lists the id (or failed), the prior run
    has no `cited_file_hashes` (it predates schema 1.1), the `sink_ref`s differ, the prior record's
    `verified_by` has neither `"s10"` nor `"s10-skipped-unchanged"`, or the id is absent from that
@@ -422,11 +420,11 @@ every cross-run comparison in this document instead of failing loudly. Always ru
 `skills/security-scan/assets/finding_id.py`:
 
 ```bash
-python skills/security-scan/assets/finding_id.py <path> <cwe|-> <sink_symbol>
+python -I skills/security-scan/assets/finding_id.py <path> <cwe|-> <sink_symbol>
 ```
 
 ```bash
-python skills/security-scan/assets/finding_id.py --chain <step_id> [<step_id> ...]
+python -I skills/security-scan/assets/finding_id.py --chain <step_id> [<step_id> ...]
 ```
 
 Pass `-` for `<cwe|->` when the finding has no CWE. If `<path>` could itself be misread as a flag
@@ -434,7 +432,7 @@ Pass `-` for `<cwe|->` when the finding has no CWE. If `<path>` could itself be 
 the POSIX end-of-options marker instead of the bare form:
 
 ```bash
-python skills/security-scan/assets/finding_id.py -- <path> <cwe|-> <sink_symbol>
+python -I skills/security-scan/assets/finding_id.py -- <path> <cwe|-> <sink_symbol>
 ```
 
 The chain form's inputs are ordered, and order is significant: `chain_id` hashes the sequence of

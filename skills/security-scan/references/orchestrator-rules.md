@@ -1,29 +1,157 @@
-# Orchestrator rules — dispatching and applying the s4, s6 and s10 briefs
+# Orchestrator rules — s0 checks, dispatching s4, s6 and s10, and applying their results
 
 *Modified from [visa/visa-vulnerability-agentic-harness](https://github.com/visa/visa-vulnerability-agentic-harness) (Apache License 2.0, Copyright 2026 Visa, Inc.). See NOTICE for details.*
 
-Every `skills/security-scan/...`-rooted path below (e.g. `skills/security-scan/assets/finding_id.py`) resolves from wherever the skill is installed, such as `~/.claude/skills/security-scan/...` — not from this literal repo layout.
+Every `skills/security-scan/...`-rooted path below (e.g. `skills/security-scan/assets/finding_id.py`) resolves from this skill's base directory (the plugin's `skills/security-scan` folder), not from this literal repo layout. `<target>`, `<memory-dir>`, `<work-dir>` and `<output-dir>` are as `SKILL.md` §0 defines them; hand them to scripts and agents as absolute paths, `~` expanded.
 
-The s4, s6 and s10 briefs are `agents/s4.md`, `agents/s6.md` and `agents/s10.md` at the plugin root.
-Point each `Agent` you spawn for s4, s6 or s10 at its brief file by path, telling it to read the file
-in full before anything else and apply it verbatim, never paraphrased, and to reply `BRIEF NOT READ`
-and stop if it cannot read the brief, lens or hints path it was pointed at (any other failed Read is
-evidence for its task, not a reason to stop) — the briefs are the accumulated false-positive-suppression
-logic of the whole methodology. Paraphrasing them tends to quietly drop the precision they exist to
-add. Every dispatch includes the absolute target root, and repo-relative paths in the records resolve
-against it.
+## s0
 
-The orchestrator fixes the path and re-dispatches once. After a second `BRIEF NOT READ`: an
-**s4** chunk or sweep is recorded in `coverage` as not examined (a chunk is left out of
-`chunks_completed`, a sweep's lens moves from `lenses_run` to `lenses_skipped`); an **s6**
-candidate is verified inline, which s6 allows; an **s10** dispatch stops the scan before s11
-and is reported to the user, because s10 never runs inline and the s10 stage as a whole is never skipped. Nothing is
-rendered from a document with unchecked findings.
+**Start-outside check.** This prints every `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `.mcp.json`
+and `.claude` anywhere in the target when the session's working directory (`<session-dir>`) and
+the target overlap, either inside the other; it prints nothing otherwise:
+
+```bash
+python -I -c "import os,sys;c,t=(os.path.normcase(os.path.realpath(p))+os.sep for p in sys.argv[1:3]);n={'CLAUDE.md','CLAUDE.local.md','AGENTS.md','.mcp.json','.claude'};print(*[os.path.join(d,x) for d,s,f in os.walk(t) for x in s+f if x in n] if c.startswith(t) or t.startswith(c) else [],sep=chr(10))" "<session-dir>" "<target>"
+```
+
+Any line printed: stop, and tell the user to start a new Claude Code session from a folder outside
+the target and give it the target's path, because the target's own instructions and settings load
+into a session started inside it.
+
+**Work directory.** A `<work-dir>` left by an aborted scan holds that scan's agent results, which
+s5 would read as this run's: delete it before `scan_prep.py`. `scan_prep.py` exit 2 is a usage
+error or an unreadable `--prior`: fix it and re-run. Exit 3 wrote nothing; the scan has not
+started.
+
+**Active-run marker.** After `scan_prep.py` exits 0, write the marker
+`~/.claude/security-scan/active-run.json`. While it exists, the plugin's capture hook
+(`hooks/capture.py`) copies the reply of every `security-scan:` agent in this session into
+`<work-dir>/agents/`; a null `session_id` means any session.
+
+```bash
+python -I -c "import json,os,sys;p=os.path.expanduser('~/.claude/security-scan/active-run.json');os.makedirs(os.path.dirname(p),exist_ok=True);json.dump({'work_dir':sys.argv[1],'session_id':os.environ.get('CLAUDE_CODE_SESSION_ID')},open(p,'w',encoding='utf-8'))" "<work-dir>"
+```
+
+Delete it at the end of s11 and whenever the scan stops earlier, for any reason:
+
+```bash
+python -I -c "import os;p=os.path.expanduser('~/.claude/security-scan/active-run.json');os.path.exists(p) and os.remove(p)"
+```
+
+`run.json` needs these `scan-prep.json` fields; print them rather than counting `files` by eye:
+
+```bash
+python -I -c "import json,sys;d=json.load(open(sys.argv[1],encoding='utf-8'));print(json.dumps(dict(target_path=d['target_path'],repo_slug=d['repo_slug'],commit=d['commit'],dirty=d['dirty'],file_count=len(d['files']))))" "<work-dir>/scan-prep.json"
+```
+
+## s1: `boundary-files.json`
+
+A JSON list of the repo-relative paths of every security-boundary file: one whose change can alter
+the protection of other files — middleware, proxies, route registration and routing config, auth
+and session code, CORS/CSRF config, DI wiring, framework security config (`next.config.*` and the
+like), LLM tool registries and prompt builders, and CI/Docker/IaC files. An individual route
+handler is not one.
+
+## Dispatching s4, s6 and s10
+
+Dispatch each wave's agents by type — `security-scan:s4`, `security-scan:s6`,
+`security-scan:s10` — all in parallel, in a single message. Each agent's brief, `agents/s4.md`,
+`agents/s6.md` or `agents/s10.md` at the plugin root, is its system prompt, applied verbatim,
+never paraphrased: the briefs are the accumulated false-positive-suppression logic of the whole
+methodology, and paraphrasing them tends to quietly drop the precision they exist to add. Never
+run s4, s6 or s10 yourself, whatever the repo's size.
+
+The prompt holds the absolute target root (repo-relative paths in the records resolve against it),
+the absolute paths of the inputs the stage's section in `SKILL.md` lists, and the task — never
+source text, records or a brief. An s4 agent's `description` starts `chunk: <name>` or
+`lens: <lens-name>`. An agent that cannot read an input replies `INPUT NOT READ: <path>` and
+nothing else (any other failed Read is evidence for its task, not a reason to stop).
+
+**Capture.** The hook writes each reply, credentials masked, to `<work-dir>/agents/<agent-id>.json`
+(`status` `ok`, `input-not-read` or `unparsed`); the scripts read replies only from there, and
+every dispatch gets a fresh agent id, hence a fresh file. After each wave, `<work-dir>/agents/`
+must have gained one file per agent dispatched. Fewer, or a `<work-dir>/hook-errors.log`, means
+capture is not working (the plugin is not installed or enabled, or the marker is wrong): stop,
+delete the marker and tell the user.
+
+Each id or agent is re-dispatched at most once; after a second failure the stage's outcome below
+applies.
+
+**s4.** A reply that is `INPUT NOT READ: <path>`, an error, or not exactly one fenced `json` block
+failed. Fix a wrong path and re-dispatch that chunk or sweep once with the same `description`;
+once the re-dispatch has replied, delete the failed capture `<work-dir>/agents/<agent-id>.json`
+(the id the Agent tool reported) so s5 and s9 do not count it. A second failure is a coverage
+gap: the chunk is left out of `chunks_completed`, or the sweep's lens moves from `lenses_run` to
+`lenses_skipped` with the reason; its capture stays, and s9 adds a `truncation_notes` entry for
+it.
+
+**s5.** `prefilter.py` prints `history: N runs`: fewer than `runs.json` lists means a wrong
+`--history` (fix it and re-run) or an `unreadable history:` run (note it in `truncation_notes`).
+`compare: every prior finding changed; check --target`: make `--target` the absolute repository
+root and re-run once (`cross-run.md` §`s5`). `failed agents: <ids>` names the s4 agents with no
+result; it must list only second failures. `group-<k>: <ids>` lines are the s6 bundles.
+
+**s6.** At the end of s6, write `run.json` and `coverage.json` (below), `[]` into `s7.json` and
+`s8.json`, and run the assembler command in `SKILL.md` §9. Exit 3 prints `re-dispatch: <ids>`:
+ids whose s6 block is missing, repeated, shared, conflicting or unparsable. When it lists every
+id of a group, re-dispatch that group's bundle; otherwise re-dispatch each listed id alone, from a
+one-record bundle cut from its `s6/group-<k>.json`:
+
+```bash
+python -I -c "import json,sys;d=json.load(open(sys.argv[1],encoding='utf-8'));d=d['findings'] if isinstance(d,dict) else d;json.dump([r for r in d if r['id']==sys.argv[3]],open(sys.argv[2],'w',encoding='utf-8'),indent=2)" "<source>" "<work-dir>/s6/one-<id>.json" "<id>"
+```
+
+Then re-run the assembler. An id it lists again stops the scan before s7: delete the marker and
+tell the user which ids s6 could not verify; nothing is assembled with an unverified candidate.
+On exit 0, `findings[]` of the `findings.json` it wrote is the confirmed set s7 and s8 judge,
+restored records included; s9 runs the assembler again with their `s7.json` and `s8.json`.
+
+**s9 inputs.** `run.json` is the `run` object of `findings-schema.md` without `fixed` and
+`apparently_fixed`, which the assembler adds: `id` (`<repo-slug>-run-<n>`), `n`, `target_path`,
+`repo_slug`, `commit`, `dirty` and `file_count` (from the command in s0 above), `date` (ISO 8601
+beginning `YYYY-MM-DD`), `tech_stack` (s1), `mode`, and `prior_runs`, one `{n, date,
+findings_count}` per `runs.json` entry (`findings_count` is its `findings`). `coverage.json`
+holds `chunks_planned`, `chunks_completed`, `lenses_run`, `lenses_skipped` (`{lens, reason}`
+each) and `truncation_notes`; the assembler computes the rest. Exit 2 names bad input, such as an
+`s7.json` id that is not in `findings[]`: fix the file and re-run.
+
+**s10.** The bundler (`check_snippets_match_source.py --write-bundles`) exiting 2 checked
+nothing: fix the invocation and re-run it once. When every finding has a `file:` violation saying
+its file does not exist under the target root, the `<target>` argument is wrong; fixing it counts
+as that re-run. A second failure stops the scan before s11: delete the marker and tell the user.
+Never dispatch s10 without a bundle, and never skip the stage; with no `group-` line, still run
+`apply_s10.py`, which stamps and counts the skipped findings. `apply_s10.py` prints a tally,
+`id <old> -> <new>` and chain changes, the validator's violations, and:
+
+- `re-dispatch: <ids>` — nothing was applied for these ids (`Applying the verdict` below). Re-run
+  the bundler (it re-bundles every finding), dispatch once more each bundle that holds a listed
+  id, and re-run `apply_s10.py`; it applies each id's block once and ignores the rest. An id
+  listed again stops the scan before s11 and is reported to the user: s10 never runs inline and
+  the s10 stage as a whole is never skipped. Nothing is rendered from a document with unchecked
+  findings.
+- `fresh s6: <ids>` — restores voided by an s10 correction. For each id, cut a one-record bundle
+  from `<output-dir>/findings.json` with the command above, dispatch one `security-scan:s6`
+  agent on it, and apply its verdict to `findings.json` yourself, as s9 would: `TRUE_POSITIVE` at
+  7/10 or more appends `"s6"` to `verification.verified_by` and takes the reply's `cvss_vector`;
+  anything else moves the finding to `rejected[]` with `rejected_at_stage: "s6"`,
+  `duplicate_of: null` and the reply's `cvss_vector` — `FALSE_POSITIVE` carrying its `sink_ref`
+  and `cited_file_hashes`, a weaker `TRUE_POSITIVE` as `LOW_CONFIDENCE` — and out of every
+  chain's `steps` (drop a chain left empty; re-derive the others' `id` with
+  `skills/security-scan/assets/finding_id.py --chain`). Then re-run `apply_s10.py` to re-fill
+  `run.apparently_fixed` and validate; it
+  repeats the `fresh s6:` line, which needs no second pass. A second s6 failure stops the scan
+  before s11.
+- Exit 2 names the problem (a document that fails validation, or `--history` loading no prior run
+  while `run.prior_runs` lists some): fix it and re-run. Exit 1: fix the violations it lists in
+  `findings.json` and re-run.
 
 **Applying the verdict:**
 
-For a group, every id sent needs exactly one block of its own; re-dispatch, alone, any id whose
-block is missing, repeated or shared, and apply nothing for it until its own block arrives.
+`skills/security-scan/assets/apply_s10.py` applies these rules to the captured s10 replies; never
+apply an s10 verdict by hand.
+
+For a group, every id sent needs exactly one block of its own; re-dispatch any id whose block is
+missing, repeated or shared, and apply nothing for it until its own block arrives.
 
 On every finding it processes and does not move to `rejected[]` — that is, on
 both `VERIFIED` and `CORRECTED` — append `"s10"` to the finding's
@@ -75,7 +203,12 @@ stage ever looked at the finding, so it is never skipped.
   this finding reached you. If fact-checking turns up evidence bearing on
   exploitability, put it in `reason`; do not use it to overturn s6's verdict.
 
-Re-run the schema validator
-(`python skills/security-scan/assets/validate_findings.py <output-dir>/findings.json`)
-after applying any `CORRECTED` or `REJECTED` result, before treating `findings.json`
-as final.
+Either outcome can break a chain: `REJECTED` removes an id `chains[].steps` may cite (the chain
+loses that step; one left with none is dropped), and a recomputed `id` replaces its `steps` entry.
+Either way the chain's own `id` is re-derived with `finding_id.py --chain` over the updated
+`steps` — a stale hash is well-formed and the validator won't catch it. A `CORRECTED:` that
+changes `file`, `source_ref`, `sink_ref` or `also_seen_at` re-hashes that finding's
+`cited_file_hashes` with `skills/security-scan/assets/file_hash.py` so they stay complete.
+
+`apply_s10.py` re-runs the schema validator on the document it writes; only its exit 0, with no
+`re-dispatch:` line, makes `findings.json` final.

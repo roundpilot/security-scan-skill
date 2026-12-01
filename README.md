@@ -25,7 +25,7 @@
 
 security-scan reads a codebase the way a careful human auditor would, not the way a linter does. It starts by mapping the surface — the languages in play, where untrusted input enters, which dangerous operations that input could reach — before it commits to reading a single line in anger. Only once it has that mental model does it decide, deliberately, what's worth attacking: which chunks of code sit on a plausible path from an entry point to a sink, ranked by how directly the two connect.
 
-Then it attacks. Every chunk gets read in full, data flow traced first and guessed at never — no confirmed flow, no finding. But a bug this pipeline found is also the bug it's most motivated to believe, so nothing that comes out of a deep-dive is trusted yet. The pipeline spends as much effort trying to *kill* each finding as it spent producing it, and it does that twice, from two angles, in two passes that do not share context with the stage that made the original claim (stage 6 may verify inline on a very small run; stage 10 never does).
+Then it attacks. Every chunk gets read in full, data flow traced first and guessed at never — no confirmed flow, no finding. But a bug this pipeline found is also the bug it's most motivated to believe, so nothing that comes out of a deep-dive is trusted yet. The pipeline spends as much effort trying to *kill* each finding as it spent producing it, and it does that twice, from two angles, in two passes that do not share context with the stage that made the original claim.
 
 The first pass, stage 6, asks whether a finding is actually exploitable. A fresh agent reopens the cited file itself — the earlier description is a claim, not evidence — walks the call chain outward looking for a real external entry point, and hunts specifically for whatever would defeat it: validation, framework encoding, an auth gate, a feature flag, code that's simply never called. Only a finding that survives being actively disbelieved earns a `TRUE_POSITIVE` verdict.
 
@@ -50,7 +50,7 @@ Whatever survives both passes gets written to exactly one document, `findings.js
 3. **Decompose** — turn the survey and threat model into a risk-ranked hunting plan of chunks, plus repo-wide specialist-lens sweeps.
 4. **Deep-dive** — read every file in scope in full, trace data flow concretely, and write a finding only where there's a concrete exploit.
 5. **Prefilter** — mechanically drop test-path noise, hallucinated file references, low-confidence findings, and near-duplicates.
-6. **Adversarial verify** — a fresh agent per finding, or per same-function sibling group (inline on a very small run), tries to prove each wrong: real entry point, no defeating control, real impact.
+6. **Adversarial verify** — a fresh agent per finding, or per same-function sibling group, tries to prove each wrong: real entry point, no defeating control, real impact.
 7. **Dedup** — collapse findings that describe the same underlying defect into one, keeping "also seen at" locations.
 8. **Chain analysis** — look at the whole surviving finding set together and connect bugs that are worse combined than alone.
 9. **Emit + validate JSON** — assemble `findings.json`, derive every id mechanically, and validate it against the schema.
@@ -61,82 +61,38 @@ Whatever survives both passes gets written to exactly one document, `findings.js
 
 **Claude Code only.** Other coding agents, such as Codex, Cursor and Antigravity, aren't supported or tested: the scan's independent checks rely on Claude Code's subagents.
 
-### Recommended: `skills` CLI
+security-scan is a Claude Code plugin: the skill, three scan agents that can only read files (Read, Grep and Glob; no shell, no writes), and a hook that saves their results for the pipeline's scripts. Install the whole plugin; copying the skill folder on its own no longer works.
 
-**Global — available in every project (recommended):**
-
-```bash
-npx skills add https://github.com/roundpilot/security-scan-skill --skill security-scan --global -a claude-code
-```
-
-Installs once into `~/.claude/skills/security-scan`, available in every project you open in Claude Code. "Verify Installation" below assumes this form.
-
-**Project-local — this repository only:**
+### From GitHub
 
 ```bash
-npx skills add https://github.com/roundpilot/security-scan-skill --skill security-scan -a claude-code
+claude plugin marketplace add roundpilot/security-scan-skill
+claude plugin install security-scan@security-scan
 ```
 
-Installs into the current project's own `.claude/skills/security-scan`, usable only while Claude Code is running inside that project.
+Inside a session, the same two steps are `/plugin marketplace add roundpilot/security-scan-skill` and `/plugin install security-scan@security-scan`. To update later, run `claude plugin marketplace update security-scan`, then `/reload-plugins` or start a new session.
 
-### Manual install
-
-The skill is one self-contained directory, `skills/security-scan`, with no build step. Cloning the repo and copying that one directory into Claude Code's skills folder is the entire installation.
-
-#### macOS / Linux
+### From a local clone (development)
 
 ```bash
-git clone https://github.com/roundpilot/security-scan-skill /tmp/security-scan-skill
-mkdir -p ~/.claude/skills
-rm -rf ~/.claude/skills/security-scan
-cp -R /tmp/security-scan-skill/skills/security-scan ~/.claude/skills/security-scan
-rm -rf /tmp/security-scan-skill
+git clone https://github.com/roundpilot/security-scan-skill
+claude plugin marketplace add ./security-scan-skill
+claude plugin install security-scan@security-scan
 ```
 
-#### Windows (PowerShell)
+The marketplace is the clone's own folder (`.claude-plugin/marketplace.json`). After pulling or editing, run `claude plugin marketplace update security-scan`, then `/reload-plugins`.
 
-```powershell
-git clone https://github.com/roundpilot/security-scan-skill "$env:TEMP\security-scan-skill"
-New-Item -ItemType Directory -Force -Path "$env:USERPROFILE\.claude\skills" | Out-Null
-Remove-Item -Recurse -Force -ErrorAction SilentlyContinue "$env:USERPROFILE\.claude\skills\security-scan"
-Copy-Item -Recurse -Force "$env:TEMP\security-scan-skill\skills\security-scan" "$env:USERPROFILE\.claude\skills\security-scan"
-Remove-Item -Recurse -Force "$env:TEMP\security-scan-skill"
-```
-
-**Update later:** `cp -R` / `Copy-Item -Recurse` only overwrite in place when the destination is *absent* — run against an existing install, both instead copy the source folder *into* it, leaving a stale nested `security-scan/security-scan/` while the old copy stays in charge at the path Claude Code actually reads. The `rm -rf` / `Remove-Item` line already in each block above exists precisely to prevent that, so **the same commands are safe to rerun verbatim** for every update: they clear the destination before every copy, first install or tenth.
-
-<details>
-<summary>No git? Download the ZIP instead (click to expand)</summary>
-
-**macOS / Linux:**
-```bash
-curl -L https://github.com/roundpilot/security-scan-skill/archive/refs/heads/main.zip -o security-scan-skill.zip
-unzip security-scan-skill.zip
-mkdir -p ~/.claude/skills
-rm -rf ~/.claude/skills/security-scan
-cp -R security-scan-skill-main/skills/security-scan ~/.claude/skills/security-scan
-rm -rf security-scan-skill.zip security-scan-skill-main
-```
-
-**Windows (PowerShell):**
-```powershell
-Invoke-WebRequest -Uri "https://github.com/roundpilot/security-scan-skill/archive/refs/heads/main.zip" -OutFile security-scan-skill.zip
-Expand-Archive security-scan-skill.zip -DestinationPath .
-New-Item -ItemType Directory -Force -Path "$env:USERPROFILE\.claude\skills" | Out-Null
-Remove-Item -Recurse -Force -ErrorAction SilentlyContinue "$env:USERPROFILE\.claude\skills\security-scan"
-Copy-Item -Recurse -Force "security-scan-skill-main\skills\security-scan" "$env:USERPROFILE\.claude\skills\security-scan"
-Remove-Item -Recurse -Force security-scan-skill.zip, security-scan-skill-main
-```
-
-To update later, run the same commands again — the `rm -rf` / `Remove-Item` line clears the previous install first, so it's always safe to repeat verbatim.
-
-</details>
+**Upgrading from v1.3 or earlier:** those versions installed a bare skill. Delete `~/.claude/skills/security-scan` (Windows: `%USERPROFILE%\.claude\skills\security-scan`) so the old copy can't run instead of the plugin.
 
 ## ✅ Verify Installation
 
-1. Start a new Claude Code session in any project.
-2. Ask "what skills do you have available?" — `security-scan` should be in the list. This is the reliable check: it doesn't depend on how you phrase a request.
-3. Alternatively, ask it to **"security scan this repo"** (or "audit this codebase for vulnerabilities," "pentest this project," or any close variant). Before it reads a single file, the skill should normally ask you to confirm two things: the target repo path, and that you're authorized to assess it. It's allowed to skip that when you've already made both obvious from context (e.g. "scan my repo at ~/foo, I own it") — so proceeding straight to reading code isn't on its own proof the skill is missing. Check 2 above is the one to trust.
+1. Start a new Claude Code session in a folder outside any repo you plan to scan.
+2. Ask "what skills do you have available?" — `security-scan:security-scan` should be in the list. This is the reliable check: it doesn't depend on how you phrase a request.
+3. Alternatively, ask it to **"security scan the repo at <path>"** (or "audit this codebase for vulnerabilities," "pentest this project," or any close variant), or run `/security-scan:security-scan`. Before it reads a single file, the skill should normally ask you to confirm two things: the target repo path, and that you're authorized to assess it. It's allowed to skip that when you've already made both obvious from context (e.g. "scan my repo at ~/foo, I own it") — so proceeding straight to reading code isn't on its own proof the skill is missing. Check 2 above is the one to trust.
+
+## ▶️ Running a Scan
+
+Start Claude Code in a folder outside the repository you want to scan (an empty folder works) and give the scan the repo's path. A repo's own `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `.mcp.json` or `.claude/` settings load into a session started inside it, so the scan stops if you start it there while any of them exist. Working files go to `~/.claude/security-scan/<repo-slug>/`; the reports go to `<target-repo>/security-scan/`.
 
 ## 🎯 What You Get
 
@@ -178,7 +134,7 @@ To ignore history and start clean, ask for a **fresh scan**. Every finding goes 
 ## 🛡️ Design Principles
 
 - **Only report what you can exploit.** A concrete payload and a concrete effect, stated in one sentence — "could potentially" isn't a finding, it's a hunch that hasn't finished being checked.
-- **The agent that fact-checks a finding is never the agent that found it.** Stage 10 always uses fresh agents with no context from, and no stake in, the pass that produced the original claim; stage 6 does too, except on a very small run where the orchestrator may verify inline.
+- **The agent that fact-checks a finding is never the agent that found it.** Stages 6 and 10 always use fresh agents with no context from, and no stake in, the pass that produced the original claim.
 - **Severity requires impact, not a scary bug-class name.** "SQL injection" isn't a severity; "unauthenticated SQL injection reachable from the internet" is. Preconditions, access level, and blast radius get written down before a tier gets assigned.
 - **Defense-in-depth gaps are not vulnerabilities.** Code that works as designed, or that's already covered by a control elsewhere on the path, doesn't become a finding just because some other layer is theoretically absent.
 - **Every claim is checked against source before it reaches you.** Not just whether a finding is exploitable — whether the file, the line, the function name, and the code snippet it cites actually exist. That's what stage 10 is for.

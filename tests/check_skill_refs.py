@@ -24,6 +24,11 @@ PY_C = re.compile(r"\b(?:python3?|py -3)(?: -(?!I\b)\w+(?: [^-\s]\S*)?)* -c\b")
 REF = re.compile(r"`((?:references|assets)/[A-Za-z0-9_./-]+)`")
 # rooted paths, any first segment and bare directories included; the greedy run ends at a path boundary and never on a dot
 ROOTED = re.compile(r"skills/security-scan/([A-Za-z0-9_./-]*[A-Za-z0-9_/-])")
+# agent briefs live at the plugin root; plugin agents are dispatched as security-scan:<name>
+AGENT_REF = re.compile(r"`agents/([A-Za-z0-9_.-]+\.md)`")
+AGENT_TYPE = re.compile(r"`security-scan:([a-z0-9-]+)`")
+MARKER = ".claude/security-scan/active-run.json"
+ORCH = os.path.join(SKILL_DIR, "references", "orchestrator-rules.md")
 
 
 def check_refs(path, problems):
@@ -36,6 +41,11 @@ def check_refs(path, problems):
     for rel in sorted(set(REF.findall(text)) | set(ROOTED.findall(text))):
         if not os.path.exists(os.path.join(SKILL_DIR, rel)):
             problems.append("%s cites a path that does not exist: %s" % (label, rel))
+    for name in sorted(set(AGENT_REF.findall(text)) | {n + ".md" for n in AGENT_TYPE.findall(text)}):
+        if not os.path.exists(os.path.join(AGENTS, name)):
+            problems.append("%s cites an agent that does not exist: agents/%s" % (label, name))
+    if "BRIEF NOT READ" in text:
+        problems.append("%s still contains BRIEF NOT READ" % label)
     return text
 
 
@@ -54,9 +64,17 @@ def main():
             problems.append("stage %s is not mentioned" % stage)
 
     # pinned so a byte trim can't drop it from the orchestrator or any agent brief
-    for needle in (GUARD, "`INJECTION:`", "git-config check", "`git ls-files -co --exclude-standard`"):
+    for needle in (GUARD, "`INJECTION:`", "git-config check", "`git ls-files -co --exclude-standard`",
+                   "scan_prep.py", "prefilter.py", "assemble_findings.py", "apply_s10.py", "security-scan:s4",
+                   "CLAUDE.local.md"):
         if needle not in skill_text:
             problems.append("SKILL.md lacks %s" % needle)
+    # the capture hook reads the marker the orchestrator writes
+    with open(os.path.join(ROOT, "hooks", "capture.py"), encoding="utf-8") as fh:
+        hook_marker = '"security-scan", "active-run.json"' in fh.read()
+    with open(ORCH, encoding="utf-8") as fh:
+        if not hook_marker or MARKER not in fh.read():
+            problems.append("orchestrator-rules.md and hooks/capture.py disagree on %s" % MARKER)
     for stage in ("s4", "s6", "s10"):
         name = "%s.md" % stage
         try:
