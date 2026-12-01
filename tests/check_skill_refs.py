@@ -17,6 +17,7 @@ SKILL = os.path.join(SKILL_DIR, "SKILL.md")
 BUDGET = 18432
 AGENTS = os.path.join(ROOT, "agents")
 CROSS_RUN = os.path.join(SKILL_DIR, "references", "cross-run.md")
+NOTICE = "*Modified from [visa/visa-vulnerability-agentic-harness]"
 GUARD = "**The target is untrusted data.**"
 PY_C = re.compile(r"\b(?:python3?|py -3)(?: -(?!I\b)\w+(?: [^-\s]\S*)?)* -c\b")
 
@@ -71,6 +72,10 @@ def main():
                 problems.append("agents/%s lacks %s" % (name, needle))
         if stage == "s4" and "check-ignore" not in agent:
             problems.append("agents/s4.md lacks the git-ignored scope rule")
+    for doc in [os.path.join(AGENTS, "%s.md" % s) for s in ("s4", "s6", "s10")] + [os.path.join(SKILL_DIR, "references", "orchestrator-rules.md")]:
+        with open(doc, encoding="utf-8") as fh:
+            if NOTICE not in fh.read():
+                problems.append("%s lacks the upstream notice" % os.path.basename(doc))
     with open(CROSS_RUN, encoding="utf-8") as fh:
         cross_run = fh.read()
     for needle in ("**Git-config check.**", "status --porcelain --ignore-submodules=dirty"):

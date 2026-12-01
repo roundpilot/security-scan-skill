@@ -1,14 +1,16 @@
 # Orchestrator rules — dispatching and applying the s4, s6 and s10 briefs
 
+*Modified from [visa/visa-vulnerability-agentic-harness](https://github.com/visa/visa-vulnerability-agentic-harness) (Apache License 2.0, Copyright 2026 Visa, Inc.). See NOTICE for details.*
+
 Every `skills/security-scan/...`-rooted path below (e.g. `skills/security-scan/assets/finding_id.py`) resolves from wherever the skill is installed, such as `~/.claude/skills/security-scan/...` — not from this literal repo layout.
 
-Read this whole file before running s4, s6 or s10. Point each `Agent` you spawn for s4, s6 or s10 at
-its section by path, telling it to read that section in full before anything else and apply it
-verbatim, never paraphrased, and to reply `BRIEF NOT READ` and stop if it cannot read a section,
-lens or hints path it was pointed at (any other failed Read is evidence for its task, not a reason
-to stop) — the sections are the accumulated false-positive-suppression logic of the whole
-methodology. Paraphrasing them tends to quietly drop the precision they exist to add. Every
-dispatch includes the absolute target root, and repo-relative paths in the records resolve
+The s4, s6 and s10 briefs are `agents/s4.md`, `agents/s6.md` and `agents/s10.md` at the plugin root.
+Point each `Agent` you spawn for s4, s6 or s10 at its brief file by path, telling it to read the file
+in full before anything else and apply it verbatim, never paraphrased, and to reply `BRIEF NOT READ`
+and stop if it cannot read the brief, lens or hints path it was pointed at (any other failed Read is
+evidence for its task, not a reason to stop) — the briefs are the accumulated false-positive-suppression
+logic of the whole methodology. Paraphrasing them tends to quietly drop the precision they exist to
+add. Every dispatch includes the absolute target root, and repo-relative paths in the records resolve
 against it.
 
 The orchestrator fixes the path and re-dispatches once. After a second `BRIEF NOT READ`: an
