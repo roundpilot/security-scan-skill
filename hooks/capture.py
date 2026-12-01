@@ -44,12 +44,17 @@ def _mask_tree(node, mask):
     """Masks strings in place; returns True when anything in the subtree was masked."""
     hit = False
     if isinstance(node, dict):
-        for k, v in node.items():
+        for k, v in list(node.items()):
+            nk, kn = mask(k) if isinstance(k, str) else (k, 0)
+            if nk != k:
+                del node[k]
+            hit = hit or kn > 0
             if isinstance(v, str):
-                node[k], n = mask(v)
+                node[nk], n = mask(v)
                 hit = hit or n > 0
-            elif _mask_tree(v, mask):
-                hit = True
+            else:
+                node[nk] = v
+                hit = _mask_tree(v, mask) or hit
     elif isinstance(node, list):
         for i, v in enumerate(node):
             if isinstance(v, str):
@@ -65,8 +70,12 @@ def _mask_tree(node, mask):
 
 def parse(agent_type, raw):
     from redact import mask_credentials
-    text, _ = mask_credentials(raw)
-    injection = [mask_credentials(m)[0] for m in INJECTION.findall(raw)]
+    text, hit = mask_credentials(raw)
+    injection = []
+    for m in INJECTION.findall(raw):
+        masked, n = mask_credentials(m)
+        injection.append(masked)
+        hit += n
     result, status = None, "unparsed"
     if NOT_READ.fullmatch(raw):
         status = "input-not-read"
@@ -78,11 +87,12 @@ def parse(agent_type, raw):
             except ValueError:
                 parsed = None
             if isinstance(parsed, dict):
-                _mask_tree(parsed, mask_credentials)
+                if _mask_tree(parsed, mask_credentials):
+                    hit += 1
                 result, status = parsed, "ok"
     elif VERDICT.search(raw):
         status = "ok"
-    return {"status": status, "injection": injection, "result": result, "text": text}
+    return {"status": status, "injection": injection, "result": result, "text": text, "masked": hit > 0}
 
 
 def _load(path):
@@ -96,7 +106,7 @@ def _load(path):
 
 def record(work_dir, event, info):
     agent_id = info["agent_id"]
-    if not isinstance(agent_id, str) or not SAFE_ID.match(agent_id):
+    if not isinstance(agent_id, str) or not SAFE_ID.fullmatch(agent_id):
         raise ValueError("bad agent_id")
     agents = os.path.join(work_dir, "agents")
     os.makedirs(agents, exist_ok=True)
@@ -108,13 +118,22 @@ def record(work_dir, event, info):
     rec.setdefault("status", "unparsed")
     rec.setdefault("transcript_path", None)
     rec["type"] = info["agent_type"]
-    rec["description"] = info["description"] or rec.get("description", "")
+    if info["description"]:
+        from redact import mask_credentials
+        rec["description"], n = mask_credentials(info["description"])
+        rec["masked"] = rec.get("masked", False) or n > 0
+    rec.setdefault("description", "")
+    rec.setdefault("masked", False)
     if info["transcript_path"]:
         rec["transcript_path"] = info["transcript_path"]
     if info["text"] and (event == "PreToolUse" or not rec["text"]):
-        rec.update(parse(info["agent_type"], info["text"]))
-    with open(path, "w", encoding="utf-8") as f:
+        new = parse(info["agent_type"], info["text"])
+        new["masked"] = new["masked"] or rec["masked"]
+        rec.update(new)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
         json.dump(rec, f, indent=2)
+    os.replace(tmp, path)
 
 
 def main():

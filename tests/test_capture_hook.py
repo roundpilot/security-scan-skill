@@ -136,11 +136,38 @@ class CaptureTests(unittest.TestCase):
                   sample("posttooluse-agent-async.json"), sample("posttooluse-read-in-subagent.json")):
             self.run_hook(p)
 
+    def test_null_marker_session_acts(self):
+        with open(self.marker, "w", encoding="utf-8") as f:
+            json.dump({"work_dir": self.work, "session_id": None}, f)
+        self.run_hook(handback("security-scan:s4", S4_JSON % "x", session_id="whatever"))
+        self.assertEqual(self.rec()["status"], "ok")
+
+    def test_description_masked(self):
+        stop = sample("subagentstop.json", agent_type="security-scan:s10", session_id=SID)
+        stop["background_tasks"][0]["description"] = "check API_KEY = \"%s\"" % LIVE
+        self.run_hook(stop)
+        with open(self.path(), encoding="utf-8") as f:
+            self.assertNotIn(LIVE, f.read())
+        self.assertTrue(self.rec()["masked"])
+
+    def test_masked_flag_on_record(self):
+        self.run_hook(handback("security-scan:s6", "VERDICT: x\nAPI_KEY = \"%s\"" % LIVE))
+        self.assertTrue(self.rec()["masked"])
+        body = '{"candidates": [], "held_back": "API_KEY = \\"%s\\"", "%s": 1}' % (LIVE, LIVE)
+        self.run_hook(handback("security-scan:s4", "```json\n" + body + "\n```"))
+        r = self.rec()
+        self.assertTrue(r["masked"])
+        self.assertNotIn(LIVE, json.dumps(r))
+        self.run_hook(handback("security-scan:s4", S4_JSON % "x"))
+        self.assertTrue(self.rec()["masked"])
+
     def test_never_raises(self):
         self.run_hook("not json {{{")
         self.run_hook("[]")
         self.run_hook(handback("security-scan:s4", "x", agent_id="../evil"))
         self.assertTrue(os.path.exists(os.path.join(self.work, "hook-errors.log")))
+        self.assertEqual(os.listdir(self.work), ["hook-errors.log"])
+        self.assertFalse(os.path.exists(os.path.join(self.work, "evil.json")))
 
 
 if __name__ == "__main__":
