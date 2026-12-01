@@ -35,6 +35,7 @@ _EXT = {
     "script": {".sh", ".bash", ".zsh", ".ps1", ".bat", ".cmd"},
 }
 _TEST_DIRS = {"test", "tests", "__tests__", "spec", "specs"}
+OUTPUT_DIR = "security-scan/"  # the skill's own output folder in the target, never scanned or counted as a change
 MAX_LEADS = 200
 MAX_READS = 2000
 _MAX_BLOB = 1 << 20
@@ -113,18 +114,21 @@ def classify(path: str, head: bytes) -> str:
 
 
 def _list_paths(target: str, is_git: bool):
-    """Return (scoped paths, ignored-but-tracked paths)."""
+    """Return (scoped paths, ignored-but-tracked paths), both without the target's OUTPUT_DIR."""
+    def scoped(paths):
+        return sorted(p for p in set(paths) if not p.startswith(OUTPUT_DIR))
     if is_git:
+        # ls-files paths are relative to the target, so its own output folder is a plain prefix
         listed = _lines(_git(target, "ls-files", "-z", "--cached", "--others", "--exclude-standard"), b"\0")
         ignored = _lines(_git(target, "ls-files", "-z", "--cached", "--ignored", "--exclude-standard"), b"\0")
         # tracked files stay in scope even when an ignore pattern matches them
-        return sorted(set(listed)), sorted(ignored)
+        return scoped(listed), scoped(ignored)
     found = []
     for dirpath, dirs, names in os.walk(target):
         dirs[:] = [d for d in dirs if d != ".git"]
         rel = os.path.relpath(dirpath, target).replace(os.sep, "/")
         found += [n if rel == "." else rel + "/" + n for n in names]
-    return sorted(found), []
+    return scoped(found), []
 
 
 def _is_git(target: str) -> bool:
@@ -138,7 +142,7 @@ def _git_state(target: str):
     prefix = _git(target, "rev-parse", "--show-prefix").stdout.decode("utf-8", "replace").strip()
     status = _lines(_git(target, "status", "--porcelain", "--ignore-submodules=dirty", "--", "."))
     # the target's own security-scan output folder never counts as a change
-    dirty = any(not s[3:].lstrip('"').startswith(prefix + "security-scan/") for s in status)
+    dirty = any(not s[3:].lstrip('"').startswith(prefix + OUTPUT_DIR) for s in status)
     return commit, dirty
 
 

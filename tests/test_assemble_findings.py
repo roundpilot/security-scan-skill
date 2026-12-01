@@ -120,15 +120,18 @@ class Base(unittest.TestCase):
         self.agent(name, "s4", text="", result={"candidates": list(cands), "positive_controls": list(controls),
                                                  "files_examined": examined, "held_back": ""})
 
-    def assemble(self, merges=(), chains=(), controls=()):
+    def assemble(self, merges=(), chains=(), controls=(), **kw):
         return mod.assemble(self.work, copy.deepcopy(self.run_), copy.deepcopy(list(merges)),
-                            copy.deepcopy(list(chains)), list(controls), copy.deepcopy(COVERAGE))
+                            copy.deepcopy(list(chains)), list(controls), copy.deepcopy(COVERAGE), **kw)
 
-    def cli(self, merges=(), chains=()):
+    def cli(self, merges=(), chains=(), s6_failed=()):
         args = [self.work]
-        for flag, data in (("run", self.run_), ("s7", list(merges)), ("s8", list(chains)), ("coverage", COVERAGE)):
+        s8 = chains if isinstance(chains, dict) else list(chains)
+        for flag, data in (("run", self.run_), ("s7", list(merges)), ("s8", s8), ("coverage", COVERAGE)):
             self.write(flag + ".json", data)
             args += ["--" + flag, os.path.join(self.work, flag + ".json")]
+        if s6_failed:
+            args += ["--s6-failed", ",".join(s6_failed)]
         p = subprocess.run([sys.executable, "-I", CLI] + args + ["--out", self.out], capture_output=True, text=True)
         return p.returncode, p.stdout + p.stderr
 
@@ -243,6 +246,44 @@ class S6(Base):
             with open(path, encoding="utf-8") as fh:
                 self.assertEqual(fh.read(), "previous")
         self.assertFalse(os.path.exists(self.out + ".tmp"))
+
+    def test_s6_failed_twice_rejected(self):
+        self.s5([survivor("CWE-89", "run", 2), survivor("CWE-78", "other", 6), survivor("CWE-22", "third", 10)])
+        self.reply(block(A))  # B and C have no block
+        with self.assertRaises(mod.Pending) as cm:
+            self.assemble(s6_failed=[B])
+        self.assertEqual(cm.exception.ids, [C])
+        doc = self.assemble(s6_failed=[B, C, A])  # A has a verdict, so the flag leaves it alone
+        self.assertEqual(list(byid(doc)), [A])
+        rej = {r["id"]: r for r in doc["rejected"]}
+        self.assertEqual(sorted(rej), sorted([B, C]))
+        self.assertEqual({(r["reason_code"], r["rejected_at_stage"], r["reason"], r["cvss_vector"])
+                          for r in rej.values()},
+                         {("LOW_CONFIDENCE", "s6", "s6 could not verify (dispatch failed twice)", None)})
+        (note,) = doc["coverage"]["truncation_notes"]
+        self.assertIn(B, note)
+        self.assertIn(C, note)
+        self.assertEqual(errors(doc), [])
+        with self.assertRaisesRegex(ValueError, "0{16}"):
+            self.assemble(s6_failed=["0" * 16])
+        code, out = self.cli(s6_failed=[B, C])
+        self.assertEqual(code, 0, out)
+
+    def test_s8_drops_positive_controls(self):
+        ctl = {"title": "Parameterised queries", "description": "d", "file_refs": ["lib.py"]}
+        self.s4("a1", [], [ctl, dict(ctl, title="Escaped output")])
+        self.s5([survivor("CWE-89", "run", 2)])
+        self.reply(block(A))
+        code, out = self.cli(chains={"chains": [chain([A])], "drop_positive_controls": ["Escaped output"]})
+        self.assertEqual(code, 0, out)
+        with open(self.out, encoding="utf-8") as fh:
+            doc = json.load(fh)
+        self.assertEqual(doc["positive_controls"], [ctl])
+        self.assertEqual(doc["chains"][0]["steps"], [A])
+        with self.assertRaisesRegex(ValueError, "No such control"):
+            self.assemble(drop_controls=["No such control"])
+        code, out = self.cli(chains={"chains": [], "drop_positive_controls": "Escaped output"})
+        self.assertEqual(code, 2, out)
 
     def test_failed_s4_agents_noted(self):
         self.s5([survivor("CWE-89", "run", 2)], failed=["a3", "a4"])

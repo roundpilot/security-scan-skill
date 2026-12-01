@@ -82,7 +82,7 @@ claude plugin install security-scan@security-scan
 
 The marketplace is the clone's own folder (`.claude-plugin/marketplace.json`). After pulling or editing, run `claude plugin marketplace update security-scan`, then `/reload-plugins`.
 
-**Upgrading from v1.3 or earlier:** those versions installed a bare skill. Delete `~/.claude/skills/security-scan` (Windows: `%USERPROFILE%\.claude\skills\security-scan`) so the old copy can't run instead of the plugin.
+**Upgrading from v1.3 or earlier:** those versions installed a bare skill. Delete `~/.claude/skills/security-scan` (Windows: `%USERPROFILE%\.claude\skills\security-scan`), and any project-local copy at `<project>/.claude/skills/security-scan`, so an old copy can't run instead of the plugin.
 
 ## ✅ Verify Installation
 

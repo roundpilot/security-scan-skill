@@ -68,11 +68,10 @@ python -I skills/security-scan/assets/scan_prep.py <target> --out <work-dir> [--
 
 Exit 3 prints `<scope> <key>` lines: stop and ask the user about those git config keys. Then
 write the active-run marker; delete it whenever the scan stops, at s11 or earlier. From prior runs
-derive the known-confirmed and coverage-gap sets s3 uses, and the contested ids (`fresh` mode:
-none; no prior runs: all empty):
+derive the known-confirmed and coverage-gap sets s3 uses, and the contested ids:
 
 ```bash
-python -I skills/security-scan/assets/prefilter.py --contested --history <memory-dir> --target <target>
+python -I skills/security-scan/assets/prefilter.py --contested --history <memory-dir> --target <target> --mode <mode>
 ```
 
 **Scope** is `scan-prep.json`'s `files`: what `git ls-files -co --exclude-standard` lists in a git
@@ -161,7 +160,7 @@ and the absolute paths of `scan-prep.json` and `survey-map.md`; for a sweep,
 `skills/security-scan/references/lenses/<name>.md`; for a chunk, its files, hypothesis and T-ids,
 and s0's prior-run context (settle contested). **For Java chunks**, also
 `skills/security-scan/references/framework-hints-java.md` and the matching framework block(s) — a
-chunk can match several. Never paste source or records into a prompt.
+chunk can match several.
 
 **Positive controls**: only-bad-news is a less trustworthy report, so the agents record controls
 held — parameterized queries, CSRF protection, output encoding, an authz gate that blocks — in
@@ -236,8 +235,8 @@ Look at the **entire surviving finding set together** — do this inline, not de
 - For each chain: title, ordered steps, severity, blocking controls, narrative.
 - Confirm s4's `positive_controls[]` still hold.
 
-Write `<work-dir>/s8.json`: a list of chains with the `chains[]` fields of
-`references/findings-schema.md` except `id`, which s9 derives.
+Write `<work-dir>/s8.json`: the chains, plus the titles of any positive controls that no longer
+hold, which s9 drops (format: `references/orchestrator-rules.md`).
 
 ## 9. Emit + validate JSON (s9)
 
@@ -250,8 +249,9 @@ validates it; never write it yourself. You write `run.json` and `coverage.json` 
 python -I skills/security-scan/assets/assemble_findings.py <work-dir> --run <work-dir>/run.json --s7 <work-dir>/s7.json --s8 <work-dir>/s8.json --coverage <work-dir>/coverage.json --out <output-dir>/findings.json
 ```
 
-Exit 1 prints violations and writes nothing: fix your inputs and re-run. Never re-run it once s10
-has started: it discards s10's work.
+Exit 1 prints violations and writes nothing: fix the input they lead to (a record: in `s5.json`;
+never a capture or `findings.json`) and re-run, per `references/orchestrator-rules.md` (also
+after s10).
 
 ## 10. Fact-verification (s10)
 
@@ -273,7 +273,7 @@ Fresh agents check every citation/claim against source, independent of s6's verd
 Run
 `python -I skills/security-scan/assets/render_report.py <output-dir>/findings.json --template-dir skills/security-scan/assets --out-dir <output-dir>`;
 it writes the Markdown and HTML from `findings.json` alone and exits 1 naming any slot it cannot
-fill — fix the JSON and re-validate, never the output. PoC pages remain yours, per
+fill — fix its input as at s9, never `findings.json` or the output. PoC pages remain yours, per
 `references/reporting.md`.
 
 Then persist state per `references/cross-run.md`: copy `findings.json` into a new `run-N/`
@@ -294,7 +294,7 @@ The sweep's agent reads its lens file by path (s3/s4).
 `references/framework-hints-java.md` — Java framework bug-class checklists, applied in s4.
 `references/findings-schema.md` — the `findings.json` contract: fields, id derivations, validator
 cross-checks (s9).
-`references/cross-run.md` — run-context resolution, `repo-slug`, `runs.json`, carry-forward; used by s0/s3/s5/s10/s11.
+`references/cross-run.md` — run-context resolution, `repo-slug`, `runs.json`; used by s0/s3/s5/s10/s11.
 `references/reporting.md` — s7 dedup rules; the renderer s11 runs, Markdown structure, HTML/PoC
 placeholder maps, rendering contract, coverage-disclosure requirement.
 `assets/scan_prep.py` (s0), `assets/prefilter.py` (s0, s5), `assets/assemble_findings.py` (s9),

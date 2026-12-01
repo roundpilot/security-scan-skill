@@ -37,8 +37,8 @@ fields raw, so a string in one reaches the report unescaped. `validate_findings.
 immediately before it.
 
 ```bash
-python skills/security-scan/assets/validate_findings.py <output-dir>/findings.json
-python skills/security-scan/assets/render_report.py <output-dir>/findings.json --template-dir skills/security-scan/assets --out-dir <output-dir>
+python -I skills/security-scan/assets/validate_findings.py <output-dir>/findings.json
+python -I skills/security-scan/assets/render_report.py <output-dir>/findings.json --template-dir skills/security-scan/assets --out-dir <output-dir>
 ```
 
 `<output-dir>` is `<target-repo>/security-scan/`. The renderer creates it if missing and overwrites

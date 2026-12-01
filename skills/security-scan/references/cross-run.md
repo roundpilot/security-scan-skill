@@ -191,7 +191,7 @@ run: only a pair of runs after the latest `fresh` run settles it. Never settle a
 gets the contested set, one id per line, from:
 
 ```bash
-python -I skills/security-scan/assets/prefilter.py --contested --history <memory-dir> --target <target>
+python -I skills/security-scan/assets/prefilter.py --contested --history <memory-dir> --target <target> --mode <mode>
 ```
 
 `duplicate_of` resolution is what keeps the contested set trustworthy in the first place.

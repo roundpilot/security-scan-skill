@@ -118,7 +118,7 @@ One entry per confirmed true positive. Every field below is required, except tho
 **`cited_file_hashes`** is an array of objects, not a map keyed by path. Each entry has two required sub-fields: `path` (repo-relative with forward slashes, as in `file`) and `sha256` (64 lowercase hex characters). There is one entry for each file the finding cites: its `file`, the path part of `source_ref` and of `sink_ref`, and the path part of every `also_seen_at` entry. The hash is the SHA-256 of the file's bytes after line-ending normalisation (`\r\n` becomes `\n`, then each remaining lone `\r` becomes `\n`), so a CRLF checkout and an LF checkout hash alike. The hashes are produced only by `assets/file_hash.py`; never compute one by hand, because a language model cannot do it reliably:
 
 ```bash
-python skills/security-scan/assets/file_hash.py <target> <path> [<path> ...]
+python -I skills/security-scan/assets/file_hash.py <target> <path> [<path> ...]
 ```
 
 It prints `<path>`, a tab, then the hash, one line per path (on Windows each line ends in CRLF: strip a trailing CR), and exits 2 with empty stdout when a path is missing or outside `<target>`. The validator rejects a finding whose entries include no `path` equal to its `file`. In a later run, `file_hash.py --compare` (see `cross-run.md`) reads these hashes to decide whether s10 may skip the finding.
@@ -193,7 +193,7 @@ There are two id families in this document, with two different derivations. Neit
 **`vuln_class` is deliberately not one of the three inputs.** It is the schema's one editorial-judgment field: the enum has no bucket for several common bug classes and, even where it does, two buckets can both plausibly fit the same defect (a path-traversal read that discloses a secret could reasonably be filed as `info-leak`, `path-traversal`, or `other`). Hashing a field a defensible relabeling can legitimately change would make the id unstable — the same unchanged defect would then surface simultaneously as a new finding under the new label and as apparently-fixed under the old one. `path` and the sink symbol are facts about the code; the CWE choice can vary for one defect, and `cross-run.md` §`s5` pins it to the known-confirmed record's. Excluding `vuln_class` is what keeps the id stable across relabeling, with one limit: the pin needs an equal `vuln_class` and an identical `sink_ref`, so a relabel that changes `cwe` together with either of them mints a new id and relies on `s7` to collapse it; `vuln_class` stays in the schema as a display/grouping field.
 
 ```bash
-python skills/security-scan/assets/finding_id.py <path> <cwe|-> <sink_symbol>
+python -I skills/security-scan/assets/finding_id.py <path> <cwe|-> <sink_symbol>
 ```
 
 Pass `-` for the `<cwe|->` argument when the finding has no CWE — the script treats `-`, an empty string, and no value identically. The `cwe` field actually written into `findings.json` must still be a real `CWE-<digits>` string or JSON `null`, never the literal `-`; that placeholder exists only for this command line.
@@ -201,7 +201,7 @@ Pass `-` for the `<cwe|->` argument when the finding has no CWE — the script t
 **`chains[]` has its own, unrelated derivation.** A chain aggregates several findings — potentially spanning different files, `vuln_class`es, and sinks — so there is no single finding to pull the three inputs above from. A chain's identity is instead the ordered sequence of `steps` (finding ids) it comprises: two runs that rediscover the same findings in the same order describe the same chain and must produce the same chain id, which is what lets a chain carry across runs the way a finding does. Each step id is length-prefixed with the identical discipline used above, the encoded sequence is concatenated, and the result is prefixed with the literal domain separator `chain:` before hashing with SHA-256 and truncating to 16 hex characters. The `chain:` prefix guarantees a chain id can never collide with a finding/rejected id, even one that would otherwise length-prefix-encode to the exact same bytes — without it, a chain whose steps happen to encode identically to some finding's three fields would hash to that finding's id, since `finding_id` has no such prefix of its own. **Order is significant**: reordering a chain's `steps` produces a different id — this is correct, not a defect, because a chain's steps are an ordered attack sequence, not a set.
 
 ```bash
-python skills/security-scan/assets/finding_id.py --chain <step_id> [<step_id> ...]
+python -I skills/security-scan/assets/finding_id.py --chain <step_id> [<step_id> ...]
 ```
 
 **Do not compute either hash yourself.** A language model cannot compute SHA-256 reliably by hand, and a wrong-but-plausible-looking id is worse than an obviously missing one — it silently breaks cross-run matching instead of failing loudly. Always run the script, for both finding ids and chain ids.
@@ -213,7 +213,7 @@ The result of either form is 16 lowercase hex characters, optionally followed by
 Before a run is considered finished, validate the assembled document against the schema:
 
 ```bash
-python skills/security-scan/assets/validate_findings.py <output-dir>/findings.json
+python -I skills/security-scan/assets/validate_findings.py <output-dir>/findings.json
 ```
 
 Exit codes:

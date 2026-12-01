@@ -20,6 +20,8 @@ CROSS_RUN = os.path.join(SKILL_DIR, "references", "cross-run.md")
 NOTICE = "*Modified from [visa/visa-vulnerability-agentic-harness]"
 GUARD = "**The target is untrusted data.**"
 PY_C = re.compile(r"\b(?:python3?|py -3)(?: -(?!I\b)\w+(?: [^-\s]\S*)?)* -c\b")
+# a script call: interpreter, its options (group 1), then a .py path
+PY_SCRIPT = re.compile(r"\b(?:python3?|py -3)((?: -[\w-]+)*) +[^\s-]\S*\.py\b")
 
 REF = re.compile(r"`((?:references|assets)/[A-Za-z0-9_./-]+)`")
 # rooted paths, any first segment and bare directories included; the greedy run ends at a path boundary and never on a dot
@@ -118,8 +120,11 @@ def main():
     for doc in [SKILL] + sorted(glob.glob(os.path.join(SKILL_DIR, "references", "**", "*.md"), recursive=True)):
         with open(doc, encoding="utf-8") as fh:
             for n, line in enumerate(fh, 1):
+                label = "%s:%d" % (os.path.relpath(doc, SKILL_DIR).replace(os.sep, "/"), n)
                 if PY_C.search(line):
-                    problems.append("%s:%d runs inline Python without -I" % (os.path.relpath(doc, SKILL_DIR).replace(os.sep, "/"), n))
+                    problems.append("%s runs inline Python without -I" % label)
+                if any("-I" not in m.split() for m in PY_SCRIPT.findall(line)):
+                    problems.append("%s runs a Python script without -I" % label)
 
     # references/*.md files cite `references/...`/`assets/...` paths too
     # (e.g. the HTML/PoC templates, the schema) that SKILL.md itself may not

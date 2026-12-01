@@ -7,11 +7,12 @@ Every `skills/security-scan/...`-rooted path below (e.g. `skills/security-scan/a
 ## s0
 
 **Start-outside check.** This prints every `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `.mcp.json`
-and `.claude` anywhere in the target when the session's working directory (`<session-dir>`) and
-the target overlap, either inside the other; it prints nothing otherwise:
+and `.claude` anywhere in the target, names matched case-insensitively, when the session's working
+directory (`<session-dir>`) and the target overlap, either inside the other; it prints nothing
+otherwise:
 
 ```bash
-python -I -c "import os,sys;c,t=(os.path.normcase(os.path.realpath(p))+os.sep for p in sys.argv[1:3]);n={'CLAUDE.md','CLAUDE.local.md','AGENTS.md','.mcp.json','.claude'};print(*[os.path.join(d,x) for d,s,f in os.walk(t) for x in s+f if x in n] if c.startswith(t) or t.startswith(c) else [],sep=chr(10))" "<session-dir>" "<target>"
+python -I -c "import os,sys;c,t=(os.path.normcase(os.path.realpath(p))+os.sep for p in sys.argv[1:3]);n={'claude.md','claude.local.md','agents.md','.mcp.json','.claude'};print(*[os.path.join(d,x) for d,s,f in os.walk(t) for x in s+f if x.lower() in n] if c.startswith(t) or t.startswith(c) else [],sep=chr(10))" "<session-dir>" "<target>"
 ```
 
 Any line printed: stop, and tell the user to start a new Claude Code session from a folder outside
@@ -20,8 +21,9 @@ into a session started inside it.
 
 **Work directory.** A `<work-dir>` left by an aborted scan holds that scan's agent results, which
 s5 would read as this run's: delete it before `scan_prep.py`. `scan_prep.py` exit 2 is a usage
-error or an unreadable `--prior`: fix it and re-run. Exit 3 wrote nothing; the scan has not
-started.
+error or an unreadable `--prior`: fix it and re-run. Exit 3 wrote nothing: the scan continues only
+after the user removes the listed keys from the target's git config or points it at a fresh
+clone, and `scan_prep.py` then exits 0. Never write `scan-prep.json` yourself.
 
 **Active-run marker.** After `scan_prep.py` exits 0, write the marker
 `~/.claude/security-scan/active-run.json`. While it exists, the plugin's capture hook
@@ -70,26 +72,32 @@ nothing else (any other failed Read is evidence for its task, not a reason to st
 **Capture.** The hook writes each reply, credentials masked, to `<work-dir>/agents/<agent-id>.json`
 (`status` `ok`, `input-not-read` or `unparsed`); the scripts read replies only from there, and
 every dispatch gets a fresh agent id, hence a fresh file. After each wave, `<work-dir>/agents/`
-must have gained one file per agent dispatched. Fewer, or a `<work-dir>/hook-errors.log`, means
+must have gained one file per agent dispatched. Fewer, or a line added to
+`<work-dir>/hook-errors.log` since the wave started (note its line count before each wave), means
 capture is not working (the plugin is not installed or enabled, or the marker is wrong): stop,
 delete the marker and tell the user.
 
-Each id or agent is re-dispatched at most once; after a second failure the stage's outcome below
+**Failure and re-dispatch.** An agent failed when its capture's `status` is not `ok` (read
+`<work-dir>/agents/*.json` after each wave), or when a script lists it: `prefilter.py`'s
+`failed agents: <ids>` (s4 agent ids), or the assembler's or `apply_s10.py`'s
+`re-dispatch: <ids>` (s6 and s10 finding ids). Fix a wrong input path and re-dispatch once with
+the same `description` (s6 and s10 ids as their paragraphs below say). Once the re-dispatch has
+replied, delete the failed capture `<work-dir>/agents/<agent-id>.json` (if there is no such file,
+leave it) — a capture whose `status` is not `ok`, or an s4 capture `prefilter.py` listed; never an
+`ok` s6 or s10 capture, whose other ids' verdicts still count. Then re-run the stage's script.
+Each agent or id is re-dispatched at most once; after a second failure the stage's outcome below
 applies.
 
-**s4.** A reply that is `INPUT NOT READ: <path>`, an error, or not exactly one fenced `json` block
-failed. Fix a wrong path and re-dispatch that chunk or sweep once with the same `description`;
-once the re-dispatch has replied, delete the failed capture `<work-dir>/agents/<agent-id>.json`
-(the id the Agent tool reported) so s5 and s9 do not count it. A second failure is a coverage
-gap: the chunk is left out of `chunks_completed`, or the sweep's lens moves from `lenses_run` to
-`lenses_skipped` with the reason; its capture stays, and s9 adds a `truncation_notes` entry for
-it.
+**s4.** A second failure is a coverage gap: the chunk is left out of `chunks_completed`, or the
+sweep's lens moves from `lenses_run` to `lenses_skipped` with the reason; its capture stays, and
+s9 adds a `truncation_notes` entry for it.
 
 **s5.** `prefilter.py` prints `history: N runs`: fewer than `runs.json` lists means a wrong
 `--history` (fix it and re-run) or an `unreadable history:` run (note it in `truncation_notes`).
 `compare: every prior finding changed; check --target`: make `--target` the absolute repository
 root and re-run once (`cross-run.md` §`s5`). `failed agents: <ids>` names the s4 agents with no
-result; it must list only second failures. `group-<k>: <ids>` lines are the s6 bundles.
+result; once their re-dispatches are in, it lists only second failures. `group-<k>: <ids>` lines
+are the s6 bundles.
 
 **s6.** At the end of s6, write `run.json` and `coverage.json` (below), `[]` into `s7.json` and
 `s8.json`, and run the assembler command in `SKILL.md` §9. Exit 3 prints `re-dispatch: <ids>`:
@@ -101,10 +109,17 @@ one-record bundle cut from its `s6/group-<k>.json`:
 python -I -c "import json,sys;d=json.load(open(sys.argv[1],encoding='utf-8'));d=d['findings'] if isinstance(d,dict) else d;json.dump([r for r in d if r['id']==sys.argv[3]],open(sys.argv[2],'w',encoding='utf-8'),indent=2)" "<source>" "<work-dir>/s6/one-<id>.json" "<id>"
 ```
 
-Then re-run the assembler. An id it lists again stops the scan before s7: delete the marker and
-tell the user which ids s6 could not verify; nothing is assembled with an unverified candidate.
-On exit 0, `findings[]` of the `findings.json` it wrote is the confirmed set s7 and s8 judge,
-restored records included; s9 runs the assembler again with their `s7.json` and `s8.json`.
+Then re-run the assembler. For ids it lists again, re-run it with `--s6-failed <id>[,<id>...]`
+naming them, and pass that same flag on every later assembler run (s9 included): each becomes a
+`LOW_CONFIDENCE` rejection at s6 with `reason` `s6 could not verify (dispatch failed twice)`,
+and one `truncation_notes` entry names them; the scan goes on. On exit 0, `findings[]` of the
+`findings.json` it wrote is the confirmed set s7 and s8 judge, restored records included; s9 runs
+the assembler again with their `s7.json` and `s8.json`.
+
+**s8.json** is either a list of chains, or `{"chains": [...], "drop_positive_controls":
+[<title>, ...]}` when s8 finds that s4 positive controls no longer hold: the assembler drops the
+controls with those titles (exit 2 if a title matches none). Each chain has the `chains[]` fields
+of `findings-schema.md` except `id`, which the assembler derives from `steps`.
 
 **s9 inputs.** `run.json` is the `run` object of `findings-schema.md` without `fixed` and
 `apparently_fixed`, which the assembler adds: `id` (`<repo-slug>-run-<n>`), `n`, `target_path`,
@@ -113,7 +128,8 @@ beginning `YYYY-MM-DD`), `tech_stack` (s1), `mode`, and `prior_runs`, one `{n, d
 findings_count}` per `runs.json` entry (`findings_count` is its `findings`). `coverage.json`
 holds `chunks_planned`, `chunks_completed`, `lenses_run`, `lenses_skipped` (`{lens, reason}`
 each) and `truncation_notes`; the assembler computes the rest. Exit 2 names bad input, such as an
-`s7.json` id that is not in `findings[]`: fix the file and re-run.
+`s7.json` id that is not in `findings[]`: fix the file and re-run. Exit 1: see **Fixing a
+violation** below.
 
 **s10.** The bundler (`check_snippets_match_source.py --write-bundles`) exiting 2 checked
 nothing: fix the invocation and re-run it once. When every finding has a `file:` violation saying
@@ -131,19 +147,33 @@ Never dispatch s10 without a bundle, and never skip the stage; with no `group-` 
   findings.
 - `fresh s6: <ids>` — restores voided by an s10 correction. For each id, cut a one-record bundle
   from `<output-dir>/findings.json` with the command above, dispatch one `security-scan:s6`
-  agent on it, and apply its verdict to `findings.json` yourself, as s9 would: `TRUE_POSITIVE` at
-  7/10 or more appends `"s6"` to `verification.verified_by` and takes the reply's `cvss_vector`;
-  anything else moves the finding to `rejected[]` with `rejected_at_stage: "s6"`,
-  `duplicate_of: null` and the reply's `cvss_vector` — `FALSE_POSITIVE` carrying its `sink_ref`
-  and `cited_file_hashes`, a weaker `TRUE_POSITIVE` as `LOW_CONFIDENCE` — and out of every
-  chain's `steps` (drop a chain left empty; re-derive the others' `id` with
-  `skills/security-scan/assets/finding_id.py --chain`). Then re-run `apply_s10.py` to re-fill
-  `run.apparently_fixed` and validate; it
-  repeats the `fresh s6:` line, which needs no second pass. A second s6 failure stops the scan
-  before s11.
+  agent on it, and apply its verdict to `findings.json` yourself, as s9 would. This is the single
+  sanctioned edit of `findings.json`. `TRUE_POSITIVE` at 7/10 or more appends `"s6"` to
+  `verification.verified_by` and takes the reply's `cvss_vector`. Anything else moves the finding
+  to `rejected[]` with its `id`, `title`, `file` and `line_start`, `rejected_at_stage: "s6"`,
+  `duplicate_of: null` and the reply's `cvss_vector`: a `FALSE_POSITIVE` with `reason_code`
+  `FALSE_POSITIVE`, `reason` the verdict line's reason text, and its `sink_ref` and
+  `cited_file_hashes`; a `TRUE_POSITIVE` under 7/10 with `reason_code` `LOW_CONFIDENCE` and
+  `reason` `s6 confidence <N>/10: <reason text>`; a second failed dispatch with `reason_code`
+  `LOW_CONFIDENCE`, `reason` `s6 could not verify (dispatch failed twice)`, `cvss_vector: null`
+  and a `coverage.truncation_notes` entry `s6: could not verify <id> (dispatch failed twice)`.
+  A rejected finding also leaves every chain's `steps` (drop a chain left empty; re-derive the
+  others' `id` with
+  `python -I skills/security-scan/assets/finding_id.py --chain <step_id> [<step_id> ...]`).
+  Leave `coverage.stage_counts` as it is: after such a rejection its `verified` and `deduped`
+  still count that finding. Then re-run `apply_s10.py` to re-fill `run.apparently_fixed` and
+  validate; it repeats the `fresh s6:` line, which needs no second pass.
 - Exit 2 names the problem (a document that fails validation, or `--history` loading no prior run
-  while `run.prior_runs` lists some): fix it and re-run. Exit 1: fix the violations it lists in
-  `findings.json` and re-run.
+  while `run.prior_runs` lists some): fix it and re-run. Exit 1: see **Fixing a violation**.
+
+**Fixing a violation.** The assembler, `apply_s10.py` and the validator
+(`python -I skills/security-scan/assets/validate_findings.py <output-dir>/findings.json`) print
+`<json-pointer>: <message>` lines; the renderer prints `missing field for {{SLOT}}: <dotted.path>`.
+Fix the input the violation leads back to — `run.json`, `coverage.json`, `s7.json` or `s8.json`,
+or, for a finding or rejection record, that record in `<work-dir>/s5.json` — never a capture in
+`agents/` and never `findings.json`, then re-run the assembler. Once s10 has started, re-assembling
+drops s10's applied verdicts: run `apply_s10.py` straight after (with its ledger gone it re-applies
+every captured s10 reply), redo any `fresh s6:` edit, and handle a `re-dispatch:` line as above.
 
 **Applying the verdict:**
 

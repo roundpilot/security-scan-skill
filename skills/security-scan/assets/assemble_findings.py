@@ -3,17 +3,21 @@
 
 Usage: assemble_findings.py <work_dir> --run <run.json> --s7 <s7.json> --s8 <s8.json>
                             --coverage <coverage.json> --out <output-dir>/findings.json
+                            [--s6-failed <id>[,<id>...]]
 
 Reads <work_dir>/s5.json, scan-prep.json and the s4 and s6 results in <work_dir>/agents/. Each s5
 survivor needs one s6 `ID:` block: TRUE_POSITIVE at 7/10 or more becomes a finding (verified_by
 ["s6"]), under 7/10 a LOW_CONFIDENCE rejection, FALSE_POSITIVE a FALSE_POSITIVE rejection with
 sink_ref and cited_file_hashes. A missing, repeated, shared, conflicting or unparsable block
 assembles nothing: the id is printed as `re-dispatch: <ids>`, the replies it was listed over stop
-counting for it (<work_dir>/s6-superseded.json) and no output is written. Records s5 restored whole
-go into findings[] as they are.
+counting for it (<work_dir>/s6-superseded.json) and no output is written. A survivor named in
+--s6-failed that still has no verdict becomes a LOW_CONFIDENCE rejection at s6 with a truncation
+note instead. Records s5 restored whole go into findings[] as they are.
 
 s7.json is [{"survivor": id, "collapsed": [id, ...]}], applied per references/reporting.md (s7);
-s8.json lists the chains, each with ordered `steps` (finding ids); coverage.json holds
+s8.json lists the chains, each with ordered `steps` (finding ids), or is
+{"chains": [...], "drop_positive_controls": [title, ...]} to drop s4 controls s8 found not to
+hold; coverage.json holds
 chunks_planned, chunks_completed, lenses_run, lenses_skipped and truncation_notes; s5's failed s4
 agents add a truncation note. Only a valid document is written, and writing it deletes
 <work_dir>/s10-applied.json.
@@ -33,6 +37,7 @@ from prefilter import FAILED, _int  # noqa: E402
 
 LEDGER = "s6-superseded.json"
 MIN_CONFIDENCE = 7
+S6_FAILED = "s6 could not verify (dispatch failed twice)"
 VERDICT = re.compile(r"VERDICT:\s*(TRUE_POSITIVE|FALSE_POSITIVE)\s*\(confidence:\s*([0-9]+(?:\.[0-9]+)?)\s*/\s*10\s*\)"
                      r"\s*(?:[—–-]+\s*)?(.*)")
 CVSS = re.compile(r"CVSS:\s*(CVSS:3\.1/AV:[NALP]/AC:[LH]/PR:[NLH]/UI:[NR]/S:[UC]/C:[NLH]/I:[NLH]/A:[NLH])")
@@ -79,8 +84,8 @@ def _agents(work_dir):
     return s4, s6
 
 
-def _verdicts(work_dir, ids, replies):
-    """{id: its one s6 verdict}; Pending, after superseding the replies each undecided id was listed over."""
+def _verdicts(work_dir, ids, replies, failed=frozenset()):
+    """{id: its one s6 verdict, None for an undecided id in failed}; Pending, after superseding the replies each other undecided id was listed over."""
     superseded = _work(work_dir, LEDGER, {})
     mentions = {}
     for name, text in replies.items():
@@ -92,6 +97,8 @@ def _verdicts(work_dir, ids, replies):
                 if name not in superseded.get(fid, [])}
         if len(live) == 1 and "null" not in live:
             out[fid] = json.loads(live.pop())
+        elif fid in failed:
+            out[fid] = None
         else:
             pending.append(fid)
             superseded[fid] = sorted(name for name, _ in mentions.get(fid, []))
@@ -115,19 +122,25 @@ def _rejection(rec, code, reason, cvss, duplicate_of=None):
             "cvss_vector": cvss}
 
 
-def assemble(work_dir, run, merges, chains, positive_controls, coverage):
+def assemble(work_dir, run, merges, chains, positive_controls, coverage, s6_failed=(), drop_controls=()):
     """The schema 1.2 document; raises Pending when an s6 block must be re-dispatched, ValueError on bad input."""
     s5 = _load(os.path.join(work_dir, "s5.json"))
     prep = _load(os.path.join(work_dir, "scan-prep.json"))
     s4, replies = _agents(work_dir)
     survivors, restored = s5["survivors"], s5["restored"]
-    verdicts = _verdicts(work_dir, [s["id"] for s in survivors], replies)
+    unknown = sorted(set(s6_failed) - {s["id"] for s in survivors})
+    if unknown:
+        raise ValueError("--s6-failed: not an s5 survivor: %s" % " ".join(unknown))
+    verdicts = _verdicts(work_dir, [s["id"] for s in survivors], replies, frozenset(s6_failed))
     target = run["target_path"]
 
-    findings, rejected = [], list(s5["rejected"])
+    findings, rejected, gave_up = [], list(s5["rejected"]), []
     for s in survivors:
         v = verdicts[s["id"]]
-        if v["verdict"] == "FALSE_POSITIVE":
+        if v is None:
+            rejected.append(_rejection(s, "LOW_CONFIDENCE", S6_FAILED, None))
+            gave_up.append(s["id"])
+        elif v["verdict"] == "FALSE_POSITIVE":
             r = _rejection(s, "FALSE_POSITIVE", v["reason"], v["cvss"])
             if "sink_ref" in s:
                 r["sink_ref"] = s["sink_ref"]
@@ -152,6 +165,8 @@ def assemble(work_dir, run, merges, chains, positive_controls, coverage):
     was_restored = {r["id"] for r in restored}
     alias, grown = {}, set()
     notes = ["s4: no result from %s" % ", ".join(s5["failed_agents"])] if s5["failed_agents"] else []
+    if gave_up:
+        notes.append("s6: could not verify %s (dispatch failed twice)" % ", ".join(gave_up))
 
     def resolve(i):
         while i in alias:
@@ -197,6 +212,12 @@ def assemble(work_dir, run, merges, chains, positive_controls, coverage):
         if isinstance(c, dict):
             c = {k: c[k] for k in CONTROL if k in c}  # drops the capture hook's "masked" flag
             controls.setdefault(json.dumps(c, sort_keys=True), c)
+    if not all(isinstance(t, str) for t in drop_controls):
+        raise ValueError("s8: drop_positive_controls must list titles")
+    missing = sorted(set(drop_controls) - {c.get("title") for c in controls.values()})
+    if missing:
+        raise ValueError("s8: drop_positive_controls names no control: %s" % ", ".join(missing))
+    controls = {k: c for k, c in controls.items() if c.get("title") not in drop_controls}
 
     cov = dict(coverage)
     cov.update(truncation_notes=coverage["truncation_notes"] + notes,
@@ -219,12 +240,18 @@ def main(argv):
     ap.add_argument("work_dir")
     for flag in ("--run", "--s7", "--s8", "--coverage", "--out"):
         ap.add_argument(flag, required=True)
+    ap.add_argument("--s6-failed", default="")
     a = ap.parse_args(argv)
     # a narrow stdout (cp1252 on a Windows pipe) cannot carry arbitrary ids or paths
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     try:
-        doc = assemble(a.work_dir, _load(a.run), _load(a.s7), _load(a.s8), [], _load(a.coverage))
+        s8 = _load(a.s8)
+        chains, drop = (s8.get("chains"), s8.get("drop_positive_controls", [])) if isinstance(s8, dict) else (s8, [])
+        if not isinstance(chains, list) or not isinstance(drop, list):
+            raise ValueError("s8.json: chains and drop_positive_controls must be lists")
+        doc = assemble(a.work_dir, _load(a.run), _load(a.s7), chains, [], _load(a.coverage),
+                       [i for i in a.s6_failed.split(",") if i], drop)
         errs = _errors(doc, _load(SCHEMA))
         if not errs:
             os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)

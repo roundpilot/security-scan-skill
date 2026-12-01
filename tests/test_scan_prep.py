@@ -158,6 +158,17 @@ class ScanPrepTests(unittest.TestCase):
         _write(root, "pkg/new.py", b"z\n")
         self.assertTrue(mod.build(pkg)["dirty"])
 
+    def test_output_dir_not_scoped(self):
+        root = self._tmp({"a.py": b"x\n", "pkg/b.py": b"y\n", "pkg/security-scan/old.md": b"r\n"})
+        _write(root, "security-scan/findings.json", b"{}")  # untracked, not ignored
+        self.assertEqual(_paths(mod.build(root)), ["a.py", "pkg/b.py", "pkg/security-scan/old.md"])
+        self.assertEqual(_paths(mod.build(os.path.join(root, "pkg"))), ["b.py"])  # tracked, the subfolder's own
+        with tempfile.TemporaryDirectory() as tmp:
+            _write(tmp, "a.py", b"x\n")
+            _write(tmp, "security-scan/findings.json", b"{}")
+            _write(tmp, "sub/security-scan/x.py", b"y\n")
+            self.assertEqual(_paths(mod.build(tmp)), ["a.py", "sub/security-scan/x.py"])
+
     @unittest.skipUnless(hasattr(os, "symlink"), "no symlinks")
     def test_symlink_outside_target_skipped(self):
         root = self._tmp({"a.py": b"x\n"})
