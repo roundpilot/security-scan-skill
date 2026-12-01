@@ -545,6 +545,39 @@ class TestRenderReport(unittest.TestCase):
             self.assertIn("- **Fact-verification (s10):** 9 checked · 0 skipped (unchanged)", md)
             self.assertIn('id="stat-total">8<', page)  # the total is still what findings[] holds
 
+    def test_rescan_fields_render(self):
+        doc = _load(os.path.join(HERE, "fixtures", "valid-1.2.json"))
+        doc["run"]["fixed"] = ["6a05a67fa6d67cab"]
+        doc["coverage"]["deep_dived_total"] = 7
+        md, page = _render(doc)
+        check = doc["findings"][0]["fix_check"]
+        for verdict, label in (("fixed", "Fixed"), ("still-present", "Still present"),
+                               ("gap", "Fixed, with a gap"), ("inconclusive", "Inconclusive")):
+            for overridden in (False, True):
+                check.update(verdict=verdict, overridden=overridden, reason="R <b>&")
+                md, page = _render(doc)
+                want = label + (" (overridden)" if overridden else "")
+                self.assertIn("- **Fix check:** %s — R \<b>&" % want, md)
+                self.assertIn("<strong>%s</strong> &mdash; R &lt;b&gt;&amp;" % html.escape(want), page)
+        self.assertIn("- **Fixed this run:** `6a05a67fa6d67cab`", md.split("## 7. Since last run")[1])
+        self.assertIn("Fixed This Run", page)
+        self.assertIn("- **Deep-dived:** 7 of 12 files", md)
+        self.assertIn(">7/12<", page)
+        doc["coverage"]["deep_dived_total"] = None
+        doc["run"]["fixed"] = []
+        md, page = _render(doc)
+        self.assertNotIn("Deep-dived", md)
+        self.assertNotIn("Deep-dived", page)
+        self.assertNotIn("Fixed this run", md)
+        self.assertNotIn("Fixed This Run", page)
+
+    def test_1_1_document_shows_no_rescan_labels(self):
+        md, page = _render(_load(VALID))
+        for text in (md, page):
+            self.assertNotIn("Fix check", text)
+            self.assertNotIn("Fix Check", text)
+            self.assertNotIn("Deep-dived", text)
+
     def test_apparently_fixed_rendered(self):
         fixed = "aaaabbbbccccdddd"  # also valid.json's chain id, so only the text after the heading counts
         doc = _load(VALID)

@@ -142,6 +142,21 @@ def _s10_text(d):
     return "%d checked · %d skipped (unchanged)" % (kept + removed, skipped)
 
 
+FIX_VERDICTS = {"fixed": "Fixed", "still-present": "Still present", "gap": "Fixed, with a gap",
+                "inconclusive": "Inconclusive"}
+
+
+def _fix_verdict(finding):
+    check = finding.get("fix_check")
+    return FIX_VERDICTS[check["verdict"]] + (" (overridden)" if check["overridden"] else "") if check else None
+
+
+def _deep_dived(d):
+    cov = d["coverage"]
+    done, total = cov.get("deep_dived_total"), cov.get("attack_surface_total")
+    return "%d of %d files" % (done, total) if isinstance(done, int) and isinstance(total, int) else None
+
+
 def _fixed_note(d):
     cov = d["coverage"]
     lenses = ", ".join(item["lens"] for item in cov["lenses_skipped"]) or "none"
@@ -217,6 +232,8 @@ def _md_finding(finding):
     ]
     if finding["also_seen_at"]:
         lines.append("- **Also seen at:** " + ", ".join(_code(ref) for ref in finding["also_seen_at"]))
+    if _fix_verdict(finding):
+        lines.append("- **Fix check:** %s — %s" % (_fix_verdict(finding), _line(finding["fix_check"]["reason"])))
     lines += ["", "**Impact.** " + _line(finding["impact"]),
               "", "**Exploit scenario.** " + _line(finding["exploit_scenario"])]
     if finding["preconditions"]:  # a blank item would read as a setext underline, so it shows a dash
@@ -272,8 +289,10 @@ def _md_coverage(d):
         "- **Files:** %s/%s files in scope examined" % (cov["files_examined"], cov["files_in_scope"]),
         "- **Lenses run:** " + (", ".join(_code(lens) for lens in cov["lenses_run"]) or "none"),
         "- **Fact-verification (s10):** " + _s10_text(d),
-        "",
     ]
+    if _deep_dived(d):
+        lines.append("- **Deep-dived:** " + _deep_dived(d))
+    lines.append("")
     skipped = cov["lenses_skipped"]
     if skipped:
         lines += ["Lenses skipped (%d):" % len(skipped), "", "| Lens | Reason |", "|---|---|"]
@@ -296,7 +315,10 @@ def _md_since(d):
         lines.append("- **%s:** %s" % (status.capitalize(), ", ".join(seen) or "none"))
     fixed = run["apparently_fixed"]
     detail = "%s. %s" % (", ".join(_code(i) for i in fixed), _line(_fixed_note(d))) if fixed else NOTHING_FIXED
-    return "\n".join(lines + ["- **No longer detected:** " + detail])
+    lines.append("- **No longer detected:** " + detail)
+    if run.get("fixed"):
+        lines.append("- **Fixed this run:** " + ", ".join(_code(i) for i in run["fixed"]))
+    return "\n".join(lines)
 
 
 def _markdown(d):
@@ -386,6 +408,9 @@ def _vuln_card(finding):
     confidence = finding["confidence"]
     body.append(_detail("Confidence",
                         "<strong>%s</strong> &mdash; %s" % (_e(confidence["score"]), _e(confidence["reason"]))))
+    if _fix_verdict(finding):
+        body.append(_detail("Fix Check", "<strong>%s</strong> &mdash; %s"
+                            % (_e(_fix_verdict(finding)), _e(finding["fix_check"]["reason"]))))
     if finding["threat_ids"]:
         threats = " ".join('<span class="badge badge-threat">%s</span>' % _e(t) for t in finding["threat_ids"])
         body.append(_detail("Threat Model", threats, last=True))
@@ -462,10 +487,12 @@ def _coverage_section(d):
     items = "".join('<div class="skip-item"><span class="skip-lens">%s</span><span class="skip-reason">%s</span></div>'
                     % (_e(item["lens"]), _e(item["reason"])) for item in skipped)
     notes = "".join("<p>%s</p>" % _e(note) for note in cov["truncation_notes"]) or "<p>No truncation this run.</p>"
+    stats = [_stat("%s/%s" % (cov["chunks_completed"], cov["chunks_planned"]), "Chunks Completed"),
+             _stat("%s/%s" % (cov["files_examined"], cov["files_in_scope"]), "Files Examined")]
+    if _deep_dived(d):
+        stats.append(_stat("%s/%s" % (cov["deep_dived_total"], cov["attack_surface_total"]), "Files Deep-dived"))
     body = [
-        '  <div class="mini-stat-grid">%s%s</div>' % (
-            _stat("%s/%s" % (cov["chunks_completed"], cov["chunks_planned"]), "Chunks Completed"),
-            _stat("%s/%s" % (cov["files_examined"], cov["files_in_scope"]), "Files Examined")),
+        '  <div class="mini-stat-grid">%s</div>' % "".join(stats),
         "  " + _detail("Lenses Run", _e(", ".join(cov["lenses_run"]) or "none")),
         "  " + (_detail("Lenses Skipped (%d)" % len(skipped), items, cls="skip-list") if skipped
                 else _detail("Lenses Skipped (0)", "No lenses were skipped.")),
@@ -485,8 +512,10 @@ def _since_section(d):
     body = [
         "  " + _detail("Run Info", info),
         '  <div class="mini-stat-grid">%s</div>' % tiles,
-        "  " + _detail("No Longer Detected", detail, last=True),
+        "  " + _detail("No Longer Detected", detail, last=not run.get("fixed")),
     ]
+    if run.get("fixed"):
+        body.append("  " + _detail("Fixed This Run", "".join(_pill(i) for i in run["fixed"]), last=True))
     return _section("Since Last Run", "var(--accent)", "\n".join(body))
 
 
