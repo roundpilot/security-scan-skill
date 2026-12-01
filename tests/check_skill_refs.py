@@ -78,8 +78,8 @@ def main():
                     problems.append("agents/s4.md still contains %s" % gone)
             if "scan-prep.json" not in agent:
                 problems.append("agents/s4.md does not name scan-prep.json")
-        if stage == "s10" and "-> <value>" not in agent:
-            problems.append("agents/s10.md lacks `-> <value>`")
+        if stage == "s10" and ("-> <value>" not in agent or "must parse as JSON" not in agent):
+            problems.append("agents/s10.md lacks `-> <value>` or `must parse as JSON`")
     for doc in [os.path.join(AGENTS, "%s.md" % s) for s in ("s4", "s6", "s10")] + [os.path.join(SKILL_DIR, "references", "orchestrator-rules.md")]:
         with open(doc, encoding="utf-8") as fh:
             if NOTICE not in fh.read():

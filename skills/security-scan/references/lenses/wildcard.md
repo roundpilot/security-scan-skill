@@ -41,9 +41,9 @@ Where to look first (non-exhaustive — reason beyond this list):
   caching; the import pipeline, the plugin system, and webhooks; OAuth login, an admin "log in as"
   impersonation feature, and API keys. Each one alone is fine; check whether the combination was
   ever actually exercised, or just happens to compile.
-- Git history as a source, not just current state: reverted commits touching auth, session, or
-  crypto code with no follow-up fix; authorization checks left commented out "for now"; secrets
-  committed in an earlier commit and later removed from the working tree but not from history.
+- History as a source, not just current state: authorization checks left commented out "for now"
+  in the current code; secrets committed in an earlier commit and later removed from the working
+  tree but not from history.
   `history_leads` in `scan-prep.json` lists those secrets, masked: judge each from its
   `classification` and `context` (you cannot open the value), and report it as `agents/s4.md`
   describes.
