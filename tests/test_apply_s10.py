@@ -13,8 +13,10 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 ASSETS = os.path.join(os.path.dirname(HERE), "skills", "security-scan", "assets")
 sys.path.insert(0, ASSETS)
+sys.path.insert(0, os.path.join(os.path.dirname(HERE), "hooks"))
 
 import apply_s10 as mod  # noqa: E402
+import capture  # noqa: E402
 import file_hash  # noqa: E402
 from finding_id import chain_id, finding_id  # noqa: E402
 
@@ -325,6 +327,22 @@ class TestSkipAndHistory(Base):
         self.reply("ID: %s\nVERIFIED\nID: %s\nVERIFIED\n" % (A_ID, B_ID))
         code, out, doc = self.apply("--history", mem)
         self.assertEqual((code, doc["run"]["apparently_fixed"]), (0, []))
+
+
+class TestCapturedReply(Base):
+    def test_captured_structural_correction_applies(self):
+        with open(os.path.join(self.target, "secrets.py"), "wb") as fh:
+            fh.write(b"a = 1\nb = 2\nc = 3\n")
+        # `token:` in the prose made the masker swallow the rest of the line, value included
+        text = ("ID: %s\nCORRECTED: sink_ref: the token: lookup sits in secrets.py -> \"secrets.py:3\"\n"
+                "ID: %s\nVERIFIED\n" % (A_ID, B_ID))
+        capture.record(self.work, "PreToolUse", {"agent_type": "security-scan:s10", "agent_id": "s10x",
+                                                 "description": "", "text": text, "transcript_path": None})
+        code, out, doc = self.apply()
+        self.assertEqual(code, 0, out)
+        a = self.byid(doc)[A_ID]
+        self.assertEqual(a["sink_ref"], "secrets.py:3")
+        self.assertEqual([h["path"] for h in a["cited_file_hashes"]], ["app.py", "secrets.py"])
 
 
 class TestExit(Base):

@@ -62,9 +62,42 @@ def _mask_result(result, mask_record):
     return out, count
 
 
+def _structural(line, raw_fields):
+    """(head, prose, tail) of a `CORRECTED: <field>: ... -> <JSON>` line on a structural field, else None."""
+    s = line.strip()
+    field, sep, rest = s[len("CORRECTED:"):].partition(":")
+    prose, arrow, value = rest.rpartition(" -> ")
+    if not (s.startswith("CORRECTED:") and sep and arrow
+            and field.strip().strip("`").split(".")[0] in raw_fields):
+        return None
+    try:
+        json.loads(value)
+    except (ValueError, RecursionError):
+        return None
+    head = line.index(s) + len("CORRECTED:") + len(field) + 1
+    cut = head + len(prose)
+    return line[:head], line[head:cut], line[cut:]
+
+
+def _mask_reply(raw):
+    """Mask an s6/s10 reply like mask_credentials, but keep the field and value of a structural CORRECTED line."""
+    from redact import RAW_FIELDS, mask_credentials
+    out, run, hit = [], "", 0
+    for line in raw.splitlines(keepends=True):
+        parts = _structural(line, RAW_FIELDS)
+        if parts is None:
+            run += line
+            continue
+        (masked, n), (prose, m) = mask_credentials(run), mask_credentials(parts[1])
+        out += [masked, parts[0], prose, parts[2]]
+        hit, run = hit + n + m, ""
+    masked, n = mask_credentials(run)
+    return "".join(out) + masked, hit + n
+
+
 def parse(agent_type, raw):
     from redact import mask_credentials, mask_record
-    text, hit = mask_credentials(raw)
+    text, hit = mask_credentials(raw) if agent_type in JSON_AGENTS else _mask_reply(raw)
     injection = []
     for m in INJECTION.findall(raw):
         masked, n = mask_credentials(m)

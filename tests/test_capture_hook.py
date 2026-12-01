@@ -171,6 +171,25 @@ class CaptureTests(unittest.TestCase):
         self.assertIn("[REDACTED]", c["description"])
         self.assertTrue(c["masked"])
 
+    def test_structural_correction_kept(self):
+        kept = ['CORRECTED: sink_ref: cites line 40 -> "app/secrets.py:42"',
+                'CORRECTED: secret_hash8: the lead hashes differently -> "a1b2c3d4"']  # the field name alone trips the masker
+        masked = ["REJECTED: the key %s is a test key" % LIVE,
+                  'CORRECTED: description: misses the key -> "reads %s at startup"' % LIVE]
+        prose = 'CORRECTED: file: the %s key sits in -> "app/secrets.py"' % LIVE
+        text = "\n".join(["ID: a"] + kept + ["ID: b"] + masked + ["ID: c", prose]) + "\n"
+        self.run_hook(handback("security-scan:s10", text))
+        r = self.rec()
+        lines = r["text"].splitlines()
+        for line in kept:
+            self.assertIn(line, lines)
+        for line in masked:
+            self.assertNotIn(line, lines)
+        # a structural line's prose is still masked; its field and JSON value are not
+        self.assertIn('CORRECTED: file: the [REDACTED] key sits in -> "app/secrets.py"', lines)
+        self.assertNotIn(LIVE, json.dumps(r))
+        self.assertTrue(r["masked"])
+
     def test_never_raises(self):
         self.run_hook("not json {{{")
         self.run_hook("[]")
