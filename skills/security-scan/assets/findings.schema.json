@@ -198,6 +198,19 @@
           "cvss_vector": {
             "type": ["string", "null"],
             "pattern": "^CVSS:3\\.1/AV:[NALP]/AC:[LH]/PR:[NLH]/UI:[NR]/S:[UC]/C:[NLH]/I:[NLH]/A:[NLH]$"
+          },
+          "sink_ref": {"type": "string", "pattern": "^[^:]+:[0-9]+$"},
+          "cited_file_hashes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["path", "sha256"],
+              "properties": {
+                "path": {"type": "string"},
+                "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+              }
+            }
           }
         }
       }

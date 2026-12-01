@@ -142,6 +142,8 @@ The audit trail: findings that were considered and turned down, with the reasoni
 | `rejected_at_stage` | enum | `s5`, `s6`, `s10` |
 | `duplicate_of` | string or null | required (non-null) when `reason_code` is `DUPLICATE_OF`; otherwise expected null |
 | `cvss_vector` | string or null | s6 scores even on `FALSE_POSITIVE`; grammar as above |
+| `sink_ref` | string | optional: the rejected report's `sink_ref`, grammar as above; s6 and s10 `FALSE_POSITIVE` rejections carry it |
+| `cited_file_hashes` | object[] | optional: as on `findings[]`, for the files the rejected report cites; s6 and s10 `FALSE_POSITIVE` rejections carry it, so `cross-run.md` can settle a contested id |
 
 **`duplicate_of` resolution:** it must resolve against an id in the union of `findings[]` and `rejected[]` — not `findings[]` alone — and it must never equal this rejection's own `id`. The union matters because dedup (s7) runs before adversarial verification and fact-check (s6/s10): a finding can be collapsed as a duplicate at dedup time, and its canonical twin can subsequently be rejected at verification time, moving that twin's id from `findings[]` into `rejected[]` out from under the pointer. A document written against the older "must point into `findings[]` only" reading will be rejected by the validator's cross-checks.
 

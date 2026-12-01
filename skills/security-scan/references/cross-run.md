@@ -174,16 +174,20 @@ the default for a known-confirmed id that is *not* also contested; a contested i
 re-examined precisely because its history disagrees. This precedence carries through to `s5` too
 — see below.
 
-**A contested id settles** after two consecutive prior runs that agree on it — both have it
-`TRUE_POSITIVE` in `findings[]`, or both have it in `rejected[]` — with its cited files unchanged
-between them: equal `cited_file_hashes` in the two records. A `rejected[]` entry records no
-`cited_file_hashes`, so two rejections cannot show their files unchanged and never settle an id;
-only two confirming runs do. Consecutive means adjacent `run-N` directories: a run between them
-that does not report the id breaks the pair. A settled id is contested again when a later run
-reports it differently (the other side, or other `cited_file_hashes`), when a cited file has
-changed since (the later record's `cited_file_hashes` no longer match `<target>`), and after a
-`fresh` run: only a pair of runs after the latest `fresh` run settles it. `contested_ids` in
-`assets/prefilter.py` applies this rule; never settle an id by eye.
+**A contested id settles** after two consecutive prior runs that agree on it. A run counts only
+when it holds the id as `TRUE_POSITIVE` in `findings[]`, or as a `FALSE_POSITIVE` rejection at
+`s6` or `s10` that carries `cited_file_hashes` and `sink_ref`; an `s5` rejection never counts. Two
+runs agree when both are confirmations or both are such rejections, with equal
+`cited_file_hashes` and equal `sink_ref`. Consecutive means adjacent `run-N` directories: a run
+between them that does not report the id breaks the pair. A settled id is contested again when a
+later run reports it any other way, when a cited file has changed since (the later record's
+`cited_file_hashes` no longer match `<target>` under `assets/file_hash.py`), and after a `fresh`
+run: only a pair of runs after the latest `fresh` run settles it. Never settle an id by eye; `s0`
+gets the contested set, one id per line, from:
+
+```bash
+python -I skills/security-scan/assets/prefilter.py --contested --history <memory-dir> --target <target>
+```
 
 `duplicate_of` resolution is what keeps the contested set trustworthy in the first place.
 `rejected[].duplicate_of` resolves against the union of `findings[]` and `rejected[]` ids — never
@@ -209,7 +213,7 @@ run, definitively."
 
 The contested derivation decays only by settlement (above): an id that disagreed once stays
 contested, and `s3` keeps allocating it a resolving chunk every run, until two consecutive runs
-confirm it with its cited files unchanged; a cited-file change or a `fresh` run reopens it.
+agree on it with its cited files unchanged; a cited-file change or a `fresh` run reopens it.
 
 ### `s5` — carry-forward
 

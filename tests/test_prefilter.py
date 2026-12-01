@@ -57,10 +57,12 @@ def record(target, **kw):
     return r
 
 
-def rejection(rid):
-    return {"id": rid, "title": "t", "file": "src/a.py", "line_start": 10,
-            "reason_code": "FALSE_POSITIVE", "reason": "r", "rejected_at_stage": "s6",
-            "duplicate_of": None, "cvss_vector": None}
+def rejection(rid, **kw):
+    r = {"id": rid, "title": "t", "file": "src/a.py", "line_start": 10,
+         "reason_code": "FALSE_POSITIVE", "reason": "r", "rejected_at_stage": "s6",
+         "duplicate_of": None, "cvss_vector": None}
+    r.update(kw)
+    return r
 
 
 def doc(findings=(), rejected=(), mode="additive"):
@@ -238,26 +240,64 @@ class Cli(unittest.TestCase):
                          {"id", "title", "file", "line_start", "reason_code", "reason",
                           "rejected_at_stage", "duplicate_of", "cvss_vector"})
 
-    def test_cli_history_restores(self):
+    def history_cli(self, runs, prep=None, args=None):
+        """Memory dir of run-<n> bodies; returns (work dir, s5.json, stdout)."""
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         target, mem, work = (os.path.join(tmp.name, n) for n in ("target", "mem", "work"))
         make_target(target)
-        for n, body in (("run-9", "{not json"), ("run-10", json.dumps(doc([record(target)])))):
+        for n, body in runs(target):
             os.makedirs(os.path.join(mem, n))
             with open(os.path.join(mem, n, "findings.json"), "w") as fh:
-                fh.write(body)
+                fh.write(body if isinstance(body, str) else json.dumps(body))
         write_agent(work, "a1", "ok", [cand()])
         with open(os.path.join(work, "scan-prep.json"), "w") as fh:
-            json.dump({"files": list(FILES.values()), "history_leads": []}, fh)
-        p = subprocess.run([sys.executable, "-I", CLI, work, "--target", target, "--history", mem],
-                           capture_output=True, text=True)
+            json.dump(dict({"files": list(FILES.values()), "history_leads": []}, **(prep or {})), fh)
+        argv = args(target, mem) if args else [work, "--target", target, "--history", mem]
+        p = subprocess.run([sys.executable, "-I", CLI] + argv, capture_output=True, text=True)
         self.assertEqual(p.returncode, 0, p.stderr)
+        if args:
+            return work, None, p.stdout
         with open(os.path.join(work, "s5.json")) as fh:
-            out = json.load(fh)
+            return work, json.load(fh), p.stdout
+
+    def test_cli_history_restores(self):
+        _, out, stdout = self.history_cli(lambda t: [("run-9", "{not json"),
+                                                     ("run-10", doc([record(t)]))])
         self.assertEqual([r["id"] for r in out["restored"]], [PRIOR_ID])
         self.assertEqual((out["survivors"], out["groups"]), ([], []))
-        self.assertIn("run-9", p.stdout)
+        self.assertIn("run-9", stdout)
+        self.assertIn("history: 1 runs", stdout)
+        self.assertNotIn("check --target", stdout)
+
+    def test_cli_s10_skip_file(self):
+        clean = {"commit": "a" * 40, "dirty": False}
+        for prep, eligible in ((clean, [PRIOR_ID]), (dict(clean, dirty=True), []),
+                               (dict(clean, commit="b" * 40), []), (dict(clean, commit=None), [])):
+            with self.subTest(prep=prep):
+                def runs(t):
+                    d = doc([record(t)])
+                    d["run"].update(commit="a" * 40 if prep["commit"] else None, dirty=False)
+                    return [("run-1", d)]
+                work, out, _ = self.history_cli(runs, prep)
+                self.assertEqual(len(out["restored"]), 1)
+                with open(os.path.join(work, "s10-skip.json")) as fh:
+                    self.assertEqual(json.load(fh), eligible)
+
+    def test_cli_notice_when_compare_lists_everything(self):
+        wrong = tempfile.TemporaryDirectory()
+        self.addCleanup(wrong.cleanup)
+        _, _, stdout = self.history_cli(
+            lambda t: [("run-1", doc([record(t)]))],
+            args=lambda t, mem: [os.path.join(os.path.dirname(t), "work"), "--target", wrong.name,
+                                 "--history", mem])
+        self.assertIn("check --target", stdout)
+
+    def test_cli_contested_ids(self):
+        _, _, stdout = self.history_cli(
+            lambda t: [("run-1", doc([record(t)])), ("run-2", doc(rejected=[rejection(PRIOR_ID)]))],
+            args=lambda t, mem: ["--contested", "--history", mem, "--target", t])
+        self.assertEqual(stdout.splitlines(), [PRIOR_ID])
 
 
 class CarryForward(unittest.TestCase):
@@ -336,6 +376,10 @@ class CarryForward(unittest.TestCase):
         self.assertEqual(rej[0]["_c"]["sink_symbol"], "handler")
         self.assertEqual(rej[0]["_survivor"]["id"], PRIOR_ID)
 
+    def test_unreadable_last_run_counts_as_carried(self):
+        to_s6, restored, _ = self.cf([doc([record(self.target)]), {}])
+        self.assertEqual((restored, to_s6[0]["status"]), ([], "carried"))
+
     def test_fresh_mode_skips_history(self):
         docs = [doc([record(self.target)])]
         to_s6, restored, _ = self.cf(docs, cand(cwe="CWE-564"), mode="fresh")
@@ -353,8 +397,13 @@ class Contested(unittest.TestCase):
         make_target(self.target)
 
     def history(self, *sides):
+        """tp confirmed, fp s6 FALSE_POSITIVE with evidence, s5 filter rejection, rej no evidence."""
         rec = record(self.target)
-        return [doc([rec]) if s == "tp" else doc(rejected=[rejection(PRIOR_ID)]) for s in sides]
+        ev = {"sink_ref": rec["sink_ref"], "cited_file_hashes": rec["cited_file_hashes"]}
+        kinds = {"fp": dict(ev), "s5": dict(ev, reason_code="LOW_CONFIDENCE", rejected_at_stage="s5"),
+                 "rej": {}}
+        return [doc([rec]) if s == "tp" else doc(rejected=[rejection(PRIOR_ID, **kinds[s])])
+                for s in sides]
 
     def contested(self, docs):
         return mod.contested_ids(docs, self.target)
@@ -362,14 +411,23 @@ class Contested(unittest.TestCase):
     def test_contested_settles_after_two_agreeing_runs(self):
         self.assertEqual(self.contested(self.history("tp", "rej", "tp")), {PRIOR_ID})
         self.assertEqual(self.contested(self.history("tp", "rej", "tp", "tp", "tp")), set())
-        # rejections record no cited_file_hashes, so two of them cannot settle an id
+        self.assertEqual(self.contested(self.history("tp", "fp", "fp")), set())
+        # no evidence, or an s5 filter rejection, never settles
         self.assertEqual(self.contested(self.history("tp", "rej", "rej")), {PRIOR_ID})
+        self.assertEqual(self.contested(self.history("tp", "s5", "s5")), {PRIOR_ID})
+
+    def test_sink_ref_change_breaks_agreement(self):
+        docs = self.history("tp", "rej", "tp", "tp")
+        docs[3]["findings"][0] = dict(docs[3]["findings"][0], sink_ref="src/a.py:14")
+        self.assertEqual(self.contested(docs), {PRIOR_ID})
 
     def test_contested_reopens_on_cited_change(self):
         docs = self.history("tp", "rej", "tp", "tp", "tp")
+        fps = self.history("tp", "fp", "fp")
         self.assertEqual(self.contested(self.history("tp", "rej", "tp", "tp", "rej")), {PRIOR_ID})
         edit_target(self.target)
         self.assertEqual(self.contested(docs), {PRIOR_ID})
+        self.assertEqual(self.contested(fps), {PRIOR_ID})
 
     def test_contested_reopens_after_fresh_run(self):
         docs = self.history("tp", "rej", "tp", "tp")

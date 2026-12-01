@@ -511,5 +511,19 @@ class TestSchema12(unittest.TestCase):
         code, out = validate_path(VALID)
         self.assertEqual(code, 0, out)
 
+    def test_rejected_settlement_evidence(self):
+        evidence = {"sink_ref": "tests/fixtures/conf.py:3",
+                    "cited_file_hashes": [{"path": "tests/fixtures/conf.py", "sha256": "0" * 64}]}
+        doc = load_valid12()
+        doc["rejected"][0].update(evidence)
+        code, out = validate_doc(doc)
+        self.assertEqual(code, 0, out)
+        for key, bad in (("sink_ref", "conf.py"), ("cited_file_hashes", [{"path": "x", "sha256": "0"}])):
+            with self.subTest(key=key):
+                doc = load_valid12()
+                doc["rejected"][0].update(evidence, **{key: bad})
+                code, out = validate_doc(doc)
+                self.assertEqual(code, 1, out)
+
 if __name__ == "__main__":
     unittest.main()

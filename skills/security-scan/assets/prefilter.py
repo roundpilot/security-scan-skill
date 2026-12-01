@@ -242,10 +242,11 @@ def _confirmed(doc):
             and f["verification"].get("verdict") == "TRUE_POSITIVE"} if isinstance(fs, list) else {}
 
 
-def _rejected_ids(doc):
+def _rejected(doc):
+    """{id: record} of one prior document's rejections."""
     rs = doc.get("rejected")
-    return {r["id"] for r in rs if isinstance(r, dict) and isinstance(r.get("id"), str)} \
-        if isinstance(rs, list) else set()
+    return {r["id"]: r for r in rs if isinstance(r, dict) and isinstance(r.get("id"), str)} \
+        if isinstance(rs, list) else {}
 
 
 def _hashes(rec):
@@ -266,21 +267,29 @@ def _compare(prior, target_root):
     return set(changed_findings(prior, target_root))
 
 
+def _side(rec, confirmed):
+    """What one run says about an id: (confirmed, hashes or None where it cannot settle, sink_ref)."""
+    if rec is None:
+        return None
+    counts = confirmed or (rec.get("reason_code") == "FALSE_POSITIVE"
+                           and rec.get("rejected_at_stage") in ("s6", "s10"))
+    return (confirmed, _hashes(rec) if counts else None, rec.get("sink_ref"))
+
+
 def contested_ids(prior_docs, target_root):
     """Ids confirmed in one prior run and rejected in one, less those settled (cross-run.md)."""
     conf = [_confirmed(d) for d in prior_docs]
-    rej = [_rejected_ids(d) for d in prior_docs]
+    rej = [_rejected(d) for d in prior_docs]
     fresh = max([j for j, d in enumerate(prior_docs)
                  if isinstance(d.get("run"), dict) and d["run"].get("mode") == "fresh"] or [-1])
     out = set()
     for i in set().union(*conf) & set().union(*rej):
-        # a rejection records no cited_file_hashes, so only two confirming runs can settle an id
-        sides = [("tp", _hashes(c[i])) if i in c else ("rej", None) if i in r else None
-                 for c, r in zip(conf, rej)]
+        recs = [c.get(i) or r.get(i) for c, r in zip(conf, rej)]
+        sides = [_side(x, i in c) for x, c in zip(recs, conf)]
         k = next((k for k in range(len(sides) - 1, fresh + 1, -1)
-                  if sides[k] and sides[k][1] and sides[k] == sides[k - 1]), None)
+                  if sides[k] and sides[k][1] and sides[k][2] and sides[k] == sides[k - 1]), None)
         if k is None or any(s and s != sides[k] for s in sides[k + 1:]) \
-                or changed_findings({"findings": [conf[k][i]]}, target_root):
+                or changed_findings({"findings": [recs[k]]}, target_root):
             out.add(i)
     return out
 
@@ -333,9 +342,18 @@ def carry_forward(kept, prior_docs, target_root, mode):
                 and any(v in RESTORABLE for v in prior["verification"].get("verified_by") or []):
             restored.append(_restore(prior))
         else:
-            to_s6.append(dict(c, status="carried" if prior else "regressed",
+            # an unreadable prior run cannot show the id absent
+            gone = prior is None and isinstance(prior_docs[-1].get("findings"), list)
+            to_s6.append(dict(c, status="regressed" if gone else "carried",
                               first_seen_run=hist.get("first_seen_run")))
     return to_s6, restored, rejected
+
+
+def all_changed(prior_docs, target_root):
+    """True when --compare lists every finding of a non-empty prior document: likely a wrong target."""
+    fs = prior_docs[-1].get("findings") if prior_docs else None
+    changed = _compare(prior_docs[-1], target_root) if fs else None
+    return bool(changed) and changed == {f["id"] for f in fs}
 
 
 def run(work_dir, target, prior_docs=(), mode="additive"):
@@ -365,20 +383,39 @@ def run(work_dir, target, prior_docs=(), mode="additive"):
            "groups": [[c["id"] for c in g] for g in groups], "failed_agents": failed}
     with open(os.path.join(work_dir, "s5.json"), "w", encoding="utf-8") as fh:
         json.dump(out, fh, indent=2)
+    # s10 may skip a whole restore only when the tree equals the prior run's (cross-run.md s5)
+    last = prior_docs[-1].get("run") if prior_docs else None
+    last = last if isinstance(last, dict) else {}
+    same_tree = prep.get("commit") is not None and prep.get("commit") == last.get("commit") \
+        and prep.get("dirty") is False and last.get("dirty") is False
+    with open(os.path.join(work_dir, "s10-skip.json"), "w", encoding="utf-8") as fh:
+        json.dump([r["id"] for r in restored] if same_tree else [], fh)
     return out
 
 
 def main(argv):
     ap = argparse.ArgumentParser()
-    ap.add_argument("work_dir")
+    ap.add_argument("work_dir", nargs="?")
     ap.add_argument("--target", required=True)
     ap.add_argument("--history")
     ap.add_argument("--mode", choices=("additive", "fresh"), default="additive")
+    ap.add_argument("--contested", action="store_true")
     a = ap.parse_args(argv)
     docs, bad = load_history(a.history)
+    if a.contested:
+        if bad:
+            print("unreadable history: %s" % " ".join(bad), file=sys.stderr)
+        ids = contested_ids(docs, a.target) if a.mode != "fresh" else set()
+        sys.stdout.write("".join(i + "\n" for i in sorted(ids)))
+        return 0
+    if not a.work_dir:
+        ap.error("work_dir is required without --contested")
     out = run(a.work_dir, a.target, docs, a.mode)
+    print("history: %d runs" % (len(docs) - len(bad)))
     if bad:
         print("unreadable history: %s" % " ".join(bad))
+    if a.mode != "fresh" and all_changed(docs, a.target):
+        print("compare: every prior finding changed; check --target")
     print("survivors %d, rejected %d, restored %d" % (
         len(out["survivors"]), len(out["rejected"]), len(out["restored"])))
     for k, g in enumerate(out["groups"], 1):
