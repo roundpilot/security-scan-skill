@@ -225,9 +225,9 @@ dropping them. Full rules: `references/reporting.md`. Write `<work-dir>/s7.json`
 
 Look at the **entire surviving finding set together** — do this inline, not delegated.
 
-- Reassess severity: pre-auth or post-auth? Sandboxed? What primitive (read, write,
-  control-flow, leak, DoS)? Anchor to CVSS band: Critical 9.0–10.0, High 7.0–8.9, Medium
-  4.0–6.9, Low 0.1–3.9.
+- Score chain severity only (each finding keeps s4's): pre-auth or post-auth? Sandboxed? What
+  primitive (read, write, control-flow, leak, DoS)? Anchor to CVSS band: Critical 9.0–10.0, High
+  7.0–8.9, Medium 4.0–6.9, Low 0.1–3.9.
 - Hunt for chains worse than any single bug: an info leak plus memory corruption; an auth-bypass
   logic flaw plus a post-auth bug; a finding plus a known unpatched CVE.
 - A genuine compensating control downranks a chain rather than reporting theoretical max

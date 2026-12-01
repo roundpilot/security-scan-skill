@@ -39,10 +39,11 @@ by path. A `build/` folder is attack surface unless a build manifest (`package.j
 - **C.** Look for any other path to the same sink: callers of the function that holds it, and
   other routes, handlers, jobs or tools that reach it.
 
-**Verdicts:**
-- `still-present` — the original path still reaches the sink.
-- `gap` — the original path is closed, but another path reaches the same sink.
-- `fixed` — no path reaches the sink: a control closes every path, or the sink is gone.
+**Verdicts**, judged by the reported exploit (`exploit_scenario`):
+- `still-present` — the reported input still works: it still reaches the sink.
+- `gap` — the reported input no longer works, but another input or route still reaches the same
+  sink (for example a bypass of the new check).
+- `fixed` — no input or route reaches the sink: a control closes every path, or the sink is gone.
 - `inconclusive` — whether a path works depends on configuration or state outside the repo.
 
 Claim a surviving path (`still-present` or `gap`) only with the file and line of its entry point and
@@ -57,7 +58,8 @@ citation stays as the bundle has it.
 **Records.** For `still-present`, `gap` and `inconclusive`, `record` is the bundle's record
 refreshed against the current code: `file`, `line_start`, `line_end`, `source_ref`, `sink_ref`,
 `sink_symbol`, `code_snippet` and `also_seen_at` cite the code as it is now (drop a location that
-no longer exists), and any other field the change made wrong is rewritten. For `gap`, the record
+no longer exists), and any other field the change made wrong is rewritten (`cwe` and `confidence`
+stay the bundle's). For `gap`, the record
 describes the new path: its `source_ref`, `description` and `exploit_scenario` are the new path's.
 `code_snippet` quotes the current lines exactly, a credential value written `[REDACTED]` as the
 record already does; `sink_symbol` is the innermost named function or method enclosing `sink_ref`.

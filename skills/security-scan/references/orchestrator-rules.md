@@ -53,7 +53,9 @@ A JSON list of the repo-relative paths of every security-boundary file: one whos
 the protection of other files — middleware, proxies, route registration and routing config, auth
 and session code, CORS/CSRF config, DI wiring, framework security config (`next.config.*` and the
 like), LLM tool registries and prompt builders, and CI/Docker/IaC files. An individual route
-handler is not one.
+handler is not one, nor is a module whose routes are declared by decorators on its own handlers (a
+Flask blueprint, a FastAPI router with its handlers); the file that mounts or registers such
+modules (the app factory, blueprint registration, `urls.py`) is.
 
 ## Dispatching s4, s6 and s10
 
