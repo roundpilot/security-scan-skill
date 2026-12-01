@@ -499,8 +499,8 @@ whose cited files changed, were renamed or were deleted (every one when `boundar
 true), and prints a `group-<k>: <ids>` line per bundle. Dispatch one `security-scan:fix-check`
 agent per bundle in the same message as the s4 wave, `description` `fix-check: group-<k>`; the
 prompt gives the target root and the absolute paths of the bundle, `scan-prep.json` and
-`survey-map.md`, and `agents/fix-check.md` is its brief, verbatim. A `fixed` verdict puts the id in
-`run.fixed`, unless s4 re-finds it and s6 confirms it: then it stays open, the verdict recorded as
+`survey-map.md`, and `agents/fix-check.md` is its brief, verbatim. A `fixed` verdict puts an
+`{id, title, reason}` entry in `run.fixed`, unless s4 re-finds it and s6 confirms it: then it stays open, the verdict recorded as
 overridden. `still-present` and `inconclusive` refresh the record for s10 (an `inconclusive` one
 whose cited files are unchanged is carried as it was). `gap` sends the new path to s6, then s10;
 if s6 rejects it, the id is fixed. Failures: `orchestrator-rules.md` **Fix-check.**
