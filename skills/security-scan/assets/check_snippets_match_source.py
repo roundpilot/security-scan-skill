@@ -44,6 +44,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from file_hash import git_blob  # noqa: E402
+from redact import UNQUOTED_TOKEN  # noqa: E402
 
 DEFAULT_RADIUS = 30
 GROUP_MAX = 5
@@ -51,7 +52,6 @@ USAGE = ("usage: check_snippets_match_source.py <findings.json> <target-repo-roo
          "[--windows [N] | --write-bundles <dir> [--skip-ids <file> --restored <s5.json>]]")
 MAX_LINE = 500
 REDACTED = "[REDACTED]"  # stands for a credential value in a snippet line
-UNQUOTED_TOKEN = r"[^\s\"'`()\[\]{}#][^\s\"'`()\[\]{}]*"  # one value token, not a comment or code
 CONTROLS = {code: 0xFFFD for code in range(32) if code != 9}  # C0 controls other than tab
 
 

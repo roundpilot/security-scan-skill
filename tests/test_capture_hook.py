@@ -190,6 +190,38 @@ class CaptureTests(unittest.TestCase):
         self.assertNotIn(LIVE, json.dumps(r))
         self.assertTrue(r["masked"])
 
+    def test_json_reply_text_never_holds_raw_secrets(self):
+        pw, body = "hunter2" + "hunter2", "MIIEowIBAAKCAQEA" + "r" * 24
+        cand = {"title": "t", "evidence": 'PASSWORD = "%s"' % pw, "notes": "DB_PASSWORD=%s here" % pw,
+                "key": "-----BEGIN RSA PRIVATE KEY-----\n%s\n-----END RSA PRIVATE KEY-----\n" % body}
+        reply = "INJECTION: a.py:3\n```json\n" + json.dumps({"candidates": [cand], "held_back": ""}) + "\n```"
+        for agent, text in (("security-scan:s4", reply), ("security-scan:fix-check", reply),
+                            ("security-scan:s4", reply + "\n```json\n{}\n```")):  # two blocks: unparsed
+            with self.subTest(agent=agent, parsed=text == reply):
+                self.run_hook(handback(agent, text, agent_id=AID))
+                r = self.rec()
+                dumped = json.dumps(r)
+                self.assertNotIn(pw, dumped)
+                self.assertNotIn(body, dumped)
+                self.assertTrue(r["masked"])
+                if text == reply:
+                    self.assertEqual(r["text"], "INJECTION: a.py:3\n" + json.dumps(r["result"], indent=2))
+                os.remove(self.path())
+
+    def test_corrected_lines_split_prose_from_value(self):
+        lines = ['CORRECTED: title: the token: lookup is wrong -> "New title"',
+                 'CORRECTED: description: leaks it -> "DB_PASSWORD=hunter22"',
+                 'CORRECTED: also_seen_at: adds one -> ["app/secrets.py:3"]',
+                 "CORRECTED: description: bad value -> token: hunter22"]
+        self.run_hook(handback("security-scan:s10", "ID: a\n" + "\n".join(lines) + "\n"))
+        got = self.rec()["text"].splitlines()
+        sys.path.insert(0, os.path.join(os.path.dirname(HERE), "skills", "security-scan", "assets"))
+        import apply_s10
+        self.assertEqual(apply_s10.correction(got[1][len("CORRECTED:"):]), ("title", "New title"))
+        self.assertEqual(got[2], 'CORRECTED: description: leaks it -> "DB_PASSWORD=[REDACTED]"')
+        self.assertEqual(got[3], lines[2])
+        self.assertEqual(got[4], "CORRECTED: description: bad value -> token: [REDACTED]")
+
     def test_never_raises(self):
         self.run_hook("not json {{{")
         self.run_hook("[]")
