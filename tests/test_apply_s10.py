@@ -318,6 +318,23 @@ class TestSkipAndHistory(Base):
         self.assertEqual((h["status"], h["first_seen_run"]), ("regressed", 1))
         self.assertEqual(doc["run"]["apparently_fixed"], [gone])
 
+    def test_apparently_fixed_leaves_out_fixed_and_moved(self):
+        mem = os.path.join(self.tmp.name, "memory")
+        gone, fixed, old = (finding_id("app.py", "CWE-89", s) for s in ("gone", "fixed", "old"))
+        os.makedirs(os.path.join(mem, "run-1"))
+        recs = [finding(self.target, "CWE-89", i, 2, "x", id=i) for i in (gone, fixed, old)]
+        with open(os.path.join(mem, "run-1", "findings.json"), "w", encoding="utf-8") as fh:
+            json.dump({"run": {"mode": "additive"}, "findings": recs, "rejected": []}, fh)
+        self.write_doc([dict(self.a, moved_from=old), self.b])
+        with open(self.path, encoding="utf-8") as fh:
+            doc = json.load(fh)
+        doc["run"]["fixed"] = [fixed]
+        with open(self.path, "w", encoding="utf-8") as fh:
+            json.dump(doc, fh)
+        self.reply("ID: %s\nVERIFIED\nID: %s\nVERIFIED\n" % (A_ID, B_ID))
+        code, out, doc = self.apply("--history", mem)
+        self.assertEqual((code, doc["run"]["apparently_fixed"]), (0, [gone]), out)
+
     def test_fresh_mode_ignores_history(self):
         mem = os.path.join(self.tmp.name, "memory")
         os.makedirs(os.path.join(mem, "run-1"))

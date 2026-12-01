@@ -105,9 +105,10 @@ class Base(unittest.TestCase):
         with open(os.path.join(self.work, name), "w", encoding="utf-8") as fh:
             json.dump(data, fh)
 
-    def s5(self, survivors=(), restored=(), rejected=(), failed=()):
-        self.write("s5.json", {"survivors": list(survivors), "rejected": list(rejected), "restored": list(restored),
-                               "groups": [[s["id"]] for s in survivors], "failed_agents": list(failed)})
+    def s5(self, survivors=(), restored=(), rejected=(), failed=(), **fixcheck):
+        self.write("s5.json", dict({"survivors": list(survivors), "rejected": list(rejected),
+                                    "restored": list(restored), "groups": [[s["id"]] for s in survivors],
+                                    "failed_agents": list(failed)}, **fixcheck))
 
     def agent(self, name, kind, **rec):
         self.write(os.path.join("agents", name + ".json"),
@@ -367,6 +368,56 @@ class S7(Base):
         self.assertEqual(skip_set({A}, [old], [old]), {A})
         self.assertEqual(skip_set({A}, [old], doc["findings"]), set())
         self.assertEqual(doc["coverage"]["truncation_notes"], [])
+
+
+class FixCheck(Base):
+    def test_fixchecked_enter_findings_and_fixed_ids_reach_run(self):
+        still = restored(self.target, "CWE-89", "run", 2, cited_file_hashes=[],
+                         fix_check={"verdict": "still-present", "overridden": False, "reason": "reached at app.py:2"})
+        unsure = restored(self.target, "CWE-78", "other", 6,
+                          fix_check={"verdict": "inconclusive", "overridden": False, "reason": "depends on env"})
+        self.s5([survivor("CWE-89", "entry", 2, file="lib.py")], fixchecked=[still, unsure], fixed=[C],
+                overridden=[], dropped=[A], failed_fixcheck=[])
+        self.reply(block(L))
+        doc = self.assemble()
+        f = byid(doc)
+        for fid, verdict in ((A, "still-present"), (B, "inconclusive")):
+            self.assertEqual(f[fid]["verification"], {"verdict": "TRUE_POSITIVE", "verified_by": ["fix-check"],
+                                                      "corrections": []})
+            self.assertEqual((f[fid]["fix_check"]["verdict"], f[fid]["fix_check"]["run"]), (verdict, 2))
+            self.assertEqual(f[fid]["status"], "carried")
+        self.assertEqual(f[A]["cited_file_hashes"], hashes(self.target, "app.py"))
+        self.assertEqual(f[L]["verification"]["verified_by"], ["s6"])
+        self.assertNotIn("fix_check", f[L])
+        self.assertEqual(doc["run"]["fixed"], [C])
+        self.assertEqual(doc["coverage"]["stage_counts"]["verified"], 3)
+        self.assertEqual(skip_set({A, B}, [], doc["findings"]), set())  # s10 checks them
+        self.assertEqual(errors(doc), [])
+
+    def test_fixcheck_survivors(self):
+        gap = survivor("CWE-89", "run", 2, fix_check={"verdict": "gap", "overridden": False, "reason": "via /v2"})
+        over = survivor("CWE-78", "other", 6, status="carried", first_seen_run=1,
+                        fix_check={"verdict": "fixed", "overridden": False, "reason": "guarded"})
+        self.s5([gap, over], fixchecked=[], fixed=[], overridden=[B], dropped=[A], failed_fixcheck=[])
+        self.reply(block(A) + block(B))
+        f = byid(self.assemble())
+        self.assertEqual(f[A]["fix_check"], {"verdict": "gap", "overridden": False, "reason": "via /v2", "run": 2})
+        self.assertEqual(f[B]["fix_check"], {"verdict": "fixed", "overridden": True, "reason": "guarded", "run": 2})
+        self.assertEqual([f[i]["verification"]["verified_by"] for i in (A, B)], [["fix-check", "s6"]] * 2)
+        self.reply(block(A, "FALSE_POSITIVE") + block(B, conf=5))
+        doc = self.assemble()
+        self.assertEqual((doc["findings"], doc["run"]["fixed"]), ([], sorted([A, B])))
+        self.assertEqual(errors(doc), [])
+        self.reply("")  # s6 never decided: nothing is claimed fixed
+        self.assertEqual(self.assemble(s6_failed=[A, B])["run"]["fixed"], [])
+
+    def test_failed_fixcheck_noted(self):
+        self.s5([survivor("CWE-89", "run", 2)], fixchecked=[], fixed=[], overridden=[], dropped=[],
+                failed_fixcheck=["f1"])
+        self.reply(block(A))
+        (note,) = self.assemble()["coverage"]["truncation_notes"]
+        self.assertIn("fix-check", note)
+        self.assertIn("f1", note)
 
 
 if __name__ == "__main__":

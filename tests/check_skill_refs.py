@@ -77,7 +77,7 @@ def main():
     with open(ORCH, encoding="utf-8") as fh:
         if not hook_marker or MARKER not in fh.read():
             problems.append("orchestrator-rules.md and hooks/capture.py disagree on %s" % MARKER)
-    for stage in ("s4", "s6", "s10"):
+    for stage in ("s4", "s6", "s10", "fix-check"):
         name = "%s.md" % stage
         try:
             with open(os.path.join(AGENTS, name), encoding="utf-8") as fh:
@@ -100,6 +100,11 @@ def main():
                 problems.append("agents/s4.md does not name scan-prep.json")
         if stage == "s10" and ("-> <value>" not in agent or "must parse as JSON" not in agent):
             problems.append("agents/s10.md lacks `-> <value>` or `must parse as JSON`")
+        # prefilter.py parses `checks` and enforces the history and deleted-file rules the brief states
+        if stage == "fix-check":
+            for needle in ('{"checks": [', "`history_reachable`", "Grep the repo for `sink_symbol`"):
+                if needle not in " ".join(agent.split()):
+                    problems.append("agents/fix-check.md lacks %s" % needle)
         # apply_s10 and the s9 assembler attribute verdicts only through ID: blocks
         blocks = {"s6": "In every reply, a single finding included, write those two lines once per id, each "
                         "preceded by `ID: <id>`.",
@@ -107,7 +112,7 @@ def main():
                          "then exactly one of the three outcomes above"}
         if stage in blocks and blocks[stage] not in " ".join(agent.split()):
             problems.append("agents/%s lacks the every-reply `ID: <id>` block rule" % name)
-    for doc in [os.path.join(AGENTS, "%s.md" % s) for s in ("s4", "s6", "s10")] + [os.path.join(SKILL_DIR, "references", "orchestrator-rules.md")]:
+    for doc in [os.path.join(AGENTS, "%s.md" % s) for s in ("s4", "s6", "s10", "fix-check")] + [os.path.join(SKILL_DIR, "references", "orchestrator-rules.md")]:
         with open(doc, encoding="utf-8") as fh:
             if NOTICE not in fh.read():
                 problems.append("%s lacks the upstream notice" % os.path.basename(doc))

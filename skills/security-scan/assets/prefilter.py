@@ -17,9 +17,15 @@ DUP_LINES = 10
 KEEP = {"id", "file", "line_start", "line_end", "vuln_class", "cwe", "title", "impact",
         "description", "exploit_scenario", "preconditions", "recommendation", "code_snippet",
         "source_ref", "sink_ref", "sink_symbol", "intended_behavior", "root_cause", "lens",
-        "threat_ids", "confidence", "severity", "commit", "secret_hash8", "status", "first_seen_run"}
+        "threat_ids", "confidence", "severity", "commit", "secret_hash8", "status", "first_seen_run",
+        "fix_check", "moved_from"}
 RESTORABLE = ("s10", "s10-skipped-unchanged")
 PIN = ("file", "sink_symbol", "sink_ref", "vuln_class")
+VERDICTS = ("fixed", "still-present", "gap", "inconclusive")
+# history bookkeeping a record never takes from an agent
+BOOK = {"id", "status", "first_seen_run", "fix_check", "moved_from"}
+# what a fix-check may refresh: never the cwe its id derives from, nor a history secret's pin
+REFRESH = (KEEP - BOOK - {"cwe", "commit", "secret_hash8"}) | {"also_seen_at"}
 
 
 def _load(path):
@@ -336,6 +342,150 @@ def carry_forward(kept, prior_docs, target_root, mode):
     return to_s6, restored, rejected
 
 
+def _cites(rec):
+    """Every path a record cites: file, source_ref, sink_ref and each also_seen_at entry."""
+    refs = [rec.get("source_ref"), rec.get("sink_ref")] + list(rec.get("also_seen_at") or [])
+    return [rec.get("file")] + [r.rsplit(":", 1)[0] for r in refs if isinstance(r, str) and r]
+
+
+def fixcheck_targets(prior, changes, prep):
+    """The prior run's confirmed findings whose cited files changed, moved or went, or all of them on a boundary change."""
+    found = list(_confirmed(prior).values())
+    if changes.get("boundary_changed"):
+        return found
+    touched = set(changes.get("changed", [])) | set(changes.get("deleted", [])) \
+        | {p[0] for p in changes.get("renamed", [])}
+    reach = prep.get("history_reachable") or {}
+    # a history-only secret's cited copy is gone once no ref reaches its commit
+    return [f for f in found if touched & set(_cites(f)) or (f.get("commit") and reach.get(f["id"]) is False)]
+
+
+def _fresh_dir(path):
+    """Create path and remove the group bundles an earlier pass left in it."""
+    os.makedirs(path, exist_ok=True)
+    for old in os.listdir(path):
+        if old.startswith("group-") and old.endswith(".json"):
+            os.remove(os.path.join(path, old))
+    return path
+
+
+def fixcheck_bundles(findings, prep, work_dir):
+    """Write fixcheck/group-<k>.json, five or fewer findings of one file each; return a `group-<k>: <ids>` line per bundle."""
+    reach = prep.get("history_reachable") or {}
+    by_file = {}
+    for f in findings:
+        rec = mask_record(f)[0]
+        if rec.get("commit"):
+            rec["history_reachable"] = reach.get(rec["id"])  # the agent cannot run git
+        by_file.setdefault(rec.get("file"), []).append(rec)
+    groups = [g[i:i + GROUP_MAX] for g in by_file.values() for i in range(0, len(g), GROUP_MAX)]
+    fdir = _fresh_dir(os.path.join(work_dir, "fixcheck"))
+    smap = os.path.join(os.path.abspath(work_dir), "survey-map.md")
+    for k, g in enumerate(groups, 1):
+        with open(os.path.join(fdir, "group-%d.json" % k), "w", encoding="utf-8") as fh:
+            json.dump({"survey_map": smap, "findings": g}, fh, indent=2)
+    return ["group-%d: %s" % (k, " ".join(r["id"] for r in g)) for k, g in enumerate(groups, 1)]
+
+
+def _check(item, sent, files):
+    """One fix-check entry, its record completed from the bundle's; None when it breaks the brief."""
+    if not isinstance(item, dict) or item.get("verdict") not in VERDICTS or not isinstance(item.get("reason"), str):
+        return None
+    fid, verdict, rec = item.get("id"), item["verdict"], item.get("record")
+    prior = sent.get(fid) if isinstance(fid, str) else None
+    if prior is None or prior.get("commit") and (
+            verdict not in ("fixed", "inconclusive")
+            or verdict == "fixed" and prior.get("history_reachable") is not False):
+        return None
+    if verdict != "fixed":
+        if not isinstance(rec, dict):
+            return None
+        rec = dict({k: v for k, v in prior.items() if k != "history_reachable"},
+                   **{k: v for k, v in rec.items() if k in REFRESH})
+        if _malformed(rec) or not isinstance(rec.get("also_seen_at", []), list):
+            return None
+        info = files.get(rec["file"])
+        if not rec.get("commit") and (info is None or rec["line_end"] > info.get("lines", 0)
+                                      or any(p not in files for p in _cites(rec))):
+            return None
+    else:
+        rec = None
+    return mask_record({"id": fid, "verdict": verdict, "reason": item["reason"], "record": rec})[0]
+
+
+def load_checks(work_dir, files):
+    """(fix-check results, each record completed from its bundle's; fix-check agents that failed or broke the brief)."""
+    sent, groups = {}, []
+    fdir = os.path.join(work_dir, "fixcheck")
+    for name in sorted(os.listdir(fdir)) if os.path.isdir(fdir) else []:
+        if name.startswith("group-") and name.endswith(".json"):
+            recs = _load(os.path.join(fdir, name))["findings"]
+            sent.update((r["id"], r) for r in recs)
+            groups.append({r["id"] for r in recs})
+    checks, failed = {}, []
+    adir = os.path.join(work_dir, "agents")
+    for name in sorted(os.listdir(adir)) if os.path.isdir(adir) else []:
+        try:
+            rec = _load(os.path.join(adir, name)) if name.endswith(".json") else None
+        except (OSError, ValueError):
+            continue  # load_candidates lists an unreadable capture
+        if not isinstance(rec, dict) or rec.get("type") != "security-scan:fix-check":
+            continue
+        res = rec.get("result")
+        items = res.get("checks") if rec.get("status") not in FAILED and isinstance(res, dict) else None
+        got = [_check(i, sent, files) for i in items] if isinstance(items, list) else [None]
+        ids = [c["id"] for c in got if c]
+        # a reply answers exactly one bundle, each id once
+        if None in got or len(set(ids)) != len(ids) or set(ids) not in groups:
+            failed.append(name[:-5])
+        else:
+            checks.update((c["id"], c) for c in got)
+    return list(checks.values()), failed
+
+
+def _new_id(ch):
+    """The id a check's record holds: the check's own, or the base id of a sink that moved."""
+    base = _base_id(ch["record"]) if ch["record"] is not None else None
+    return ch["id"] if base in (None, ch["id"].split("-")[0]) else base
+
+
+def _claims(checks):
+    """({id: record} the fix-checks keep open, {id: check} they close); a gap at another sink closes its id."""
+    held, closed = {}, {}
+    for ch in sorted(checks, key=lambda ch: _new_id(ch) != ch["id"]):  # an unmoved record keeps its id
+        nid = _new_id(ch)
+        if ch["verdict"] == "fixed" or ch["verdict"] == "gap" and nid != ch["id"]:
+            closed[ch["id"]] = ch
+        elif nid not in held:
+            rec = dict(ch["record"], id=nid, status="carried",
+                       fix_check={"verdict": ch["verdict"], "overridden": False, "reason": ch["reason"]})
+            if nid != ch["id"]:
+                rec["moved_from"] = ch["id"]
+            held[nid] = rec
+    for i in held:
+        closed.pop(i, None)
+    return held, closed
+
+
+def merge_fix_checks(kept, checks):
+    """Spec item 11's precedence: a fix-check result and an s4 record with the same id are one finding."""
+    held, closed = _claims(checks)
+    out = {"to_s6": [], "to_s10": [], "fixed": [], "overridden": [], "dropped": []}
+    for rec in held.values():
+        out["to_s6" if rec["fix_check"]["verdict"] == "gap" else "to_s10"].append(rec)
+    for c in kept:
+        c = {k: v for k, v in c.items() if k not in ("fix_check", "moved_from")}  # only a fix-check sets these
+        if c["id"] in held:
+            out["dropped"].append(c["id"])
+            continue
+        if c["id"] in closed:
+            c["fix_check"] = {"verdict": "fixed", "overridden": False, "reason": closed.pop(c["id"])["reason"]}
+            out["overridden"].append(c["id"])
+        out["to_s6"].append(c)
+    out["fixed"] = sorted(closed)
+    return out
+
+
 def all_changed(prior_docs, target_root):
     """True when --compare lists every finding of a non-empty prior document: likely a wrong target."""
     fs = prior_docs[-1].get("findings") if prior_docs else None
@@ -345,29 +495,36 @@ def all_changed(prior_docs, target_root):
 
 def run(work_dir, target, prior_docs=(), mode="additive"):
     cands, failed = load_candidates(work_dir)
-    cands = [dict(c, seq=i) for i, c in enumerate(cands)]
     prep = _load(os.path.join(work_dir, "scan-prep.json"))
     files = {f["path"]: f for f in prep.get("files", [])}
+    checks, fc_failed = load_checks(work_dir, files)
+    # a gap reaching another sink is a new candidate (spec item 11)
+    cands += [{k: v for k, v in ch["record"].items() if k in KEEP - BOOK}
+              for ch in checks if ch["verdict"] == "gap" and _new_id(ch) != ch["id"]]
+    cands = [dict(c, seq=i) for i, c in enumerate(cands)]
     kept, rejected = apply_filters(cands, files)
     kept, rej = attach_secret_hash(kept, prep.get("history_leads", []))
     rejected += rej
     survivors, restored, rej = carry_forward(kept, prior_docs, target, mode)
     rejected += rej
-    rejected = finalize_rejected(sorted(rejected, key=lambda r: r["_c"]["seq"]), survivors + restored)
+    held, closed = _claims(checks)
+    claimed = set(held) | set(closed)
+    # a restored re-find of a checked id is the fix-check's to decide
+    m = merge_fix_checks(survivors + [r for r in restored if r["id"] in claimed], checks)
+    survivors, fixchecked = m["to_s6"], m["to_s10"]
+    restored = [r for r in restored if r["id"] not in claimed]
+    rejected = finalize_rejected(sorted(rejected, key=lambda r: r["_c"]["seq"]), survivors + restored + fixchecked)
     for s in survivors:
         for k in set(s) - KEEP:
             del s[k]
     groups = group_for_s6(survivors)
-    sdir = os.path.join(work_dir, "s6")
-    os.makedirs(sdir, exist_ok=True)
-    for old in os.listdir(sdir):
-        if old.startswith("group-") and old.endswith(".json"):
-            os.remove(os.path.join(sdir, old))
+    sdir = _fresh_dir(os.path.join(work_dir, "s6"))
     for k, g in enumerate(groups, 1):
-        with open(os.path.join(work_dir, "s6", "group-%d.json" % k), "w", encoding="utf-8") as fh:
+        with open(os.path.join(sdir, "group-%d.json" % k), "w", encoding="utf-8") as fh:
             json.dump(g, fh, indent=2)
-    out = {"survivors": survivors, "rejected": rejected, "restored": restored,
-           "groups": [[c["id"] for c in g] for g in groups], "failed_agents": failed}
+    out = {"survivors": survivors, "rejected": rejected, "restored": restored, "fixchecked": fixchecked,
+           "fixed": m["fixed"], "overridden": m["overridden"], "dropped": m["dropped"],
+           "groups": [[c["id"] for c in g] for g in groups], "failed_agents": failed, "failed_fixcheck": fc_failed}
     with open(os.path.join(work_dir, "s5.json"), "w", encoding="utf-8") as fh:
         json.dump(out, fh, indent=2)
     # s10 may skip a whole restore only when the tree equals the prior run's (cross-run.md s5)
@@ -387,6 +544,7 @@ def main(argv):
     ap.add_argument("--history")
     ap.add_argument("--mode", choices=("additive", "fresh"), default="additive")
     ap.add_argument("--contested", action="store_true")
+    ap.add_argument("--fixcheck", action="store_true")
     a = ap.parse_args(argv)
     docs, bad = load_history(a.history)
     if a.contested:
@@ -397,10 +555,17 @@ def main(argv):
         return 0
     if not a.work_dir:
         ap.error("work_dir is required without --contested")
-    out = run(a.work_dir, a.target, docs, a.mode)
     print("history: %d runs" % (len(docs) - len(bad)))
     if bad:
         print("unreadable history: %s" % " ".join(bad))
+    if a.fixcheck:
+        prep = _load(os.path.join(a.work_dir, "scan-prep.json"))
+        prior = docs[-1] if docs and a.mode != "fresh" else {}
+        targets = fixcheck_targets(prior, _load(os.path.join(a.work_dir, "changes.json")), prep)
+        for line in fixcheck_bundles(targets, prep, a.work_dir):
+            print(line)
+        return 0
+    out = run(a.work_dir, a.target, docs, a.mode)
     if a.mode != "fresh" and all_changed(docs, a.target):
         print("compare: every prior finding changed; check --target")
     print("survivors %d, rejected %d, restored %d" % (
@@ -409,6 +574,11 @@ def main(argv):
         print("group-%d: %s" % (k, " ".join(g)))
     if out["failed_agents"]:
         print("failed agents: %s" % " ".join(out["failed_agents"]))
+    if any(out[k] for k in ("fixchecked", "fixed", "overridden", "dropped")):
+        print("fix-checks: to s10 %d, fixed %d, overridden %d, s4 duplicates dropped %d" % tuple(
+            len(out[k]) for k in ("fixchecked", "fixed", "overridden", "dropped")))
+    if out["failed_fixcheck"]:
+        print("failed fix-check agents: %s" % " ".join(out["failed_fixcheck"]))
     return 0
 
 

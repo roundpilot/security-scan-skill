@@ -326,7 +326,9 @@ def apply(path, work_dir, memory_dir=None):
     for r in rejected:
         r["duplicate_of"] = renames.get(r["duplicate_of"], r["duplicate_of"])
     known = set().union(*(_confirmed(d) for d in docs))
-    run["apparently_fixed"] = sorted(known - {f["id"] for f in findings})
+    # an id a fix-check confirmed fixed, or one a finding moved from, is not merely absent
+    run["apparently_fixed"] = sorted(known - {f["id"] for f in findings} - set(run.get("fixed") or [])
+                                     - {f.get("moved_from") for f in findings})
 
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as fh:

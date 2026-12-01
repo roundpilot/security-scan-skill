@@ -11,6 +11,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ASSETS = os.path.join(os.path.dirname(HERE), "skills", "security-scan", "assets")
 sys.path.insert(0, ASSETS)
 
+import assemble_findings  # noqa: E402
 import file_hash  # noqa: E402
 import prefilter as mod  # noqa: E402
 from finding_id import finding_id  # noqa: E402
@@ -77,6 +78,27 @@ def write_agent(work, name, status="ok", cands=()):
                       "files_examined": 1, "held_back": ""} if status == "ok" else None}
     with open(os.path.join(work, "agents", name + ".json"), "w") as fh:
         json.dump(rec, fh)
+
+
+def write_fixcheck(work, name, checks, status="ok"):
+    os.makedirs(os.path.join(work, "agents"), exist_ok=True)
+    rec = {"type": "security-scan:fix-check", "status": status,
+           "result": {"checks": list(checks)} if status == "ok" else None}
+    with open(os.path.join(work, "agents", name + ".json"), "w") as fh:
+        json.dump(rec, fh)
+
+
+def check(fid, verdict, rec=None, reason="evidence at src/a.py:10"):
+    return {"id": fid, "verdict": verdict, "reason": reason, "record": rec}
+
+
+def confirmed(sym, file="src/a.py", **kw):
+    """A prior confirmed record for selection and bundles."""
+    r = {"id": finding_id(file, "CWE-89", sym), "file": file, "cwe": "CWE-89", "sink_symbol": sym,
+         "source_ref": file + ":5", "sink_ref": file + ":10", "also_seen_at": [],
+         "verification": {"verdict": "TRUE_POSITIVE", "verified_by": ["s6"], "corrections": []}}
+    r.update(kw)
+    return r
 
 
 class Filters(unittest.TestCase):
@@ -437,6 +459,226 @@ class Contested(unittest.TestCase):
         self.assertEqual(self.contested(docs), {PRIOR_ID})
         docs.append(doc([record(self.target)]))
         self.assertEqual(self.contested(docs), set())
+
+
+class FixCheckSelect(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.work = tmp.name
+
+    def test_selects_changed_renamed_deleted_or_all_on_boundary(self):
+        fs = [confirmed("a"), confirmed("b", "src/b.py"),
+              confirmed("c", "src/b.py", also_seen_at=["src/c.py:3"]), confirmed("d", "src/d.py"),
+              confirmed("e", "src/b.py", source_ref="src/a.py:2"),
+              confirmed("h", "old.py", commit="a" * 40), confirmed("i", "old.py", commit="b" * 40),
+              dict(confirmed("z"), verification={"verdict": "FALSE_POSITIVE"})]
+        changes = {"changed": ["src/a.py"], "added": [], "deleted": ["src/c.py"],
+                   "renamed": [["src/d.py", "src/e.py"]], "boundary_changed": False}
+        prep = {"history_reachable": {fs[5]["id"]: False, fs[6]["id"]: True}}
+        got = mod.fixcheck_targets(doc(fs), changes, prep)
+        self.assertEqual([f["sink_symbol"] for f in got], ["a", "c", "d", "e", "h"])
+        got = mod.fixcheck_targets(doc(fs), dict(changes, boundary_changed=True), prep)
+        self.assertEqual(len(got), 7)
+        self.assertEqual(mod.fixcheck_targets({}, changes, prep), [])
+
+    def test_bundle_carries_history_reachable(self):
+        secret = confirmed("run", commit="a" * 40, secret_hash8="deadbeef",
+                           code_snippet='KEY = "%s"' % FAKE_KEY)
+        other, unknown = confirmed("other"), confirmed("third", commit="b" * 40, secret_hash8="cafebabe")
+        lines = mod.fixcheck_bundles([secret, other, unknown], {"history_reachable": {secret["id"]: False}},
+                                     self.work)
+        self.assertEqual(lines, ["group-1: %s %s %s" % (secret["id"], other["id"], unknown["id"])])
+        with open(os.path.join(self.work, "fixcheck", "group-1.json")) as fh:
+            bundle = json.load(fh)
+        self.assertEqual(bundle["survey_map"], os.path.join(os.path.abspath(self.work), "survey-map.md"))
+        a, b, c = bundle["findings"]
+        self.assertIs(a["history_reachable"], False)
+        self.assertNotIn("history_reachable", b)
+        self.assertIsNone(c["history_reachable"])  # scan-prep without --prior: never fixed
+        self.assertNotIn(FAKE_KEY, json.dumps(bundle))
+
+    def test_bundles_grouped_by_file_and_cleared(self):
+        fs = [confirmed("f%d" % i) for i in range(7)] + [confirmed("g", "src/b.py")]
+        lines = mod.fixcheck_bundles(fs, {}, self.work)
+        self.assertEqual([len(l.split(": ")[1].split()) for l in lines], [5, 2, 1])
+        mod.fixcheck_bundles(fs[:1], {}, self.work)
+        self.assertEqual(os.listdir(os.path.join(self.work, "fixcheck")), ["group-1.json"])
+
+    def test_cli_fixcheck(self):
+        target, mem = os.path.join(self.work, "t"), os.path.join(self.work, "mem")
+        work = os.path.join(self.work, "w")
+        make_target(target)
+        os.makedirs(os.path.join(mem, "run-1"))
+        os.makedirs(work)
+        with open(os.path.join(mem, "run-1", "findings.json"), "w") as fh:
+            json.dump(doc([record(target)]), fh)
+        with open(os.path.join(work, "scan-prep.json"), "w") as fh:
+            json.dump({"files": list(FILES.values()), "history_leads": []}, fh)
+        for changed, want in ((["src/a.py"], ["group-1: " + PRIOR_ID]), ([], [])):
+            with open(os.path.join(work, "changes.json"), "w") as fh:
+                json.dump({"changed": changed, "deleted": [], "renamed": [], "boundary_changed": False}, fh)
+            p = subprocess.run([sys.executable, "-I", CLI, work, "--fixcheck", "--history", mem,
+                                "--target", target], capture_output=True, text=True)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            self.assertEqual(p.stdout.splitlines(), ["history: 1 runs"] + want)
+
+
+class FixCheckMerge(unittest.TestCase):
+    def s4(self, **kw):
+        return dict(cand(**kw), id=PRIOR_ID, agent="a1", seq=0)
+
+    def test_still_present_drops_s4_duplicate(self):
+        rec = dict(cand(line_start=14, line_end=16, sink_ref="src/a.py:14"), id=PRIOR_ID, first_seen_run=1)
+        out = mod.merge_fix_checks([self.s4()], [check(PRIOR_ID, "still-present", rec)])
+        self.assertEqual((out["to_s6"], out["dropped"], out["fixed"], out["overridden"]), ([], [PRIOR_ID], [], []))
+        (r,) = out["to_s10"]
+        self.assertEqual((r["id"], r["sink_ref"], r["status"], r["first_seen_run"]),
+                         (PRIOR_ID, "src/a.py:14", "carried", 1))
+        self.assertEqual(r["fix_check"], {"verdict": "still-present", "overridden": False,
+                                          "reason": "evidence at src/a.py:10"})
+
+    def test_gap_goes_to_s6_then_s10(self):
+        rec = dict(cand(source_ref="src/a.py:40"), id=PRIOR_ID)
+        out = mod.merge_fix_checks([self.s4()], [check(PRIOR_ID, "gap", rec)])
+        self.assertEqual((out["to_s10"], out["dropped"], out["fixed"]), ([], [PRIOR_ID], []))
+        (r,) = out["to_s6"]
+        self.assertEqual((r["id"], r["source_ref"], r["fix_check"]["verdict"]), (PRIOR_ID, "src/a.py:40", "gap"))
+
+    def test_inconclusive_changed_goes_to_s10(self):
+        rec = dict(cand(line_start=20, line_end=22, sink_ref="src/a.py:20"), id=PRIOR_ID)
+        out = mod.merge_fix_checks([], [check(PRIOR_ID, "inconclusive", rec, "depends on DEBUG")])
+        (r,) = out["to_s10"]
+        self.assertEqual((r["id"], r["line_start"], r["fix_check"]["verdict"], r["fix_check"]["reason"]),
+                         (PRIOR_ID, 20, "inconclusive", "depends on DEBUG"))
+        self.assertEqual((out["to_s6"], out["fixed"], out["dropped"]), ([], [], []))
+
+    def test_fixed_without_refind_is_fixed(self):
+        out = mod.merge_fix_checks([], [check(PRIOR_ID, "fixed")])
+        self.assertEqual((out["fixed"], out["to_s6"], out["to_s10"], out["overridden"]), ([PRIOR_ID], [], [], []))
+
+    def test_moved_sink_takes_new_id(self):
+        rec = dict(cand(file="src/b.py", source_ref="src/b.py:5", sink_ref="src/b.py:10"), id=PRIOR_ID)
+        out = mod.merge_fix_checks([], [check(PRIOR_ID, "still-present", rec)])
+        (r,) = out["to_s10"]
+        self.assertEqual((r["id"], r["moved_from"]), (finding_id("src/b.py", "CWE-89", "run"), PRIOR_ID))
+
+    def test_s4_cannot_set_fix_check(self):
+        forged = dict(cand(sink_symbol="other"), id="0" * 16, fix_check={"verdict": "gap"}, moved_from=PRIOR_ID)
+        (r,) = mod.merge_fix_checks([forged], [])["to_s6"]
+        self.assertNotIn("fix_check", r)
+        self.assertNotIn("moved_from", r)
+
+
+class FixCheckRun(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.target, self.work = os.path.join(tmp.name, "t"), os.path.join(tmp.name, "w")
+        make_target(self.target)
+        os.makedirs(self.work)
+        self.prior = record(self.target, confidence={"score": 0.9, "reason": "r"}, also_seen_at=[])
+
+    def s5(self, cands=(), checks=(), status="ok", prior=None, reach=None):
+        prior = [prior or self.prior]
+        prep = {"files": list(FILES.values()), "history_leads": [], "history_reachable": reach or {}}
+        with open(os.path.join(self.work, "scan-prep.json"), "w") as fh:
+            json.dump(prep, fh)
+        mod.fixcheck_bundles(prior, prep, self.work)
+        write_agent(self.work, "a1", "ok", cands)
+        write_fixcheck(self.work, "f1", checks, status)
+        return mod.run(self.work, self.target, [doc(prior)])
+
+    def assemble(self, verdict):
+        with open(os.path.join(self.work, "agents", "s6a.json"), "w") as fh:
+            json.dump({"type": "security-scan:s6", "status": "ok", "result": None,
+                       "text": "ID: %s\nVERDICT: %s (confidence: 9/10) — r\nCVSS: %s\n"
+                               % (PRIOR_ID, verdict, "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N")}, fh)
+        return assemble_findings.assemble(self.work, {"target_path": self.target, "n": 2}, [], [], [],
+                                          {"truncation_notes": []})
+
+    def test_fixed_but_s4_refinds_goes_to_s6(self):
+        edit_target(self.target)
+        out = self.s5([cand()], [check(PRIOR_ID, "fixed", reason="guarded at src/a.py:3")])
+        self.assertEqual((out["groups"], out["overridden"], out["fixed"]), ([[PRIOR_ID]], [PRIOR_ID], []))
+        self.assertEqual(out["survivors"][0]["fix_check"]["verdict"], "fixed")
+        doc_ = self.assemble("TRUE_POSITIVE")
+        (f,) = doc_["findings"]
+        self.assertEqual(f["fix_check"], {"verdict": "fixed", "run": 2, "overridden": True,
+                                          "reason": "guarded at src/a.py:3"})
+        self.assertEqual(f["verification"]["verified_by"], ["fix-check", "s6"])
+        self.assertEqual(doc_["run"]["fixed"], [])
+        doc_ = self.assemble("FALSE_POSITIVE")
+        self.assertEqual((doc_["findings"], doc_["run"]["fixed"]), ([], [PRIOR_ID]))
+
+    def test_restored_refind_still_goes_to_s6(self):
+        out = self.s5([cand()], [check(PRIOR_ID, "fixed")])  # unchanged tree: s4's re-find was a restore
+        self.assertEqual((out["restored"], out["groups"], out["overridden"]), ([], [[PRIOR_ID]], [PRIOR_ID]))
+
+    def test_gap_other_sink_new_id_and_original_fixed(self):
+        moved = dict(self.prior, sink_symbol="helper", sink_ref="src/a.py:30", line_start=30, line_end=31)
+        out = self.s5([], [check(PRIOR_ID, "gap", moved)])
+        new = finding_id("src/a.py", "CWE-89", "helper")
+        self.assertEqual((out["fixed"], out["groups"], out["fixchecked"]), ([PRIOR_ID], [[new]], []))
+        (s,) = out["survivors"]
+        self.assertEqual((s["sink_ref"], s["cwe"]), ("src/a.py:30", "CWE-89"))
+        self.assertNotIn("fix_check", s)
+        self.assertNotIn("status", s)
+
+    def test_gap_same_sink_rejected_by_s6_is_fixed(self):
+        edit_target(self.target)
+        out = self.s5([cand()], [check(PRIOR_ID, "gap", dict(self.prior, source_ref="src/a.py:40"))])
+        self.assertEqual((out["groups"], out["dropped"], out["fixed"]), ([[PRIOR_ID]], [PRIOR_ID], []))
+        self.assertEqual(out["survivors"][0]["source_ref"], "src/a.py:40")
+        self.assertEqual(self.assemble("FALSE_POSITIVE")["run"]["fixed"], [PRIOR_ID])
+        (f,) = self.assemble("TRUE_POSITIVE")["findings"]
+        self.assertEqual((f["fix_check"]["verdict"], f["fix_check"]["overridden"]), ("gap", False))
+
+    def test_same_id_never_suffixed(self):
+        for edited in (False, True):
+            for verdict in ("still-present", "gap", "inconclusive"):
+                with self.subTest(edited=edited, verdict=verdict):
+                    if edited:
+                        edit_target(self.target)
+                    out = self.s5([cand()], [check(PRIOR_ID, verdict, dict(self.prior, line_start=11))])
+                    held = out["survivors"] + out["fixchecked"] + out["restored"]
+                    self.assertEqual([r["id"] for r in held], [PRIOR_ID])
+                    self.assertEqual((out["dropped"], out["rejected"]), ([PRIOR_ID], []))
+                    self.assertNotIn(PRIOR_ID + "-", json.dumps(out))
+
+    def test_still_present_record_completed_from_bundle(self):
+        refreshed = {"line_start": 14, "line_end": 15, "sink_ref": "src/a.py:14", "id": "f" * 16,
+                     "cwe": "CWE-1", "status": "new", "code_snippet": 'k = "%s"' % FAKE_KEY}
+        out = self.s5([], [check(PRIOR_ID, "still-present", refreshed)])
+        (r,) = out["fixchecked"]
+        self.assertEqual((r["id"], r["cwe"], r["status"], r["sink_ref"], r["description"]),
+                         (PRIOR_ID, "CWE-89", "carried", "src/a.py:14", "prior text"))
+        self.assertNotIn("history_reachable", r)
+        self.assertNotIn(FAKE_KEY, json.dumps(out))  # the hook masks captures; bundles are masked too
+
+    def test_bad_reply_fails_the_agent_and_fixes_nothing(self):
+        secret = dict(self.prior, commit="a" * 40, secret_hash8="deadbeef")
+        cases = [("unparsed", [], None, None),
+                 ("ok", [], None, None),
+                 ("ok", [check("0" * 16, "fixed")], None, None),
+                 ("ok", [check(PRIOR_ID, "fixed"), check(PRIOR_ID, "fixed")], None, None),
+                 ("ok", [check(PRIOR_ID, "gone")], None, None),
+                 ("ok", [check(PRIOR_ID, "still-present")], None, None),
+                 ("ok", [check(PRIOR_ID, "still-present", dict(self.prior, file="nope.py"))], None, None),
+                 ("ok", [check(PRIOR_ID, "still-present", dict(self.prior, line_end=101))], None, None),
+                 ("ok", [check(PRIOR_ID, "inconclusive", dict(self.prior, also_seen_at=["gone.py:1"]))],
+                  None, None),
+                 ("ok", [check(PRIOR_ID, "fixed")], secret, {PRIOR_ID: True}),
+                 ("ok", [check(PRIOR_ID, "fixed")], secret, None),
+                 ("ok", [check(PRIOR_ID, "still-present", secret)], secret, {PRIOR_ID: True})]
+        for status, checks, prior, reach in cases:
+            with self.subTest(status=status, checks=checks, reach=reach):
+                out = self.s5([], checks, status, prior, reach)
+                self.assertEqual((out["failed_fixcheck"], out["fixed"], out["fixchecked"]), (["f1"], [], []))
+        out = self.s5([], [check(PRIOR_ID, "fixed")], prior=secret, reach={PRIOR_ID: False})
+        self.assertEqual((out["failed_fixcheck"], out["fixed"]), ([], [PRIOR_ID]))
+        out = self.s5([], [check(PRIOR_ID, "inconclusive", {})], prior=secret, reach={PRIOR_ID: True})
+        self.assertEqual(([r["id"] for r in out["fixchecked"]], out["failed_fixcheck"]), ([PRIOR_ID], []))
 
 
 if __name__ == "__main__":

@@ -12,7 +12,10 @@ sink_ref and cited_file_hashes. A missing, repeated, shared, conflicting or unpa
 assembles nothing: the id is printed as `re-dispatch: <ids>`, the replies it was listed over stop
 counting for it (<work_dir>/s6-superseded.json) and no output is written. A survivor named in
 --s6-failed that still has no verdict becomes a LOW_CONFIDENCE rejection at s6 with a truncation
-note instead. Records s5 restored whole go into findings[] as they are.
+note instead. Records s5 restored whole go into findings[] as they are. Fix-check results: s5's
+`fixchecked` records enter findings[] (verified_by ["fix-check"]) for s10, its `fixed` ids go to
+run.fixed, and a survivor carrying fix_check that s6 confirms keeps it (overridden when s5 listed it
+in `overridden`) while an s6 rejection puts its id in run.fixed.
 
 s7.json is [{"survivor": id, "collapsed": [id, ...]}], applied per references/reporting.md (s7);
 s8.json lists the chains, each with ordered `steps` (finding ids), or is
@@ -134,9 +137,14 @@ def assemble(work_dir, run, merges, chains, positive_controls, coverage, s6_fail
     verdicts = _verdicts(work_dir, [s["id"] for s in survivors], replies, frozenset(s6_failed))
     target = run["target_path"]
 
-    findings, rejected, gave_up = [], list(s5["rejected"]), []
+    fixchecked, overridden = s5.get("fixchecked", []), set(s5.get("overridden", []))
+    findings, rejected, gave_up, fixed = [], list(s5["rejected"]), [], list(s5.get("fixed", []))
     for s in survivors:
         v = verdicts[s["id"]]
+        fc = s.get("fix_check")
+        # s6 rejecting a gap's path or an s4 re-find leaves the id fixed
+        if fc and v is not None and (v["verdict"] == "FALSE_POSITIVE" or v["confidence"] < MIN_CONFIDENCE):
+            fixed.append(s["id"])
         if v is None:
             rejected.append(_rejection(s, "LOW_CONFIDENCE", S6_FAILED, None))
             gave_up.append(s["id"])
@@ -152,11 +160,17 @@ def assemble(work_dir, run, merges, chains, positive_controls, coverage, s6_fail
                                        v["cvss"]))
         else:
             f = dict(s, cvss_vector=v["cvss"], also_seen_at=[],
-                     verification={"verdict": "TRUE_POSITIVE", "verified_by": ["s6"], "corrections": []})
+                     verification={"verdict": "TRUE_POSITIVE", "verified_by": ["fix-check", "s6"] if fc else ["s6"],
+                                   "corrections": []})
+            if fc:
+                f["fix_check"] = dict(fc, run=run["n"], overridden=s["id"] in overridden)
             f.setdefault("cwe", None)
             f.setdefault("status", "new")
             f.setdefault("first_seen_run", run["n"])
             findings.append(f)
+    findings += [dict(r, fix_check=dict(r["fix_check"], run=run["n"]),
+                      verification={"verdict": "TRUE_POSITIVE", "verified_by": ["fix-check"], "corrections": []})
+                 for r in fixchecked]
     verified = len(findings) + len(restored)
     findings += restored
 
@@ -167,6 +181,8 @@ def assemble(work_dir, run, merges, chains, positive_controls, coverage, s6_fail
     notes = ["s4: no result from %s" % ", ".join(s5["failed_agents"])] if s5["failed_agents"] else []
     if gave_up:
         notes.append("s6: could not verify %s (dispatch failed twice)" % ", ".join(gave_up))
+    if s5.get("failed_fixcheck"):
+        notes.append("fix-check: no result from %s" % ", ".join(s5["failed_fixcheck"]))
 
     def resolve(i):
         while i in alias:
@@ -224,12 +240,12 @@ def assemble(work_dir, run, merges, chains, positive_controls, coverage, s6_fail
                files_in_scope=len(prep["files"]),
                files_examined=sum(r["files_examined"] for r in s4 if _int(r.get("files_examined"))),
                stage_counts={"raw": sum(isinstance(c, dict) for r in s4 for c in r["candidates"]),
-                             "filtered": len(survivors) + len(restored), "verified": verified,
+                             "filtered": len(survivors) + len(restored) + len(fixchecked), "verified": verified,
                              "deduped": len(findings), "s10_skipped_unchanged": 0})
     cov.setdefault("deep_dived_total", None)
     cov.setdefault("attack_surface_total", None)
     run = dict(run)
-    run.setdefault("fixed", [])
+    run["fixed"] = sorted(set(fixed))
     run.setdefault("apparently_fixed", [])
     return {"schema_version": "1.2", "run": run, "findings": findings, "rejected": rejected, "chains": out_chains,
             "positive_controls": list(controls.values()), "coverage": cov}
