@@ -44,8 +44,9 @@ Where to look first (non-exhaustive — reason beyond this list):
 - Git history as a source, not just current state: reverted commits touching auth, session, or
   crypto code with no follow-up fix; authorization checks left commented out "for now"; secrets
   committed in an earlier commit and later removed from the working tree but not from history.
-  `git log -p --all --full-history` on credential and config files finds what a working-tree-only
-  search misses.
+  `history_leads` in `scan-prep.json` lists those secrets, masked: judge each from its
+  `classification` and `context` (you cannot open the value), and report it as `agents/s4.md`
+  describes.
 - Maximum damage from a low-privilege account: assume the attacker's goal is sabotage, not
   escalation — they already hold the weakest account the app issues. What can that account
   irreversibly delete, corrupt, disable, or lock other users out of, with no admin step in

@@ -23,6 +23,10 @@ confirm explicitly:
     you show that field can actually hold something sensitive in a real request — an error that
     names `username` or echoes an already-public route parameter is not a finding just because it
     named a field.
+  - A secret found only in git history comes from `history_leads` in `scan-prep.json`: you cannot
+    open the value, so judge it from its `classification` (`placeholder`, `test-key`, `template`
+    and `empty` are not findings; `looks-live` is a lead) and its masked `context`, then report it
+    as `agents/s4.md` describes. Working-tree files are judged as below.
   - A committed `.env`, `credentials.json`, `*.pem`, or `*.key` is a finding only once you open it
     and confirm the value inside is LIVE — rotated, obviously-placeholder (`CHANGE_ME`,
     `xxxxxxxx`), example/test-only, or also injected at runtime from Vault/KMS/CI secrets
@@ -55,12 +59,12 @@ Where to look first (non-exhaustive — reason beyond this list):
   `amqp://user:pass@`) in both application source and config/CI templates.
 - Committed secret material: `.env`, `.env.local`, `.env.production`, `credentials.json`, `*.pem`,
   `*.key`, `id_rsa`, `*.pfx`, `*.p12`, service-account JSON key files. Check git history as well as
-  the working tree — `git log --all --full-history -- <path>` — a secret removed from HEAD is
-  still sitting in every clone's `.git` directory. A git-ignored file's working-tree copy is out of
-  scope: leave it unopened, but still check its git history as above.
+  the working tree through `history_leads` — a secret removed from HEAD is still sitting in every
+  clone's `.git` directory. A git-ignored file's working-tree copy is out of scope: leave it
+  unopened, but still check its `history_leads` entries.
 - `.gitignore` coverage gaps: does it list `.env`/`*.pem`/`*.key`/local-override files at all, and
   — separately — is a file matching one of those patterns already tracked despite the ignore rule
-  (`git ls-files`)? An ignore entry added after the first commit does not retroactively untrack
+  (`ignored_tracked` in `scan-prep.json`)? An ignore entry added after the first commit does not retroactively untrack
   what's already there.
 - Security-relevant `TODO`/`FIXME`/`HACK`/`XXX` comments: grep case-insensitively, then filter for
   ones sitting next to auth, authz, crypto, or input-validation code — "TODO: add permission

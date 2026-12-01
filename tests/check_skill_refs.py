@@ -70,8 +70,16 @@ def main():
         for needle in (GUARD, "start your reply with one `INJECTION: <path>:<line>`"):
             if needle not in agent:
                 problems.append("agents/%s lacks %s" % (name, needle))
-        if stage == "s4" and "check-ignore" not in agent:
-            problems.append("agents/s4.md lacks the git-ignored scope rule")
+        if "INPUT NOT READ: <path>" not in agent:
+            problems.append("agents/%s lacks `INPUT NOT READ: <path>`" % name)
+        if stage == "s4":
+            for gone in ("git -C", "check-ignore", "One finding is the minimum, not the target"):
+                if gone in agent:
+                    problems.append("agents/s4.md still contains %s" % gone)
+            if "scan-prep.json" not in agent:
+                problems.append("agents/s4.md does not name scan-prep.json")
+        if stage == "s10" and "-> <value>" not in agent:
+            problems.append("agents/s10.md lacks `-> <value>`")
     for doc in [os.path.join(AGENTS, "%s.md" % s) for s in ("s4", "s6", "s10")] + [os.path.join(SKILL_DIR, "references", "orchestrator-rules.md")]:
         with open(doc, encoding="utf-8") as fh:
             if NOTICE not in fh.read():
