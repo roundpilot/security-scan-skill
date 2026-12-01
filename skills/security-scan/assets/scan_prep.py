@@ -36,15 +36,16 @@ _EXT = {
 }
 _TEST_DIRS = {"test", "tests", "__tests__", "spec", "specs"}
 MAX_LEADS = 200
+MAX_READS = 2000
 _MAX_BLOB = 1 << 20
 _HIST_PATHS = (".env*", "*.pem", "*.key", "id_rsa", "credentials*.json", "*settings*", "*config*",
                "*.yml", "*.yaml", "*.ini", "*.properties")
 _CRED = re.compile(
     r"""[\w.-]*(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|credential)[\w.-]*"""
     r"""["']?\s*[:=]\s*(?:"(?P<d>(?:\\.|[^"\\])*)"|'(?P<s>(?:\\.|[^'\\])*)'|(?P<u>[^\s"',;#]*))""", re.I)
-_TEMPLATE = re.compile(r"\$\{.*\}|\{\{.*\}\}|\$\(|%\(\w+\)s|<[^<>]+>")
-_TEST_KEY = re.compile(r"sk_test_|pk_test_|AKIAIOSFODNN7EXAMPLE|EXAMPLE|test[_-]?(?:key|token|secret)", re.I)
-_PLACEHOLDER = re.compile(r"change[_-]?me|x{4,}|\*{4,}|placeholder|your[_-]|dummy|todo|replace[_-]?me", re.I)
+_TEMPLATE = re.compile(r"\$\{.*\}|\{\{.*\}\}")
+_TEST_KEY = re.compile(r"sk_test_|AKIAIOSFODNN7EXAMPLE")
+_PLACEHOLDER = re.compile(r"change_?me|x{4,}", re.I)
 _LENSES = {
     "crypto": re.compile(r"import hashlib|from hashlib|hmac|Crypto\.|cryptography|javax\.crypto|MessageDigest"
                          r"|createCipher|createHash|OpenSSL|bcrypt"),
@@ -212,15 +213,19 @@ def _history_leads(target: str):
     """Return (leads, truncated) from masked blobs of credential-like paths in all history."""
     prefix = _git(target, "rev-parse", "--show-prefix").stdout.decode("utf-8", "replace").strip()
     log = _git(target, "log", "--all", "--name-only", "-z", "--format=%x01%H")
-    leads, seen, commit = [], set(), None
+    leads, seen, commit, reads = [], set(), None, 0
     for tok in _lines(log, b"\0"):
         if tok.startswith("\x01"):
             commit = tok[1:]
             continue
         full = tok.lstrip("\n")
         rel = full[len(prefix):]
-        if not full.startswith(prefix) or not any(fnmatch.fnmatch(rel.rsplit("/", 1)[-1], g) for g in _HIST_PATHS):
+        base = rel.rsplit("/", 1)[-1].lower()
+        if not full.startswith(prefix) or not any(fnmatch.fnmatchcase(base, g) for g in _HIST_PATHS):
             continue
+        if reads >= MAX_READS:
+            return leads, True
+        reads += 1
         blob = _git(target, "show", "%s:%s" % (commit, full))
         if blob.returncode != 0 or len(blob.stdout) > _MAX_BLOB or b"\0" in blob.stdout:
             continue

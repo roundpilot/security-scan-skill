@@ -237,8 +237,35 @@ class ScanPrepTests(unittest.TestCase):
         pem = "-----BEGIN RSA PRIVATE KEY-----\n%s\n-----END RSA PRIVATE KEY-----\n" % body
         root = self._history_repo("cfg/settings.py", pem + 'DEPLOY_TOKEN = "%s"\n' % secrets.token_hex(20))
         doc = mod.build(root)
-        self.assertTrue(doc["history_leads"])
+        self.assertEqual(doc["history_leads"][0]["context"],
+                         ["-----BEGIN RSA PRIVATE KEY-----", 'DEPLOY_TOKEN = "[REDACTED]"'])
         self.assertNotIn(body, json.dumps(doc))
+
+    def test_same_secret_two_commits_one_lead(self):
+        token = secrets.token_hex(20)
+        root = self._history_repo("settings.py", 'A_TOKEN = "%s"\n' % token, delete=False)
+        _write(root, "settings.py", ('A_TOKEN = "%s"\nB = 1\n' % token).encode())
+        _commit(root, "edit")
+        leads = mod.build(root)["history_leads"]
+        self.assertEqual([(l["commit"], l["hash8"]) for l in leads],
+                         [(_git_out(root, "rev-parse", "HEAD"), _h8(token))])
+
+    def test_read_budget(self):
+        root = self._history_repo("settings.py", 'A_TOKEN = "%s"\n' % secrets.token_hex(20), delete=False)
+        for i in range(4):
+            _write(root, "settings.py", ('A_TOKEN = "%s"\n' % secrets.token_hex(20)).encode())
+            _commit(root, "c%d" % i)
+        real, shows = subprocess.run, []
+
+        def spy(cmd, *a, **k):
+            if "show" in cmd:
+                shows.append(cmd)
+            return real(cmd, *a, **k)
+        with mock.patch.object(mod, "MAX_READS", 2), mock.patch.object(mod.subprocess, "run", spy):
+            doc = mod.build(root)
+        self.assertEqual(len(shows), 2)
+        self.assertEqual(len(doc["history_leads"]), 2)
+        self.assertTrue(doc["history_leads_truncated"])
 
     def test_placeholder_classified(self):
         root = self._history_repo("settings.py", 'PASSWORD = "CHANGE_ME"\n')
@@ -334,6 +361,19 @@ class ScanPrepTests(unittest.TestCase):
         self.assertEqual(self._reach(root, finding), {"F1": True})
         finding["secret_hash8"] = _h8("other")
         self.assertEqual(self._reach(root, finding), {"F1": False})
+
+    def test_cli_prior_writes_reachability(self):
+        root = self._tmp({"a.py": b"x\n"})
+        sha = _git_out(root, "rev-parse", "HEAD")
+        with tempfile.TemporaryDirectory() as out:
+            prior = os.path.join(out, "prior.json")
+            with open(prior, "w", encoding="utf-8") as fh:
+                json.dump({"findings": [{"id": "F1", "commit": sha}]}, fh)
+            r = subprocess.run([sys.executable, "-I", CLI, root, "--out", out, "--prior", prior],
+                               capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            with open(os.path.join(out, "scan-prep.json"), encoding="utf-8") as fh:
+                self.assertEqual(json.load(fh)["history_reachable"], {"F1": True})
 
     def test_prior_missing_or_malformed_exits_2(self):
         root = self._tmp({"a.py": b"x\n"})
