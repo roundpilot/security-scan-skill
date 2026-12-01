@@ -11,6 +11,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ASSETS = os.path.join(os.path.dirname(HERE), "skills", "security-scan", "assets")
 sys.path.insert(0, ASSETS)
 
+import file_hash  # noqa: E402
 import prefilter as mod  # noqa: E402
 from finding_id import finding_id  # noqa: E402
 
@@ -19,6 +20,8 @@ FILES = {
     "src/a.py": {"path": "src/a.py", "class": "source", "lines": 100},
     "tests/t.py": {"path": "tests/t.py", "class": "test", "lines": 50},
 }
+FAKE_KEY = "sk_live_" + "madeup0000test"
+PRIOR_ID = finding_id("src/a.py", "CWE-89", "run")
 
 
 def cand(**kw):
@@ -27,6 +30,42 @@ def cand(**kw):
          "sink_symbol": "run", "confidence": {"score": 0.8, "reason": "r"}}
     c.update(kw)
     return c
+
+
+def make_target(root):
+    os.makedirs(os.path.join(root, "src"), exist_ok=True)
+    with open(os.path.join(root, "src", "a.py"), "w") as fh:
+        fh.write("def run(q):\n    db.execute(q)\n")
+
+
+def edit_target(root):
+    with open(os.path.join(root, "src", "a.py"), "a") as fh:
+        fh.write("# edited\n")
+
+
+def record(target, **kw):
+    """A prior confirmed record at cand()'s sink, hashed by file_hash."""
+    r = {"id": PRIOR_ID, "title": "prior", "vuln_class": "injection", "cwe": "CWE-89",
+         "file": "src/a.py", "line_start": 10, "line_end": 12, "source_ref": "src/a.py:5",
+         "sink_ref": "src/a.py:10", "sink_symbol": "run", "description": "prior text",
+         "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N", "code_snippet": "q = 1",
+         "first_seen_run": 1, "status": "new",
+         "verification": {"verdict": "TRUE_POSITIVE", "verified_by": ["s6", "s10"], "corrections": []},
+         "cited_file_hashes": [{"path": p, "sha256": h}
+                               for p, h in file_hash.hash_files(target, ["src/a.py"])]}
+    r.update(kw)
+    return r
+
+
+def rejection(rid):
+    return {"id": rid, "title": "t", "file": "src/a.py", "line_start": 10,
+            "reason_code": "FALSE_POSITIVE", "reason": "r", "rejected_at_stage": "s6",
+            "duplicate_of": None, "cvss_vector": None}
+
+
+def doc(findings=(), rejected=(), mode="additive"):
+    return {"schema_version": "1.2", "run": {"mode": mode}, "findings": list(findings),
+            "rejected": list(rejected)}
 
 
 def write_agent(work, name, status="ok", cands=()):
@@ -198,6 +237,148 @@ class Cli(unittest.TestCase):
         self.assertEqual(set(by["LOW_CONFIDENCE"]),
                          {"id", "title", "file", "line_start", "reason_code", "reason",
                           "rejected_at_stage", "duplicate_of", "cvss_vector"})
+
+    def test_cli_history_restores(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        target, mem, work = (os.path.join(tmp.name, n) for n in ("target", "mem", "work"))
+        make_target(target)
+        for n, body in (("run-9", "{not json"), ("run-10", json.dumps(doc([record(target)])))):
+            os.makedirs(os.path.join(mem, n))
+            with open(os.path.join(mem, n, "findings.json"), "w") as fh:
+                fh.write(body)
+        write_agent(work, "a1", "ok", [cand()])
+        with open(os.path.join(work, "scan-prep.json"), "w") as fh:
+            json.dump({"files": list(FILES.values()), "history_leads": []}, fh)
+        p = subprocess.run([sys.executable, "-I", CLI, work, "--target", target, "--history", mem],
+                           capture_output=True, text=True)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        with open(os.path.join(work, "s5.json")) as fh:
+            out = json.load(fh)
+        self.assertEqual([r["id"] for r in out["restored"]], [PRIOR_ID])
+        self.assertEqual((out["survivors"], out["groups"]), ([], []))
+        self.assertIn("run-9", p.stdout)
+
+
+class CarryForward(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.target = tmp.name
+        make_target(self.target)
+
+    def cf(self, docs, *cands, mode="additive"):
+        return mod.carry_forward(list(cands) or [cand()], docs, self.target, mode)
+
+    def test_whole_restore_unchanged_files(self):
+        corr = [{"field": "code_snippet", "was": 'k = "%s"' % FAKE_KEY, "now": "k", "stage": "s10"}]
+        prior = record(self.target, code_snippet='API_KEY = "%s"' % FAKE_KEY,
+                       verification={"verdict": "TRUE_POSITIVE", "verified_by": ["s6", "s10"],
+                                     "corrections": corr})
+        to_s6, restored, rej = self.cf([doc([prior])])
+        self.assertEqual((to_s6, rej, len(restored)), ([], [], 1))
+        r = restored[0]
+        self.assertEqual(set(r), set(prior))
+        self.assertEqual((r["status"], r["description"], r["first_seen_run"]), ("carried", "prior text", 1))
+        self.assertEqual(r["verification"]["verified_by"], ["s6", "s10"])
+        self.assertEqual(r["cited_file_hashes"], prior["cited_file_hashes"])
+        self.assertNotIn(FAKE_KEY, json.dumps(r))
+        self.assertIn("[REDACTED]", r["code_snippet"])
+        self.assertEqual(mod._restore({"sink_ref": "src/token.py:10"})["sink_ref"], "src/token.py:10")
+        skipped = record(self.target, verification={
+            "verdict": "TRUE_POSITIVE", "verified_by": ["s6", "s10-skipped-unchanged"], "corrections": []})
+        self.assertEqual(len(self.cf([doc([skipped])])[1]), 1)
+
+    def test_changed_files_get_fresh_s6(self):
+        no_s10 = record(self.target, verification={
+            "verdict": "TRUE_POSITIVE", "verified_by": ["s6"], "corrections": []})
+        to_s6, restored, _ = self.cf([doc([no_s10])])
+        self.assertEqual((restored, to_s6[0]["status"]), ([], "carried"))
+        to_s6, restored, _ = self.cf([doc([record(self.target, first_seen_run=2)]), doc()])
+        self.assertEqual((restored, to_s6[0]["status"], to_s6[0]["first_seen_run"]), ([], "regressed", 2))
+        prior = record(self.target)
+        edit_target(self.target)
+        to_s6, restored, _ = self.cf([doc([prior])])
+        self.assertEqual(restored, [])
+        c = to_s6[0]
+        self.assertEqual((c["id"], c["status"], c["first_seen_run"]), (PRIOR_ID, "carried", 1))
+        self.assertNotIn("verification", c)
+        self.assertNotIn("cvss_vector", c)
+
+    def test_exit_status_check(self):
+        # the extra id would make file_hash --compare exit 2, so nothing counts as unchanged
+        to_s6, restored, _ = self.cf([doc([record(self.target), {"id": "not-an-id"}])])
+        self.assertEqual((restored, to_s6[0]["status"]), ([], "carried"))
+
+    def test_contested_exception(self):
+        prior = record(self.target)
+        to_s6, restored, _ = self.cf([doc(rejected=[rejection(PRIOR_ID)]), doc([prior])])
+        self.assertEqual((restored, to_s6[0]["id"], to_s6[0]["status"]), ([], PRIOR_ID, "carried"))
+
+    def test_cwe_pinned_to_known_confirmed(self):
+        prior = record(self.target)
+        lo = cand(cwe="CWE-564", line_start=12, confidence={"score": 0.6, "reason": ""})
+        to_s6, restored, rej = self.cf([doc([prior])], cand(cwe="CWE-564"), lo)
+        self.assertEqual(([r["id"] for r in restored], to_s6), ([PRIOR_ID], []))
+        self.assertEqual(rej[0]["_c"]["cwe"], "CWE-89")
+        to_s6, _, _ = self.cf([doc([prior])], cand(cwe="CWE-564", vuln_class="other"))
+        self.assertEqual(to_s6[0]["cwe"], "CWE-564")
+
+    def test_restore_only_same_sink(self):
+        to_s6, restored, _ = self.cf([doc([record(self.target)])],
+                                     cand(sink_ref="src/a.py:14", line_start=14))
+        self.assertEqual((restored, to_s6[0]["id"], to_s6[0]["status"]), ([], PRIOR_ID, "carried"))
+
+    def test_duplicate_swap_keeps_prior_record(self):
+        other = cand(sink_symbol="handler", confidence={"score": 0.9, "reason": ""})
+        to_s6, restored, rej = self.cf([doc([record(self.target)])], other, cand())
+        self.assertEqual(([r["id"] for r in restored], to_s6), ([PRIOR_ID], []))
+        self.assertEqual(rej[0]["_c"]["sink_symbol"], "handler")
+        self.assertEqual(rej[0]["_survivor"]["id"], PRIOR_ID)
+
+    def test_fresh_mode_skips_history(self):
+        docs = [doc([record(self.target)])]
+        to_s6, restored, _ = self.cf(docs, cand(cwe="CWE-564"), mode="fresh")
+        self.assertEqual((restored, to_s6[0]["cwe"]), ([], "CWE-564"))
+        self.assertNotIn("status", to_s6[0])
+        to_s6, restored, _ = self.cf(docs, mode="fresh")
+        self.assertEqual((restored, len(to_s6)), ([], 1))
+
+
+class Contested(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.target = tmp.name
+        make_target(self.target)
+
+    def history(self, *sides):
+        rec = record(self.target)
+        return [doc([rec]) if s == "tp" else doc(rejected=[rejection(PRIOR_ID)]) for s in sides]
+
+    def contested(self, docs):
+        return mod.contested_ids(docs, self.target)
+
+    def test_contested_settles_after_two_agreeing_runs(self):
+        self.assertEqual(self.contested(self.history("tp", "rej", "tp")), {PRIOR_ID})
+        self.assertEqual(self.contested(self.history("tp", "rej", "tp", "tp", "tp")), set())
+        # rejections record no cited_file_hashes, so two of them cannot settle an id
+        self.assertEqual(self.contested(self.history("tp", "rej", "rej")), {PRIOR_ID})
+
+    def test_contested_reopens_on_cited_change(self):
+        docs = self.history("tp", "rej", "tp", "tp", "tp")
+        self.assertEqual(self.contested(self.history("tp", "rej", "tp", "tp", "rej")), {PRIOR_ID})
+        edit_target(self.target)
+        self.assertEqual(self.contested(docs), {PRIOR_ID})
+
+    def test_contested_reopens_after_fresh_run(self):
+        docs = self.history("tp", "rej", "tp", "tp")
+        docs[3]["run"]["mode"] = "fresh"
+        self.assertEqual(self.contested(docs), {PRIOR_ID})
+        docs.append(doc([record(self.target)]))
+        self.assertEqual(self.contested(docs), {PRIOR_ID})
+        docs.append(doc([record(self.target)]))
+        self.assertEqual(self.contested(docs), set())
 
 
 if __name__ == "__main__":

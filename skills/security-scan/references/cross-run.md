@@ -42,8 +42,8 @@ index across all of them for this one repository.
 
 `s0` reads this tree at the start of every run. `s11` writes to it at the end of every run: it
 copies this run's finished `findings.json` into a new `run-N/` directory and appends this run's
-summary to `runs.json`. Nothing in between writes to it; `s5` reads a prior `findings.json` for the
-hash comparison below.
+summary to `runs.json`. Nothing in between writes to it; `s5` reads every prior `findings.json` for
+the carry-forward below.
 
 ## Deriving `repo-slug`
 
@@ -147,7 +147,7 @@ separate, simpler mechanism, covered below.
 |---|---|---|
 | known-confirmed | ids with `verification.verdict == TRUE_POSITIVE` in `findings[]` of any prior run | `s3` (don't re-hunt), `s5` (carry forward), end of `s10` (`run.apparently_fixed`) |
 | coverage gaps | union, across prior runs, of `coverage.lenses_skipped` entries and any lens in the skill's roster that never appears in a prior `coverage.lenses_run`, plus any prior run where `coverage.chunks_planned` exceeded `coverage.chunks_completed` | `s3` (weight chunk ranking toward these) |
-| contested | ids that are `TRUE_POSITIVE` in `findings[]` of some prior run **and** appear in `rejected[]` of some prior run — same run or different run, either order, doesn't matter | `s3` (add a chunk to resolve each one definitively) |
+| contested | ids that are `TRUE_POSITIVE` in `findings[]` of some prior run **and** appear in `rejected[]` of some prior run — same run or different run, either order, doesn't matter — less the settled ones (below) | `s3` (add a chunk to resolve each one definitively), `s5` (the contested exception) |
 
 **Known-confirmed** is in practice "every id that has ever appeared in any prior run's
 `findings[]`": `findings[].verification.verdict` has exactly one legal value today
@@ -174,6 +174,17 @@ the default for a known-confirmed id that is *not* also contested; a contested i
 re-examined precisely because its history disagrees. This precedence carries through to `s5` too
 — see below.
 
+**A contested id settles** after two consecutive prior runs that agree on it — both have it
+`TRUE_POSITIVE` in `findings[]`, or both have it in `rejected[]` — with its cited files unchanged
+between them: equal `cited_file_hashes` in the two records. A `rejected[]` entry records no
+`cited_file_hashes`, so two rejections cannot show their files unchanged and never settle an id;
+only two confirming runs do. Consecutive means adjacent `run-N` directories: a run between them
+that does not report the id breaks the pair. A settled id is contested again when a later run
+reports it differently (the other side, or other `cited_file_hashes`), when a cited file has
+changed since (the later record's `cited_file_hashes` no longer match `<target>`), and after a
+`fresh` run: only a pair of runs after the latest `fresh` run settles it. `contested_ids` in
+`assets/prefilter.py` applies this rule; never settle an id by eye.
+
 `duplicate_of` resolution is what keeps the contested set trustworthy in the first place.
 `rejected[].duplicate_of` resolves against the union of `findings[]` and `rejected[]` ids — never
 `findings[]` alone — and must never equal the rejection's own `id` (see `findings-schema.md`).
@@ -196,12 +207,9 @@ named in the coverage-gaps set; add one explicit chunk per contested id, hypothe
 location has been called both a true and a false positive across runs — determine which, this
 run, definitively."
 
-The contested derivation has no decay: it is "disagreement anywhere in history," not
-"disagreement in the most recent two runs." An id that was contested once and has agreed
-consistently in every run since is still, by this document's derivation rule, contested — `s3`
-will keep allocating it a resolving chunk every run unless a future revision of this rule adds
-recency weighting. That is the literal rule as specified; it is called out here so it isn't
-mistaken for a bug when it keeps recurring.
+The contested derivation decays only by settlement (above): an id that disagreed once stays
+contested, and `s3` keeps allocating it a resolving chunk every run, until two consecutive runs
+confirm it with its cited files unchanged; a cited-file change or a `fresh` run reopens it.
 
 ### `s5` — carry-forward
 

@@ -3,10 +3,13 @@
 import argparse
 import json
 import os
+import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from file_hash import _FINDING_ID, changed_findings  # noqa: E402
 from finding_id import finding_id  # noqa: E402
+from redact import mask_credentials  # noqa: E402
 
 FAILED = ("unparsed", "input-not-read")
 GROUP_MAX = 5
@@ -14,7 +17,12 @@ DUP_LINES = 10
 KEEP = {"id", "file", "line_start", "line_end", "vuln_class", "cwe", "title", "impact",
         "description", "exploit_scenario", "preconditions", "recommendation", "code_snippet",
         "source_ref", "sink_ref", "sink_symbol", "intended_behavior", "root_cause", "lens",
-        "threat_ids", "confidence", "commit", "secret_hash8"}
+        "threat_ids", "confidence", "commit", "secret_hash8", "status", "first_seen_run"}
+# never masked on restore: ids, paths and refs, which a mask would corrupt
+RAW = {"id", "file", "source_ref", "sink_ref", "sink_symbol", "also_seen_at", "cited_file_hashes",
+       "commit", "secret_hash8", "moved_from"}
+RESTORABLE = ("s10", "s10-skipped-unchanged")
+PIN = ("file", "sink_symbol", "sink_ref", "vuln_class")
 
 
 def _load(path):
@@ -140,9 +148,15 @@ def assign_ids(kept):
     return kept
 
 
-def _dup_pass(kept, same):
-    """Highest score wins (ties keep input order); losers carry a _survivor link."""
-    order = sorted(range(len(kept)), key=lambda i: (-_score(kept[i]), i))
+def _swap_key(c):
+    ref = c.get("sink_ref")
+    return (_base_id(c), ref) if isinstance(ref, str) else None
+
+
+def _dup_pass(kept, same, prefer=frozenset()):
+    """A prior-record match (s5 swap) wins, then top score, then input order; losers carry _survivor."""
+    order = sorted(range(len(kept)),
+                   key=lambda i: (_swap_key(kept[i]) not in prefer, -_score(kept[i]), i))
     winners, rejected, lost = [], [], set()
     for i in order:
         w = next((w for w in winners if same(kept[w], kept[i])), None)
@@ -156,20 +170,20 @@ def _dup_pass(kept, same):
     return [c for i, c in enumerate(kept) if i not in lost], rejected
 
 
-def drop_duplicates(kept):
+def drop_duplicates(kept, prefer=frozenset()):
     """DUPLICATE_OF: same file, vuln_class and sink_ref, line_start within 10 lines."""
     def same(a, b):
         return (a.get("file"), a.get("vuln_class"), a.get("sink_ref")) == \
             (b.get("file"), b.get("vuln_class"), b.get("sink_ref")) \
             and a.get("sink_ref") and abs(a["line_start"] - b["line_start"]) <= DUP_LINES
-    return _dup_pass(kept, same)
+    return _dup_pass(kept, same, prefer)
 
 
-def collapse_same_sink(kept):
+def collapse_same_sink(kept, prefer=frozenset()):
     """Identical (file, sink_ref, cwe) merge even across vuln_class."""
     def key(c):
         return (c.get("file"), c.get("sink_ref"), c.get("cwe"), c.get("commit"))
-    return _dup_pass(kept, lambda a, b: a.get("sink_ref") and key(a) == key(b))
+    return _dup_pass(kept, lambda a, b: a.get("sink_ref") and key(a) == key(b), prefer)
 
 
 def finalize_rejected(rejected, survivors):
@@ -204,7 +218,127 @@ def group_for_s6(kept):
     return [b[i:i + GROUP_MAX] for b in buckets.values() for i in range(0, len(b), GROUP_MAX)]
 
 
-def run(work_dir):
+def load_history(memory_dir):
+    """Every run-<n>/findings.json in run order (unreadable ones as {}), and the unreadable names."""
+    runs = []
+    for name in os.listdir(memory_dir) if memory_dir and os.path.isdir(memory_dir) else []:
+        m = re.fullmatch(r"run-([0-9]+)", name)
+        if not m:
+            continue
+        try:
+            d = _load(os.path.join(memory_dir, name, "findings.json"))
+        except (OSError, ValueError, RecursionError):
+            d = None
+        runs.append((int(m.group(1)), name, d if isinstance(d, dict) else None))
+    runs.sort(key=lambda r: r[0])
+    return [d if d is not None else {} for _, _, d in runs], [n for _, n, d in runs if d is None]
+
+
+def _confirmed(doc):
+    """{id: record} of one prior document's TRUE_POSITIVE findings."""
+    fs = doc.get("findings")
+    return {f["id"]: f for f in fs if isinstance(f, dict) and isinstance(f.get("id"), str)
+            and isinstance(f.get("verification"), dict)
+            and f["verification"].get("verdict") == "TRUE_POSITIVE"} if isinstance(fs, list) else {}
+
+
+def _rejected_ids(doc):
+    rs = doc.get("rejected")
+    return {r["id"] for r in rs if isinstance(r, dict) and isinstance(r.get("id"), str)} \
+        if isinstance(rs, list) else set()
+
+
+def _hashes(rec):
+    """Cited (path, sha256) pairs, or None without usable evidence."""
+    try:
+        return frozenset((e["path"], e["sha256"]) for e in rec["cited_file_hashes"]) or None
+    except (KeyError, TypeError):
+        return None
+
+
+def _compare(prior, target_root):
+    """file_hash --compare in process: the ids it lists, or None where it exits 2."""
+    fs = prior.get("findings")
+    if not os.path.isdir(target_root) or not isinstance(fs, list) or not all(
+            isinstance(f, dict) and isinstance(f.get("id"), str) and _FINDING_ID.fullmatch(f["id"])
+            for f in fs):
+        return None
+    return set(changed_findings(prior, target_root))
+
+
+def contested_ids(prior_docs, target_root):
+    """Ids confirmed in one prior run and rejected in one, less those settled (cross-run.md)."""
+    conf = [_confirmed(d) for d in prior_docs]
+    rej = [_rejected_ids(d) for d in prior_docs]
+    fresh = max([j for j, d in enumerate(prior_docs)
+                 if isinstance(d.get("run"), dict) and d["run"].get("mode") == "fresh"] or [-1])
+    out = set()
+    for i in set().union(*conf) & set().union(*rej):
+        # a rejection records no cited_file_hashes, so only two confirming runs can settle an id
+        sides = [("tp", _hashes(c[i])) if i in c else ("rej", None) if i in r else None
+                 for c, r in zip(conf, rej)]
+        k = next((k for k in range(len(sides) - 1, fresh + 1, -1)
+                  if sides[k] and sides[k][1] and sides[k] == sides[k - 1]), None)
+        if k is None or any(s and s != sides[k] for s in sides[k + 1:]) \
+                or changed_findings({"findings": [conf[k][i]]}, target_root):
+            out.add(i)
+    return out
+
+
+def _masked(v):
+    if isinstance(v, str):
+        return mask_credentials(v)[0]
+    if isinstance(v, list):
+        return [_masked(x) for x in v]
+    if isinstance(v, dict):
+        return {k: x if k in RAW else _masked(x) for k, x in v.items()}
+    return v
+
+
+def _restore(rec):
+    """The prior record whole, status carried, every credential value [REDACTED]."""
+    return dict(_masked(rec), status="carried")
+
+
+def _pin_key(r):
+    k = tuple(r.get(f) for f in PIN)
+    return k if all(isinstance(v, str) for v in k) else None
+
+
+def carry_forward(kept, prior_docs, target_root, mode):
+    """cross-run.md s5: CWE pinning, the DUPLICATE_OF swap, ids, then each known-confirmed case."""
+    prior_docs = [] if mode == "fresh" else list(prior_docs)
+    conf = [_confirmed(d) for d in prior_docs]
+    last = conf[-1] if conf else {}
+    known, pins = {}, {}
+    for c in conf:  # later runs overwrite earlier ones
+        known.update(c)
+        pins.update((_pin_key(r), r.get("cwe")) for r in c.values() if _pin_key(r))
+    kept = [dict(c, cwe=pins[_pin_key(c)]) if _pin_key(c) in pins else c for c in kept]
+    prefer = {(i.split("-")[0], r["sink_ref"]) for i, r in last.items()
+              if isinstance(r.get("sink_ref"), str)}
+    kept, rejected = drop_duplicates(kept, prefer)
+    kept, rej = collapse_same_sink(kept, prefer)
+    rejected += rej
+    assign_ids(kept)
+    contested = contested_ids(prior_docs, target_root)
+    changed = _compare(prior_docs[-1], target_root) if prior_docs else None
+    to_s6, restored = [], []
+    for c in kept:
+        hist, prior = known.get(c["id"]), last.get(c["id"])
+        if hist is None:
+            to_s6.append(c)
+        elif c["id"] not in contested and prior is not None and changed is not None \
+                and c["id"] not in changed and prior.get("sink_ref") == c.get("sink_ref") \
+                and any(v in RESTORABLE for v in prior["verification"].get("verified_by") or []):
+            restored.append(_restore(prior))
+        else:
+            to_s6.append(dict(c, status="carried" if prior else "regressed",
+                              first_seen_run=hist.get("first_seen_run")))
+    return to_s6, restored, rejected
+
+
+def run(work_dir, target, prior_docs=(), mode="additive"):
     cands, failed = load_candidates(work_dir)
     cands = [dict(c, seq=i) for i, c in enumerate(cands)]
     prep = _load(os.path.join(work_dir, "scan-prep.json"))
@@ -212,12 +346,9 @@ def run(work_dir):
     kept, rejected = apply_filters(cands, files)
     kept, rej = attach_secret_hash(kept, prep.get("history_leads", []))
     rejected += rej
-    kept, rej = drop_duplicates(kept)
+    survivors, restored, rej = carry_forward(kept, prior_docs, target, mode)
     rejected += rej
-    kept, rej = collapse_same_sink(kept)
-    rejected += rej
-    survivors = assign_ids(kept)
-    rejected = finalize_rejected(sorted(rejected, key=lambda r: r["_c"]["seq"]), survivors)
+    rejected = finalize_rejected(sorted(rejected, key=lambda r: r["_c"]["seq"]), survivors + restored)
     for s in survivors:
         for k in set(s) - KEEP:
             del s[k]
@@ -230,7 +361,7 @@ def run(work_dir):
     for k, g in enumerate(groups, 1):
         with open(os.path.join(work_dir, "s6", "group-%d.json" % k), "w", encoding="utf-8") as fh:
             json.dump(g, fh, indent=2)
-    out = {"survivors": survivors, "rejected": rejected, "restored": [],
+    out = {"survivors": survivors, "rejected": rejected, "restored": restored,
            "groups": [[c["id"] for c in g] for g in groups], "failed_agents": failed}
     with open(os.path.join(work_dir, "s5.json"), "w", encoding="utf-8") as fh:
         json.dump(out, fh, indent=2)
@@ -241,10 +372,13 @@ def main(argv):
     ap = argparse.ArgumentParser()
     ap.add_argument("work_dir")
     ap.add_argument("--target", required=True)
-    ap.add_argument("--prior")
-    ap.add_argument("--mode", choices=("additive", "fresh"))
+    ap.add_argument("--history")
+    ap.add_argument("--mode", choices=("additive", "fresh"), default="additive")
     a = ap.parse_args(argv)
-    out = run(a.work_dir)
+    docs, bad = load_history(a.history)
+    out = run(a.work_dir, a.target, docs, a.mode)
+    if bad:
+        print("unreadable history: %s" % " ".join(bad))
     print("survivors %d, rejected %d, restored %d" % (
         len(out["survivors"]), len(out["rejected"]), len(out["restored"])))
     for k, g in enumerate(out["groups"], 1):
