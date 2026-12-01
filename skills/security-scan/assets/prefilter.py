@@ -24,10 +24,10 @@ PIN = ("file", "sink_symbol", "sink_ref", "vuln_class")
 VERDICTS = ("fixed", "still-present", "gap", "inconclusive")
 # history bookkeeping a record never takes from an agent
 BOOK = {"id", "status", "first_seen_run", "fix_check", "moved_from"}
-# what a fix-check may refresh: never the cwe its id derives from, nor a history secret's pin
-REFRESH = (KEEP - BOOK - {"cwe", "commit", "secret_hash8"}) | {"also_seen_at"}
+# what a fix-check may refresh: never the cwe its id derives from, a history secret's pin, or the confidence s5 floors
+REFRESH = (KEEP - BOOK - {"cwe", "commit", "secret_hash8", "confidence"}) | {"also_seen_at"}
 # a history-only secret's citation stays the bundle's: the agent cannot open its commit
-FROZEN = {"file", "line_start", "line_end", "code_snippet"}
+FROZEN = {"file", "line_start", "line_end", "code_snippet", "source_ref", "sink_ref", "sink_symbol", "also_seen_at"}
 
 
 def _load(path):
@@ -61,9 +61,10 @@ def load_candidates(work_dir):
 
 def _rej(c, code, reason):
     # id and duplicate_of are filled by finalize_rejected; _c keeps the source record
-    ls = c.get("line_start")
-    return {"id": None, "title": c.get("title", ""), "file": c.get("file", ""),
-            "line_start": ls if isinstance(ls, int) and ls >= 1 else 1,
+    ls, title, file = c.get("line_start"), c.get("title"), c.get("file")
+    return {"id": None, "title": title if isinstance(title, str) and title else "(malformed record)",
+            "file": file if isinstance(file, str) else "(unknown)",
+            "line_start": ls if _int(ls) and ls >= 1 else 1,
             "reason_code": code, "reason": reason, "rejected_at_stage": "s5",
             "duplicate_of": None, "cvss_vector": None, "_c": c}
 
@@ -148,20 +149,24 @@ def _nth(base, n):
     return base if n == 1 else "%s-%d" % (base, n)
 
 
-def assign_ids(kept, pinned=None):
+def assign_ids(kept, pinned=None, notes=None):
     """Set id on each record in place; shared ids ordered by sink_ref line, ties by input order.
 
-    pinned maps a fix-check's id to its (base id, sink_ref): only the record matching both takes it."""
+    pinned maps a reserved id to its (base id, sink_ref): only the record matching both takes it, or the first
+    with that base when sink_ref is None. Each collision suffix given is noted in notes."""
     free = dict(pinned or {})
     taken, seen = set(free), {}
     for c in sorted(kept, key=lambda c: _line(c.get("sink_ref"))):
         base = _base_id(c)
-        fid = next((i for i, key in free.items() if key == (base, c.get("sink_ref"))), None)
+        fid = next((i for i, key in free.items() if key == (base, c.get("sink_ref"))), None) \
+            or next((i for i, key in free.items() if key == (base, None)), None)
         if fid is None:
             n = seen.get(base, 0) + 1
             while _nth(base, n) in taken:
                 n += 1
             seen[base], fid = n, _nth(base, n)
+            if n > 1 and notes is not None:
+                notes.append("s5: collision suffix %s" % fid)
         else:
             del free[fid]
         taken.add(fid)
@@ -333,7 +338,7 @@ def _pin_key(r):
     return k if all(isinstance(v, str) for v in k) else None
 
 
-def carry_forward(kept, prior_docs, target_root, mode, pinned=None):
+def carry_forward(kept, prior_docs, target_root, mode, pinned=None, notes=None):
     """cross-run.md s5: CWE pinning, the DUPLICATE_OF swap, ids (pinned per assign_ids), then each known-confirmed case."""
     prior_docs = [] if mode == "fresh" else list(prior_docs)
     conf = [_confirmed(d) for d in prior_docs]
@@ -348,7 +353,7 @@ def carry_forward(kept, prior_docs, target_root, mode, pinned=None):
     kept, rejected = drop_duplicates(kept, prefer)
     kept, rej = collapse_same_sink(kept, prefer)
     rejected += rej
-    assign_ids(kept, pinned)
+    assign_ids(kept, pinned, notes)
     contested = contested_ids(prior_docs, target_root)
     changed = _compare(prior_docs[-1], target_root) if prior_docs else None
     to_s6, restored = [], []
@@ -512,12 +517,13 @@ def _new_id(ch):
     return ch["id"] if base in (None, ch["id"].split("-")[0]) else base
 
 
-def _claims(checks):
+def _claims(checks, reserved=()):
     """({id: (check, record)} the fix-checks keep open, {id: check} they found fixed).
 
-    A moved record takes its new id, or the next free suffix of it, and links back with moved_from; an
-    inconclusive one whose cited files are unchanged (`unchanged`) carries forward as it was."""
-    taken = {ch["id"] for ch in checks}
+    A moved record takes its new id, or the next free suffix of it after every checked and reserved (carried or
+    re-checked) id, and links back with moved_from; an inconclusive one whose cited files are unchanged
+    (`unchanged`) carries forward as it was."""
+    taken = {ch["id"] for ch in checks} | set(reserved)
     held, closed = {}, {}
     for ch in sorted(checks, key=lambda ch: _new_id(ch) != ch["id"]):  # unmoved records keep their ids first
         if ch["verdict"] == "fixed":
@@ -531,7 +537,8 @@ def _claims(checks):
         if ch.get("unchanged"):
             rec = _restore(ch["prior"])
             ver = rec["verification"]
-            rec["verification"] = dict(ver, verified_by=list(ver.get("verified_by") or []) + ["fix-check"])
+            rec["verification"] = dict(ver, verified_by=list(dict.fromkeys(list(ver.get("verified_by") or [])
+                                                                           + ["fix-check"])))
         else:
             rec = dict(ch["record"], id=nid, status="carried")
             if nid != ch["id"]:
@@ -541,9 +548,9 @@ def _claims(checks):
     return held, closed
 
 
-def merge_fix_checks(kept, checks):
+def merge_fix_checks(kept, checks, reserved=()):
     """Spec item 11's precedence: a fix-check result and the s4 record paired with its id are one finding."""
-    held, closed = _claims(checks)
+    held, closed = _claims(checks, reserved)
     out = {"to_s6": [], "to_s10": [], "carried": [], "fixed": [], "overridden": [], "dropped": [], "moved": {}}
     for nid, (ch, rec) in held.items():
         out["to_s6" if ch["verdict"] == "gap" else "carried" if ch.get("unchanged") else "to_s10"].append(rec)
@@ -582,22 +589,27 @@ def run(work_dir, target, prior_docs=(), mode="additive", fixcheck_failed=()):
     fc_gave_up = sorted(set(fixcheck_failed) - answered)
     for ch in checks:  # spec item 11: inconclusive is refreshed for s10 only when its cited files changed
         ch["unchanged"] = ch["verdict"] == "inconclusive" and not changed_findings({"findings": [ch["prior"]]}, target)
-    held, closed = _claims(checks)
-    # every fix-check id is reserved; only the s4 candidate at its base id and sink_ref takes it
-    pins = {i: (i.split("-")[0], rec.get("sink_ref")) for i, (_, rec) in held.items()}
-    pins.update((i, (i.split("-")[0], ch["prior"].get("sink_ref"))) for i, ch in closed.items())
     carry, recheck, inc_skip, controls = {}, {}, [], []
     if mode == "incremental":
         changes = _load(os.path.join(work_dir, "changes.json"))
         carry, recheck, inc_skip = incremental_plan(prior_docs, target, changes, sent, set(fc_gave_up), files)
         controls = kept_controls(prior_docs[-1], changes) if prior_docs else []
+    held, closed = _claims(checks, set(carry) | set(recheck))
+    # every fix-check id is reserved; only the s4 candidate at its base id and sink_ref takes it
+    pins = {i: (i.split("-")[0], rec.get("sink_ref")) for i, (_, rec) in held.items()}
+    last_ids = set(_confirmed(prior_docs[-1])) if prior_docs and mode != "fresh" else set()
+    for i, ch in closed.items():
+        # fix-checks run on changed files, so a re-find's line has usually moved: without a sibling, base alone pairs
+        siblings = any(j != i and j.split("-")[0] == i.split("-")[0] for j in last_ids)
+        pins[i] = (i.split("-")[0], ch["prior"].get("sink_ref") if siblings else None)
     # carried and contested ids are reserved the same way, so an s4 re-find pairs with them
     reserve = dict(pins)
     reserve.update((i, (i.split("-")[0], r.get("sink_ref"))) for i, r in list(carry.items()) + list(recheck.items()))
     kept, rejected = apply_filters(cands, files)
     kept, rej = attach_secret_hash(kept, prep.get("history_leads", []))
     rejected += rej
-    survivors, restored, rej = carry_forward(kept, prior_docs, target, mode, reserve)
+    notes = []
+    survivors, restored, rej = carry_forward(kept, prior_docs, target, mode, reserve, notes)
     rejected += rej
     refound = sorted(c["id"] for c in survivors + restored if c["id"] in carry)
     survivors = [c for c in survivors if c["id"] not in carry]
@@ -605,7 +617,8 @@ def run(work_dir, target, prior_docs=(), mode="additive", fixcheck_failed=()):
     refind = {c["id"] for c in survivors}
     survivors += [r for i, r in recheck.items() if i not in refind]
     # a restored re-find of a checked id is the fix-check's to decide
-    m = merge_fix_checks(survivors + [r for r in restored if r["id"] in pins], checks)
+    m = merge_fix_checks(survivors + [r for r in restored if r["id"] in pins], checks, set(carry) | set(recheck))
+    notes += ["s5: collision suffix %s" % i for i in m["moved"] if "-" in i]
     restored = [r for r in restored if r["id"] not in pins] + m["carried"] + list(carry.values())
     # a fix-check record meets the s5 confidence floor like any candidate (s4 ones already have)
     survivors, fixchecked = ([r for r in m[k] if _score(r) >= 0.5] for k in ("to_s6", "to_s10"))
@@ -630,7 +643,8 @@ def run(work_dir, target, prior_docs=(), mode="additive", fixcheck_failed=()):
            "fixed": m["fixed"], "overridden": m["overridden"], "dropped": m["dropped"], "refound": refound,
            "moved": m["moved"], "groups": [[c["id"] for c in g] for g in groups], "failed_agents": failed,
            "failed_fixcheck": fc_failed, "fixcheck_failed": fc_gave_up,
-           "fixcheck_unanswered": sorted(set(sent) - answered - set(fc_gave_up)), "positive_controls": controls}
+           "fixcheck_unanswered": sorted(set(sent) - answered - set(fc_gave_up)), "positive_controls": controls,
+           "notes": notes}
     with open(os.path.join(work_dir, "s5.json"), "w", encoding="utf-8") as fh:
         json.dump(out, fh, indent=2)
     # s10 may skip a whole restore only when the tree is unchanged (cross-run.md s5 and §Incremental mode)
@@ -654,6 +668,10 @@ def main(argv):
     ap.add_argument("--fixcheck-failed", default="")
     a = ap.parse_args(argv)
     docs, bad = load_history(a.history)
+    if a.mode == "incremental" and docs and not docs[-1]:
+        # nothing can be carried from a run that cannot be read
+        print("incremental: the last run is unreadable, running additive")
+        a.mode = "additive"
     if a.contested:
         if bad:
             print("unreadable history: %s" % " ".join(bad), file=sys.stderr)

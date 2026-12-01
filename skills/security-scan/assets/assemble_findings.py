@@ -190,6 +190,9 @@ def assemble(work_dir, run, merges, chains, positive_controls, coverage, s6_fail
     was_restored = {r["id"] for r in restored}
     alias, grown = {}, set()
     notes = ["s4: no result from %s" % ", ".join(s5["failed_agents"])] if s5["failed_agents"] else []
+    notes += list(s5.get("notes") or [])
+    notes += ["s4: held back: %s" % r["held_back"].strip() for r in s4
+              if isinstance(r.get("held_back"), str) and r["held_back"].strip()]
     if gave_up:
         notes.append("s6: could not verify %s (dispatch failed twice)" % ", ".join(gave_up))
     if s5.get("failed_fixcheck"):

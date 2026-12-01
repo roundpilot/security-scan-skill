@@ -347,6 +347,16 @@ class S6(Base):
         self.assertEqual(self.assemble()["positive_controls"], [ctl, {k: old[k] for k in ("title", "description", "file_refs")}])
         self.assertEqual(self.assemble(drop_controls=["CSRF tokens"])["positive_controls"], [ctl])
 
+    def test_collisions_and_held_back_noted(self):
+        self.agent("a1", "s4", text="", result={"candidates": [cand("CWE-89", "run", 2), cand("CWE-89", "run", 10)],
+                                                 "positive_controls": [], "files_examined": 1,
+                                                 "held_back": " 2 MEDIUM, 1 LOW held back "})
+        self.s4("a2", [])
+        prefilter.run(self.work, self.target)
+        self.reply(block(A) + block(A + "-2"))
+        notes = self.assemble()["coverage"]["truncation_notes"]
+        self.assertEqual(notes, ["s5: collision suffix %s-2" % A, "s4: held back: 2 MEDIUM, 1 LOW held back"])
+
     def test_failed_s4_agents_noted(self):
         self.s5([survivor("CWE-89", "run", 2)], failed=["a3", "a4"])
         self.reply(block(A))

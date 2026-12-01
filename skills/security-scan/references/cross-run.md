@@ -405,16 +405,18 @@ The mode rule above covers `s11` too: in `fresh` mode `run.apparently_fixed` is 
 fresh mode ignores history, so "Since last run" lists every finding as new and nothing as no
 longer detected. The run is still recorded for the next one, as above.
 
-`fresh` also restarts coverage: at `s0`, before `scan_prep.py`, run
-`python -I skills/security-scan/assets/ledger.py reset <memory-dir>`, so `s5` stages no prior
-ledger and the one `s11` saves holds only this run's reads.
+`fresh` also restarts coverage: in place of staging `<memory-dir>/ledger.json` (`orchestrator-rules.md`
+**Ledger.**), run `python -I skills/security-scan/assets/ledger.py reset <work-dir>/ledger`, so the
+ledger `s11` saves holds only this run's reads. `<memory-dir>/ledger.json` stays until `s11` replaces
+it, so a `fresh` scan that stops early keeps the old coverage.
 
 ## Incremental mode
 
 A rescan that reviews what changed since the last run, re-checks each finding the change could
 affect and carries the rest. It needs what the last run saved in `<memory-dir>`: `ledger.json`,
 `survey-map.md`, `threat-model.md` and `boundary-files.json`; when one is missing (history from
-an older version, or a `fresh` run that stopped early), run `additive` instead. `SKILL.md` and the
+an older version), or the latest `run-N/findings.json` cannot be read, run `additive` instead
+(`prefilter.py` says so and switches when it finds that run unreadable). `SKILL.md` and the
 rest of this file apply except where this section says otherwise. In order:
 
 **1. s0.** As `SKILL.md` §0, passing `--prior` (the latest `run-N/findings.json`) to

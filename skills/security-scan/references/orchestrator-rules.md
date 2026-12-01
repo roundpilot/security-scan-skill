@@ -21,10 +21,10 @@ into a session started inside it.
 
 **Work directory.** A `<work-dir>` left by an aborted scan holds that scan's agent results, which
 s5 would read as this run's: delete it before `scan_prep.py`. `scan_prep.py` exit 2 is a usage
-error or an unreadable `--prior`: fix it and re-run. Exit 3 wrote nothing: the scan continues only
+error or an unreadable `--prior`: fix it and re-run (a last run whose `findings.json` cannot be
+read: run `additive`, without `--prior`). Exit 3 wrote nothing: the scan continues only
 after the user removes the listed keys from the target's git config or points it at a fresh
-clone, and `scan_prep.py` then exits 0. Never write `scan-prep.json` yourself. In `fresh` mode,
-reset the ledger first (`cross-run.md` §Modes).
+clone, and `scan_prep.py` then exits 0. Never write `scan-prep.json` yourself.
 
 **Active-run marker.** After `scan_prep.py` exits 0, write the marker
 `~/.claude/security-scan/active-run.json`. While it exists, the plugin's capture hook
@@ -114,11 +114,14 @@ are the s6 bundles. `s5.json` holds `survivors` (the s6 candidates, bundled as `
 `fixed` verdict an s4 re-find takes to s6), `dropped` (s4 re-finds of a fix-checked id),
 `refound` (s4 re-finds of a carried id), `moved` (new id to old id), `failed_agents`,
 `failed_fixcheck` (fix-check agent ids), `fixcheck_failed` and `fixcheck_unanswered` (finding
-ids) and `positive_controls` (prior controls an incremental run keeps); `s10-skip.json` lists the
-ids s10 may skip.
+ids), `positive_controls` (prior controls an incremental run keeps) and `notes` (its collision
+suffixes, which s9 adds to `truncation_notes`); `s10-skip.json` lists the ids s10 may skip.
+`incremental: the last run is unreadable, running additive`: the run is `additive` from here (pass
+`--mode additive` from then on).
 
 **Ledger.** In every mode, once `prefilter.py` lists no s4 agent awaiting re-dispatch, stage the
-ledger and record this run's deep-dive reads (copy command: `cross-run.md` §Storage layout):
+ledger and record this run's deep-dive reads (copy command: `cross-run.md` §Storage layout); in
+`fresh` mode run `ledger.py reset <work-dir>/ledger` in place of the copy:
 
 ```bash
 python -I -c "import os,shutil,sys;os.makedirs(sys.argv[2],exist_ok=True);[shutil.copy(os.path.join(sys.argv[1],n),sys.argv[2]) for n in sys.argv[3:] if os.path.exists(os.path.join(sys.argv[1],n))]" "<memory-dir>" "<work-dir>/ledger" ledger.json

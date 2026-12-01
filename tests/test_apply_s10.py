@@ -174,6 +174,17 @@ class TestVerdicts(Base):
         self.assertEqual(doc["rejected"][1]["reason_code"], "FALSE_POSITIVE")
 
 
+class TestVerifiedByOnce(Base):
+    def test_s10_never_listed_twice(self):
+        seen = {"verdict": "TRUE_POSITIVE", "verified_by": ["s6", "s10"], "corrections": []}
+        self.reset([dict(self.a, verification=dict(seen)), dict(self.b, verification=dict(seen))])
+        self.reply('ID: %s\nVERIFIED\nID: %s\nCORRECTED: title: vague -> "Command injection"\n' % (A_ID, B_ID))
+        code, out, doc = self.apply()
+        self.assertEqual(code, 0, out)
+        self.assertEqual({i: f["verification"]["verified_by"] for i, f in self.byid(doc).items()},
+                         {A_ID: ["s6", "s10"], B_ID: ["s6", "s10"]})
+
+
 class TestBlocks(Base):
     def test_missing_block_reported(self):
         self.reply("ID: %s\nVERIFIED\n" % A_ID)
@@ -268,7 +279,7 @@ class TestSkipAndHistory(Base):
         a, b = self.byid(doc)[A_ID], self.byid(doc)[B_ID]
         self.assertEqual(a["verification"], {"verdict": "TRUE_POSITIVE", "verified_by": ["s10"], "corrections": [
             {"field": "sink_ref", "was": "app.py:2", "now": "app.py:1", "stage": "s10"}]})
-        self.assertEqual(b["verification"]["verified_by"], ["s6", "s10", "s10"])
+        self.assertEqual(b["verification"]["verified_by"], ["s6", "s10"])
         self.assertIn("fresh s6: %s" % A_ID, out.splitlines())
         code, out, again = self.apply()  # a re-run still names the voided restore
         self.assertEqual((code, again), (0, doc))

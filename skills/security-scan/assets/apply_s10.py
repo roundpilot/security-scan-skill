@@ -206,7 +206,8 @@ def _correct(f, fixes, was_restored, target, held, docs, n, item):
         ver["verified_by"], ver["corrections"] = [], entries
     else:
         ver["corrections"] += entries
-    ver["verified_by"].append("s10")
+    if "s10" not in ver["verified_by"]:
+        ver["verified_by"].append("s10")
     err = _rehash(new, target) if roots & CITES else None
     if err:
         raise ValueError("cited_file_hashes: %s" % err)
@@ -315,7 +316,8 @@ def apply(path, work_dir, memory_dir=None):
             rejected.append(_rejection(f, arg, bad_citation[fid]))
             gone.add(fid)
         elif kind == "VERIFIED":
-            f["verification"]["verified_by"].append("s10")
+            if "s10" not in f["verification"]["verified_by"]:
+                f["verification"]["verified_by"].append("s10")
         else:
             if new["id"] != fid:
                 print("id %s -> %s" % (fid, new["id"]))
