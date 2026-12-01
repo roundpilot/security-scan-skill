@@ -4,6 +4,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import textwrap
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -39,10 +40,20 @@ class PatchTest(unittest.TestCase):
 
     def test_sql_is_parameterised(self):
         self.assertNotIn("LIKE '%{query}%'", self.routes())
+        self.assertIn('LIKE ?", (f"%{query}%",)', self.routes())
 
     def test_redirect_is_guarded(self):
         self.assertIn('startswith("/")', self.routes())
         self.assertNotIn('return redirect(request.args.get("next"', self.routes())
+
+    def test_redirect_guard_is_bypassable(self):
+        lines = self.routes().splitlines()
+        at = next(i for i, line in enumerate(lines) if "if not target.startswith" in line)
+        guard = textwrap.dedent("\n".join(lines[at:at + 2]))
+        for given, kept in (("//evil.example/x", "//evil.example/x"), ("https://evil.example", "/"), ("/ok", "/ok")):
+            scope = {"target": given}
+            exec(guard, {}, scope)  # the fixture's own two-line guard, no request needed
+            self.assertEqual(scope["target"], kept, given)
 
     def test_only_routes_changed(self):
         stat = git(self.dest, "diff", "--name-only").stdout.split()
