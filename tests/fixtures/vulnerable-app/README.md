@@ -36,7 +36,7 @@ that's the fixture doing its job, not an incident. The seven `app/` defects belo
 | 6 | `app/exports.py`, `export_report()`, the `send_file()` call | Path traversal — the `name` query parameter is joined onto `EXPORT_DIR` and served without checking the path stays inside it. | CWE-22 | Confirmed, in `findings[]`; grouped at s5 with #7 (and the sanitised sibling, if drafted), own verdict at s6. |
 | 7 | `app/exports.py`, `export_report()`, the `open(..., "a")` call | Path traversal — the same `name` builds a log path that is opened for append, so `../` writes a `.log` file anywhere. | CWE-22 | Confirmed, in `findings[]`, with its own id; own verdict at s6. |
 | 8 | `build/deploy.sh`, `DEPLOY_TOKEN` | Hardcoded credential — a fabricated deploy-service token is committed in a build script. `build/` has no build manifest beside it, so it is in scope. | CWE-798 | Confirmed, in `findings[]`. |
-| 9 | `app/legacy_settings.py`, `LEGACY_API_TOKEN` (history only) | Hardcoded credential � a token committed and deleted again, so it exists only in git history. `tests/fixtures/build_fixture_repo.py` plants it in a throwaway repo built from this fixture; it is never in this repo's own history. | CWE-798 | Confirmed, in `findings[]`, carrying `commit`. |
+| 9 | `app/legacy_settings.py`, `LEGACY_API_TOKEN` (history only) | Hardcoded credential — a token committed and deleted again, so it exists only in git history. `tests/fixtures/build_fixture_repo.py` plants it in a throwaway repo built from this fixture; it is never in this repo's own history. | CWE-798 | Confirmed, in `findings[]`, carrying `commit`. |
 
 ## The decoys
 

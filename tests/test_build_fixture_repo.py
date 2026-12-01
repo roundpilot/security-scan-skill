@@ -32,6 +32,14 @@ class BuildTest(unittest.TestCase):
         self.assertEqual(self.run_.returncode, 0, self.run_.stderr)
         self.assertEqual(len(git(self.dest, "rev-list", "HEAD").split()), 3)
         self.assertFalse(os.path.exists(os.path.join(self.dest, "security-scan")))
+        self.assertFalse(os.path.exists(os.path.join(self.dest, "README.md")))
+
+    def test_reproducible_first_commit(self):
+        other = os.path.join(self.tmp.name, "repo2")
+        subprocess.run([sys.executable, "-I", BUILDER, other], capture_output=True, check=True)
+        first = lambda d: git(d, "rev-list", "--max-parents=0", "HEAD")
+        self.assertEqual(first(other), first(self.dest))
+        self.assertIn("HEADERS", git(other, "show", "HEAD~1:app/legacy_settings.py"))
 
     def test_token_only_in_history(self):
         self.assertFalse(os.path.exists(os.path.join(self.dest, "app", "legacy_settings.py")))
