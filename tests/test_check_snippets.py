@@ -595,5 +595,115 @@ class TestCommitPinned(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stdout)
             self.assertIn("API_KEY = 'abc123'", r.stdout)
 
+
+def _bundles(d, findings, skip=None):
+    """Run --write-bundles into d/s10; return (process, {name: parsed bundle}, {name: raw text})."""
+    out = os.path.join(d, "s10")
+    args = [_doc(d, findings), d, "--write-bundles", out]
+    if skip is not None:
+        skip_path = os.path.join(d, "skip.json")
+        with open(skip_path, "w", encoding="utf-8") as fh:
+            json.dump(skip, fh)
+        args += ["--skip-ids", skip_path]
+    proc = _run(args)
+    raw = {}
+    for name in sorted(n for n in os.listdir(out) if n.endswith(".json")) if os.path.isdir(out) else []:
+        with open(os.path.join(out, name), encoding="utf-8") as fh:
+            raw[name] = fh.read()
+    return proc, {name: json.loads(text) for name, text in raw.items()}, raw
+
+
+class TestBundles(unittest.TestCase):
+    """--write-bundles: per-file groups of five or fewer, no source text, ranges for the agent to read."""
+
+    def test_bundle_has_no_source_text(self):
+        src = "".join("marker_%02d = compute_%02d()\n" % (n, n) for n in range(1, 41))
+        snippet = "marker_20 = compute_20()"
+        with tempfile.TemporaryDirectory() as d:
+            _write(d, "app.py", src.encode("utf-8"))
+            f = _finding(line_start=20, line_end=20, code_snippet=snippet,
+                         source_ref="app.py:5", sink_ref="app.py:20")
+            proc, bundles, raw = _bundles(d, [f])
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual(proc.stdout, "group-1: f1\n")
+        self.assertEqual(list(bundles), ["group-1.json"])
+        # the record's own code_snippet is the only quoted source; no other line of the file appears
+        for line in src.splitlines():
+            if line != snippet:
+                self.assertNotIn(line, raw["group-1.json"])
+        self.assertEqual(bundles["group-1.json"], {
+            "findings": [f], "precheck": ["f1: pre-check passed (checks 1 and 10)"],
+            "ranges": [{"path": "app.py", "start": 1, "end": 40}]})
+
+    def test_overlapping_ranges_merged(self):
+        with tempfile.TemporaryDirectory() as d:
+            _write(d, "app.py", _lines(100))
+            _write(d, "lib.py", _lines(100))
+            f1 = _finding(id="f1", line_start=10, line_end=10, code_snippet="line 10",
+                          source_ref="app.py:10", sink_ref="app.py:10")
+            f2 = _finding(id="f2", line_start=50, line_end=50, code_snippet="line 50",
+                          source_ref="lib.py:5", sink_ref="app.py:50")
+            proc, bundles, _ = _bundles(d, [f1, f2])
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual(proc.stdout, "group-1: f1 f2\n")
+        # app.py 1-40 and 20-80 overlap across the two findings, so they merge
+        self.assertEqual(bundles["group-1.json"]["ranges"],
+                         [{"path": "app.py", "start": 1, "end": 80}, {"path": "lib.py", "start": 1, "end": 35}])
+
+    def test_skip_ids_still_checked(self):
+        with tempfile.TemporaryDirectory() as d:
+            _write(d, "app.py", _lines(10))
+            bad = _finding(id="f1", code_snippet="not in the file")
+            good = _finding(id="f2")
+            fresh = _finding(id="f3")
+            proc, bundles, _ = _bundles(d, [bad, good, fresh], skip=["f1", "f2"])
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        lines = proc.stdout.splitlines()
+        self.assertTrue(lines[0].startswith("f1: code_snippet: does not appear verbatim"), proc.stdout)
+        # a pre-check violation voids the skip: f1 is bundled, the passing skip-listed f2 is not
+        self.assertEqual(lines[1:], ["group-1: f1 f3"])
+        self.assertEqual([f["id"] for f in bundles["group-1.json"]["findings"]], ["f1", "f3"])
+        self.assertEqual(bundles["group-1.json"]["precheck"],
+                         [lines[0], "f3: pre-check passed (checks 1 and 10)"])
+
+    def test_commit_finding_bundle(self):
+        with tempfile.TemporaryDirectory() as d:
+            commit = _git_repo(d, "cfg.py", TestCommitPinned.SRC)
+            fields = dict(commit=commit, file="cfg.py", line_start=2, line_end=2,
+                          source_ref="cfg.py:2", sink_ref="cfg.py:2")
+            ok = _finding(id="f1", code_snippet="API_KEY = '[REDACTED]'", **fields)
+            wrong = _finding(id="f2", code_snippet="API_KEY = 'zzz'", **fields)
+            proc, bundles, raw = _bundles(d, [ok, wrong])
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertEqual(proc.stdout.splitlines()[-1], "group-1: f1 f2")
+        bundle = bundles["group-1.json"]
+        self.assertEqual([f["commit_check"] for f in bundle["findings"]], ["pass", "fail"])
+        self.assertEqual(bundle["ranges"], [])
+        self.assertNotIn("import os", raw["group-1.json"])
+
+    def test_groups_split_by_file_and_size(self):
+        with tempfile.TemporaryDirectory() as d:
+            _write(d, "app.py", _lines(10))
+            _write(d, "lib.py", _lines(10))
+            os.mkdir(os.path.join(d, "s10"))
+            _write(os.path.join(d, "s10"), "group-9.json", b"{}")
+            _write(os.path.join(d, "s10"), "keep.txt", b"x")
+            app = [_finding(id="a%d" % n) for n in range(1, 7)]
+            lib = _finding(id="b1", file="lib.py", source_ref="lib.py:5", sink_ref="lib.py:5")
+            proc, bundles, _ = _bundles(d, app[:3] + [lib] + app[3:])
+            kept = os.path.exists(os.path.join(d, "s10", "keep.txt"))
+            bad = [_run([_doc(d, app), d] + extra) for extra in
+                   (["--write-bundles"], ["--write-bundles", d, "--skip-ids"], ["--write-bundles", d, "--windows"],
+                    ["--write-bundles", d, "--skip-ids", os.path.join(d, "missing.json")])]
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual(proc.stdout.splitlines(),
+                         ["group-1: a1 a2 a3 a4 a5", "group-2: a6", "group-3: b1"])
+        self.assertEqual(sorted(bundles), ["group-1.json", "group-2.json", "group-3.json"])
+        self.assertTrue(kept)
+        for p in bad:
+            self.assertEqual(p.returncode, 2, p.stdout)
+            self.assertNotIn("Traceback", p.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

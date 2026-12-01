@@ -15,6 +15,7 @@ thing on the line after an `=` or `:` outside any quoted literal, for a single
 unquoted token (a trailing comment aside).
 
 Usage: python check_snippets_match_source.py <findings.json> <target-repo-root> [--windows [N]]
+       python check_snippets_match_source.py <findings.json> <target-repo-root> --write-bundles <dir> [--skip-ids <file>]
 Exit:  0 clean | 1 with one line per violation (finding id, field, and what
        was wrong) | 2 on execution error.
 
@@ -22,6 +23,13 @@ Exit:  0 clean | 1 with one line per violation (finding id, field, and what
 finding, `## <id>` and the lines within N (default 30) of source_ref, sink_ref and
 every line from line_start to line_end, as `### <path>:<first>-<last>` blocks
 (overlapping or touching windows merged, lines capped at 500 characters).
+
+--write-bundles <dir> clears <dir>/group-*.json and writes one s10 bundle per group of up to five
+findings citing the same `file`: {"findings", "precheck", "ranges": [{"path", "start", "end"}]}, the
+ranges being the --windows lines merged across the group. Bundles hold no source text. A finding
+listed in the --skip-ids JSON list is left out unless it has a violation. A `commit` finding gets
+"commit_check": "pass"|"fail" and adds no ranges. Stdout is the violation lines, then one
+`group-<k>: <ids>` line per bundle.
 
 A finding with a `commit` is read from that commit (git cat-file blob), not the working tree.
 
@@ -36,7 +44,9 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from file_hash import git_blob  # noqa: E402
 
 DEFAULT_RADIUS = 30
-USAGE = "usage: check_snippets_match_source.py <findings.json> <target-repo-root> [--windows [N]]"
+GROUP_MAX = 5
+USAGE = ("usage: check_snippets_match_source.py <findings.json> <target-repo-root> "
+         "[--windows [N] | --write-bundles <dir> [--skip-ids <file>]]")
 MAX_LINE = 500
 REDACTED = "[REDACTED]"  # stands for a credential value in a snippet line
 UNQUOTED_TOKEN = r"[^\s\"'`()\[\]{}#][^\s\"'`()\[\]{}]*"  # one value token, not a comment or code
@@ -189,8 +199,12 @@ def _check_ref(fid, field, ref, target_root, problems, commit=None):
         )
 
 
+def _fid(finding):
+    return finding.get("id") if isinstance(finding.get("id"), str) else "<missing id>"
+
+
 def check_finding(finding, target_root, problems):
-    fid = finding.get("id") if isinstance(finding.get("id"), str) else "<missing id>"
+    fid = _fid(finding)
 
     file_rel = finding.get("file")
     if not isinstance(file_rel, str):
@@ -290,8 +304,8 @@ def _printable(text):
     return text
 
 
-def windows_for_finding(finding: dict, target_root: str, radius: int = DEFAULT_RADIUS) -> str:
-    """Return numbered windows around source_ref, sink_ref and the line_start..line_end span, overlapping or touching ones merged."""
+def _cited_ranges(finding, target_root, radius):
+    """Return {path: (lines or None, [(first, last), ...])}: unmerged windows around the refs and span, clipped to each file."""
     points = filter(None, (_split_ref(finding.get("source_ref")), _split_ref(finding.get("sink_ref"))))
     cited = [(path, line, line) for path, line in points]
     file_rel = finding.get("file")
@@ -311,40 +325,78 @@ def windows_for_finding(finding: dict, target_root: str, radius: int = DEFAULT_R
         first, last = max(first, 1), min(last, len(lines))
         if first <= last:
             ranges.append((max(1, first - radius), min(len(lines), last + radius)))
+    return files
+
+
+def windows_for_finding(finding: dict, target_root: str, radius: int = DEFAULT_RADIUS) -> str:
+    """Return numbered windows around source_ref, sink_ref and the line_start..line_end span, overlapping or touching ones merged."""
     blocks = []
-    for path, (lines, ranges) in files.items():
+    for path, (lines, ranges) in _cited_ranges(finding, target_root, radius).items():
         for first, last in _merged(ranges):
             numbered = ["%5d| %s" % (n, _printable(lines[n - 1])) for n in range(first, last + 1)]
             blocks.append("\n".join(["### %s:%d-%d" % (path, first, last)] + numbered))
     return "\n\n".join(blocks)
 
 
+def write_bundles(checked, target_root, out_dir, skip_ids=frozenset()):
+    """Write the s10 bundles for [(finding, its violation lines)] into out_dir; return each group's ids."""
+    by_file = {}
+    for finding, problems in checked:
+        if _fid(finding) in skip_ids and not problems:
+            continue
+        key = finding.get("file") if isinstance(finding.get("file"), str) else None
+        by_file.setdefault(key, []).append((finding, problems))
+    groups = [g[i:i + GROUP_MAX] for g in by_file.values() for i in range(0, len(g), GROUP_MAX)]
+    os.makedirs(out_dir, exist_ok=True)
+    for name in os.listdir(out_dir):
+        if name.startswith("group-") and name.endswith(".json"):
+            os.remove(os.path.join(out_dir, name))
+    for k, group in enumerate(groups, 1):
+        records, precheck, spans = [], [], {}
+        for finding, problems in group:
+            precheck += problems or ["%s: pre-check passed (checks 1 and 10)" % _fid(finding)]
+            if finding.get("commit") is not None:
+                records.append(dict(finding, commit_check="fail" if problems else "pass"))
+                continue
+            records.append(finding)
+            for path, (_, ranges) in _cited_ranges(finding, target_root, DEFAULT_RADIUS).items():
+                spans.setdefault(path, []).extend(ranges)
+        ranges = [{"path": p, "start": a, "end": b} for p, rs in spans.items() for a, b in _merged(rs)]
+        with open(os.path.join(out_dir, "group-%d.json" % k), "w", encoding="utf-8") as fh:
+            json.dump({"findings": records, "precheck": precheck, "ranges": ranges}, fh, indent=2)
+    return [[_fid(f) for f, _ in group] for group in groups]
+
+
 def _window_section(finding, target_root, radius):
     """Return the `## <id>` header followed by the finding's windows."""
-    fid = finding.get("id") if isinstance(finding.get("id"), str) else "<missing id>"
+    fid = _fid(finding)
     text = windows_for_finding(finding, target_root, radius)
     return "## %s\n%s" % (fid, text) if text else "## %s" % fid
 
 
 def _parse_args(argv):
-    """Return (findings_path, target_root, radius or None); ValueError on bad usage."""
+    """Return (findings_path, target_root, radius or None, bundle_dir or None, skip_ids_path or None); ValueError on bad usage."""
     if len(argv) < 3:
         raise ValueError("missing arguments")
     flags = argv[3:]
     if not flags:
-        return argv[1], argv[2], None
+        return argv[1], argv[2], None, None, None
+    if flags[0] == "--write-bundles" and len(flags) in (2, 4):
+        if len(flags) == 4 and flags[2] != "--skip-ids":
+            raise ValueError("unknown arguments")
+        return argv[1], argv[2], None, flags[1], flags[3] if len(flags) == 4 else None
     if flags[0] != "--windows" or len(flags) > 2:
         raise ValueError("unknown arguments")
     if len(flags) == 1:
-        return argv[1], argv[2], DEFAULT_RADIUS
+        return argv[1], argv[2], DEFAULT_RADIUS, None, None
     if not (flags[1].isascii() and flags[1].isdigit()):
         raise ValueError("radius must be a non-negative integer")
-    return argv[1], argv[2], int(flags[1])
+    return argv[1], argv[2], int(flags[1]), None, None
 
 
 def main(argv):
     try:
-        findings_path, target_root, radius = _parse_args(argv)
+        findings_path, target_root, radius, bundle_dir, skip_path = _parse_args(argv)
     except ValueError:
         print(USAGE, file=sys.stderr)
         return 2
@@ -354,6 +406,10 @@ def main(argv):
     try:
         with open(findings_path, encoding="utf-8") as fh:
             doc = json.load(fh)
+        skip_ids = []
+        if skip_path is not None:
+            with open(skip_path, encoding="utf-8") as fh:
+                skip_ids = json.load(fh)
     except (OSError, ValueError, RecursionError) as exc:
         print("error: %s" % exc, file=sys.stderr)
         return 2
@@ -361,22 +417,37 @@ def main(argv):
     if not isinstance(doc, dict) or not isinstance(doc.get("findings"), list):
         print("error: %s has no findings[] array" % findings_path, file=sys.stderr)
         return 2
+    if not isinstance(skip_ids, list):
+        print("error: %s is not a JSON list of ids" % skip_path, file=sys.stderr)
+        return 2
     findings = doc["findings"]
 
     problems = []
     sections = []
+    checked = []
     try:
         for finding in findings:
             if not isinstance(finding, dict):
                 problems.append("<unknown>: finding entry is not an object")
                 continue
-            check_finding(finding, target_root, problems)
+            mine = []
+            check_finding(finding, target_root, mine)
+            problems += mine
+            checked.append((finding, mine))
             if radius is not None:
                 sections.append(_window_section(finding, target_root, radius))
+        if bundle_dir is not None:
+            groups = write_bundles(checked, target_root, bundle_dir, {i for i in skip_ids if isinstance(i, str)})
     except OSError as exc:
         print("error: %s" % exc, file=sys.stderr)
         return 2
 
+    if bundle_dir is not None:
+        for line in problems:
+            print(line)
+        for k, ids in enumerate(groups, 1):
+            print("group-%d: %s" % (k, " ".join(ids)))
+        return 1 if problems else 0
     if problems:
         for line in problems:
             print(line)
