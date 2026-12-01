@@ -29,6 +29,10 @@ class RedactTests(unittest.TestCase):
         self.assertEqual(mod.mask_credentials('URL = "postgres://u:pw1@h/db"'),
                          ('URL = "[REDACTED]"', 1))
 
+    def test_mask_record_skips_structural_fields(self):
+        rec = {"sink_ref": "app/secrets.py:42", "d": ["API_KEY = \"sk_live_abcdef123456\""]}
+        self.assertEqual(mod.mask_record(rec), ({"sink_ref": "app/secrets.py:42", "d": ['API_KEY = "[REDACTED]"']}, 1))
+
     def test_prose_untouched(self):
         text = "The parser reads a file and returns a list."
         self.assertEqual(mod.mask_credentials(text), (text, 0))

@@ -40,36 +40,30 @@ def extract(payload):
             "transcript_path": payload.get("agent_transcript_path")}
 
 
-def _mask_tree(node, mask):
-    """Masks strings in place; returns True when anything in the subtree was masked."""
-    hit = False
-    if isinstance(node, dict):
-        for k, v in list(node.items()):
-            nk, kn = mask(k) if isinstance(k, str) else (k, 0)
-            if nk != k:
-                del node[k]
-            hit = hit or kn > 0
-            if isinstance(v, str):
-                node[nk], n = mask(v)
-                hit = hit or n > 0
-            else:
-                node[nk] = v
-                hit = _mask_tree(v, mask) or hit
-    elif isinstance(node, list):
-        for i, v in enumerate(node):
-            if isinstance(v, str):
-                node[i], n = mask(v)
-                hit = hit or n > 0
-            else:
-                h = _mask_tree(v, mask)
-                if h and isinstance(v, dict):
-                    v["masked"] = True
-                hit = hit or h
-    return hit
+def _mask_result(result, mask_record):
+    """Masks a parsed result; each masked record in a top-level list gets "masked": true."""
+    out, count = {}, 0
+    for k, v in result.items():
+        if isinstance(v, list):
+            masked, items = 0, []
+            for x in v:
+                m, n = mask_record(x)
+                if n and isinstance(m, dict):
+                    m["masked"] = True
+                items.append(m)
+                masked += n
+            m, n = mask_record({k: 0})
+            out[next(iter(m))] = items
+            count += masked + n
+        else:
+            m, n = mask_record({k: v})
+            out.update(m)
+            count += n
+    return out, count
 
 
 def parse(agent_type, raw):
-    from redact import mask_credentials
+    from redact import mask_credentials, mask_record
     text, hit = mask_credentials(raw)
     injection = []
     for m in INJECTION.findall(raw):
@@ -87,9 +81,9 @@ def parse(agent_type, raw):
             except ValueError:
                 parsed = None
             if isinstance(parsed, dict):
-                if _mask_tree(parsed, mask_credentials):
-                    hit += 1
-                result, status = parsed, "ok"
+                result, n = _mask_result(parsed, mask_record)
+                hit += n
+                status = "ok"
     elif VERDICT.search(raw):
         status = "ok"
     return {"status": status, "injection": injection, "result": result, "text": text, "masked": hit > 0}

@@ -105,6 +105,35 @@ def mask_credentials(text: str) -> tuple[str, int]:
     return "".join(out), count
 
 
+# structural fields never masked: ids, paths, refs and verdicts, which a mask would corrupt
+RAW_FIELDS = frozenset({
+    "id", "file", "line_start", "line_end", "source_ref", "sink_ref", "sink_symbol", "cwe",
+    "vuln_class", "lens", "threat_ids", "commit", "secret_hash8", "also_seen_at",
+    "cited_file_hashes", "moved_from", "status", "first_seen_run", "duplicate_of", "reason_code",
+    "rejected_at_stage", "cvss_vector", "verdict", "verified", "verified_by"})
+
+
+def mask_record(value):
+    """Mask every string in value except RAW_FIELDS values; dict keys too. Returns (masked, count)."""
+    if isinstance(value, str):
+        return mask_credentials(value)
+    if isinstance(value, list):
+        pairs = [mask_record(x) for x in value]
+        return [p[0] for p in pairs], sum(p[1] for p in pairs)
+    if isinstance(value, dict):
+        out, count = {}, 0
+        for k, v in value.items():
+            nk, n = mask_credentials(k) if isinstance(k, str) else (k, 0)
+            count += n
+            if isinstance(k, str) and k in RAW_FIELDS:
+                out[nk] = v
+            else:
+                out[nk], m = mask_record(v)
+                count += m
+        return out, count
+    return value, 0
+
+
 def looks_unredacted(text: str) -> bool:
     """True when mask_credentials would still change the text."""
     return mask_credentials(text)[1] > 0

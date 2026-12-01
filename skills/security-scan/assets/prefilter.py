@@ -9,7 +9,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from file_hash import _FINDING_ID, changed_findings  # noqa: E402
 from finding_id import finding_id  # noqa: E402
-from redact import mask_credentials  # noqa: E402
+from redact import mask_record  # noqa: E402
 
 FAILED = ("unparsed", "input-not-read")
 GROUP_MAX = 5
@@ -18,9 +18,6 @@ KEEP = {"id", "file", "line_start", "line_end", "vuln_class", "cwe", "title", "i
         "description", "exploit_scenario", "preconditions", "recommendation", "code_snippet",
         "source_ref", "sink_ref", "sink_symbol", "intended_behavior", "root_cause", "lens",
         "threat_ids", "confidence", "commit", "secret_hash8", "status", "first_seen_run"}
-# never masked on restore: ids, paths and refs, which a mask would corrupt
-RAW = {"id", "file", "source_ref", "sink_ref", "sink_symbol", "also_seen_at", "cited_file_hashes",
-       "commit", "secret_hash8", "moved_from"}
 RESTORABLE = ("s10", "s10-skipped-unchanged")
 PIN = ("file", "sink_symbol", "sink_ref", "vuln_class")
 
@@ -294,19 +291,9 @@ def contested_ids(prior_docs, target_root):
     return out
 
 
-def _masked(v):
-    if isinstance(v, str):
-        return mask_credentials(v)[0]
-    if isinstance(v, list):
-        return [_masked(x) for x in v]
-    if isinstance(v, dict):
-        return {k: x if k in RAW else _masked(x) for k, x in v.items()}
-    return v
-
-
 def _restore(rec):
     """The prior record whole, status carried, every credential value [REDACTED]."""
-    return dict(_masked(rec), status="carried")
+    return dict(mask_record(rec)[0], status="carried")
 
 
 def _pin_key(r):

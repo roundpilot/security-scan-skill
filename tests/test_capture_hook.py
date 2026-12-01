@@ -161,6 +161,16 @@ class CaptureTests(unittest.TestCase):
         self.run_hook(handback("security-scan:s4", S4_JSON % "x"))
         self.assertTrue(self.rec()["masked"])
 
+    def test_ref_with_sensitive_path_not_masked(self):
+        cand = {"file": "app/secrets.py", "sink_ref": "app/secrets.py:42",
+                "description": "API_KEY = \"%s\"" % LIVE}
+        body = json.dumps({"candidates": [cand], "held_back": ""})
+        self.run_hook(handback("security-scan:s4", "```json" + chr(10) + body + chr(10) + "```"))
+        c = self.rec()["result"]["candidates"][0]
+        self.assertEqual((c["file"], c["sink_ref"]), ("app/secrets.py", "app/secrets.py:42"))
+        self.assertIn("[REDACTED]", c["description"])
+        self.assertTrue(c["masked"])
+
     def test_never_raises(self):
         self.run_hook("not json {{{")
         self.run_hook("[]")
