@@ -827,9 +827,37 @@ class Incremental(unittest.TestCase):
                             checks=[check(PRIOR_ID, "fixed")])
         self.assertEqual(([r["id"] for r in out["restored"]], skip, out["fixed"]), ([B_ID], [B_ID], [PRIOR_ID]))
 
-    def test_boundary_change_carries_nothing_unchecked(self):
+    def test_stale_changes_still_carry_and_s10_checks(self):
+        edit_target(self.target)  # --compare lists PRIOR_ID, but changes.json says nothing changed
+        out, skip = self.s5([doc([self.a, self.b])])
+        self.assertEqual((sorted(r["id"] for r in out["restored"]), skip), (sorted([PRIOR_ID, B_ID]), [B_ID]))
+        broken = doc([self.a, self.b, {"id": "not-an-id"}])  # --compare fails: nothing is provably unchanged
+        out, skip = self.s5([broken])
+        self.assertEqual((sorted(r["id"] for r in out["restored"]), skip), (sorted([PRIOR_ID, B_ID]), []))
+
+    def test_contested_with_a_cited_file_gone_not_rechecked(self):
+        gone = dict(self.a, source_ref="src/gone.py:1")
+        out, skip = self.s5([doc(rejected=[rejection(PRIOR_ID)]), doc([gone, self.b])])
+        self.assertEqual((out["survivors"], sorted(r["id"] for r in out["restored"]), skip),
+                         ([], sorted([PRIOR_ID, B_ID]), [B_ID]))
+        out, _ = self.s5([doc([gone]), doc([self.b], rejected=[rejection(PRIOR_ID)])])
+        self.assertEqual((out["survivors"], [r["id"] for r in out["restored"]]), ([], [B_ID]))
+        secret = dict(gone, commit="a" * 40, secret_hash8="deadbeef")  # its file may be gone at HEAD
+        out, _ = self.s5([doc([secret]), doc([self.b], rejected=[rejection(PRIOR_ID)])])
+        self.assertEqual([s["id"] for s in out["survivors"]], [PRIOR_ID])
+
+    def test_positive_controls_kept_where_unchanged(self):
+        ctl = [{"title": t, "description": "d", "file_refs": refs} for t, refs in
+               (("a", ["src/a.py"]), ("b", ["src/b.py:2"]), ("gone", ["src/c.py"]), ("moved", ["src/d.py:4"]),
+                ("none", []))]
+        prior = dict(doc([self.a, self.b]), positive_controls=ctl)
+        out, _ = self.s5([prior], {"changed": ["src/a.py"], "deleted": ["src/c.py"],
+                                   "renamed": [["src/d.py", "src/e.py"]]}, bundle=[self.a])
+        self.assertEqual([c["title"] for c in out["positive_controls"]], ["b", "none"])
+
+    def test_boundary_change_skips_nothing(self):
         out, skip = self.s5([doc([self.a, self.b])], {"boundary_changed": True})
-        self.assertEqual((out["restored"], skip), ([], []))
+        self.assertEqual((len(out["restored"]), skip), (2, []))  # not bundled: carried, and s10 checks them
         out, skip = self.s5([doc([self.a, self.b])], {"boundary_changed": True}, bundle=[self.a, self.b],
                             checks=[check(PRIOR_ID, "still-present", self.a)])
         self.assertEqual(([r["id"] for r in out["fixchecked"]], out["restored"], skip), ([PRIOR_ID], [], []))
@@ -848,12 +876,12 @@ class Incremental(unittest.TestCase):
         moved = cand(sink_ref="src/a.py:14", line_start=14, line_end=14)
         out, skip = self.s5([doc([self.a, self.b])], cands=[cand(), moved])
         self.assertEqual(sorted(r["id"] for r in out["restored"]), sorted([PRIOR_ID, B_ID]))
-        self.assertEqual(out["dropped"], [PRIOR_ID])
+        self.assertEqual((out["refound"], out["dropped"]), ([PRIOR_ID], []))
         self.assertEqual([(s["id"], s["sink_ref"]) for s in out["survivors"]], [(PRIOR_ID + "-2", "src/a.py:14")])
         self.assertEqual(sorted(skip), sorted([PRIOR_ID, B_ID]))
         unchecked = dict(self.a, verification={"verdict": "TRUE_POSITIVE", "verified_by": ["s6"], "corrections": []})
         out, _ = self.s5([doc([unchecked])], cands=[cand()])  # carry_forward would send this re-find to s6
-        self.assertEqual(([r["id"] for r in out["restored"]], out["survivors"], out["dropped"]),
+        self.assertEqual(([r["id"] for r in out["restored"]], out["survivors"], out["refound"]),
                          ([PRIOR_ID], [], [PRIOR_ID]))
 
     def test_contested_gets_one_s6(self):
@@ -892,6 +920,10 @@ class Incremental(unittest.TestCase):
         p = cli(self.work)
         self.assertEqual(p.returncode, 2)
         self.assertIn("changes.json", p.stderr)
+        self.s5([doc([self.a, self.b])], cands=[cand()])  # a carried re-find, no fix-check run
+        p = cli(self.work)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertNotIn("fix-checks:", p.stdout)
         self.s5([doc([self.a, self.b])], {"boundary_changed": True}, bundle=[self.a, self.b])
         p = cli(self.work)
         self.assertEqual(p.returncode, 0, p.stderr)

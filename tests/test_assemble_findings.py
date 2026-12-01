@@ -302,6 +302,24 @@ class S6(Base):
         self.assertIn("fix-check", note)
         self.assertIn(A, note)
 
+    def test_unanswered_fix_checks_stop_the_assembler(self):
+        self.s5([survivor("CWE-89", "run", 2)], fixcheck_unanswered=[B])
+        self.reply(block(A))
+        with self.assertRaisesRegex(ValueError, B):
+            self.assemble()
+        code, out = self.cli()
+        self.assertEqual(code, 2, out)
+        self.assertIn(B, out)
+
+    def test_prior_positive_controls_merged(self):
+        ctl = {"title": "Parameterised queries", "description": "d", "file_refs": ["lib.py"]}
+        old = {"title": "CSRF tokens", "description": "d", "file_refs": ["app.py"], "masked": False}
+        self.s4("a1", [], [ctl])
+        self.s5([survivor("CWE-89", "run", 2)], positive_controls=[dict(ctl), old])
+        self.reply(block(A))
+        self.assertEqual(self.assemble()["positive_controls"], [ctl, {k: old[k] for k in ("title", "description", "file_refs")}])
+        self.assertEqual(self.assemble(drop_controls=["CSRF tokens"])["positive_controls"], [ctl])
+
     def test_failed_s4_agents_noted(self):
         self.s5([survivor("CWE-89", "run", 2)], failed=["a3", "a4"])
         self.reply(block(A))

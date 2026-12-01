@@ -108,7 +108,8 @@ sentences), assets (tag sensitivity `low|medium|high|critical`), trust boundarie
 untrusted input enters or privilege changes), and the threats at each boundary. The STRIDE
 walkthrough and the per-threat field list are in `references/baselines.md` — read them
 there, not from memory. Every boundary needs at least one threat; if none
-genuinely apply, say why rather than staying silent. Save it as `<work-dir>/threat-model.md`.
+genuinely apply, say why rather than staying silent. Save it as `<work-dir>/threat-model.md`
+(rules: `references/cross-run.md` §Storage layout).
 
 Classify the repo's kind(s) — can be more than one, each defined with its gate in
 `references/baselines.md` — and apply the matching baseline checklist there as a floor: keep an
@@ -275,9 +276,7 @@ it writes the Markdown and HTML from `findings.json` alone and exits 1 naming an
 fill — fix its input as at s9, never `findings.json` or the output. PoC pages remain yours, per
 `references/reporting.md`.
 
-Then persist state per `references/cross-run.md`: copy `findings.json` into a new `run-N/`
-directory under `<memory-dir>` and append this run's summary to `runs.json`. Delete the
-active-run marker.
+Then persist state per `references/cross-run.md` §Storage layout. Delete the active-run marker.
 
 Report finding counts, severity breakdown, every output path and every `INJECTION:` line to the
 user in chat.

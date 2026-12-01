@@ -54,6 +54,10 @@ every mode: it copies this run's finished `findings.json` into a new `run-N/` di
 python -I -c "import os,shutil,sys;os.makedirs(sys.argv[2],exist_ok=True);[shutil.copy(os.path.join(sys.argv[1],n),sys.argv[2]) for n in sys.argv[3:] if os.path.exists(os.path.join(sys.argv[1],n))]" "<from-dir>" "<to-dir>" <name> [<name> ...]
 ```
 
+The state files hold no source text and no credential value: `survey-map.md` is s1's map (3 KB or
+less), `threat-model.md` is s2's result (system context, assets, trust boundaries, each threat with
+its T-id, and the repo kinds; 8 KB or less), and `boundary-files.json` is s1's list.
+
 That copy command (it skips a name its source folder lacks) serves every copy in this file. In
 between, only this run's `work/run-<n>/` is written (by the scripts, the capture hook and the
 orchestrator's stage files, credentials masked), so a scan that stops before `s11` leaves no
@@ -456,8 +460,9 @@ still gets its s6, and coverage is recorded.
   reads this second `changes.json`.
 - Update `survey-map.md` for the changed, added, deleted and renamed files, within s1's limits (3 KB
   or less, no source text or credential value).
-- Update `threat-model.md` the same way: every T-id keeps its number, a new threat takes the next
-  free one, and a threat whose boundary is gone is marked retired, never renumbered.
+- Update `threat-model.md` within its rules (§Storage layout): every T-id keeps its number, a new
+  threat takes the next free one, and a threat whose boundary is gone is marked retired, never
+  renumbered.
 
 **3. s3: the work plan.** Only this, each chunk and lens citing the T-ids it tests:
 - **Changed-file chunks:** the attack-surface files (code, config, template, CI/IaC, script) in
@@ -497,14 +502,23 @@ whose cited files are unchanged is carried as it was). `gap` sends the new path 
 if s6 rejects it, the id is fixed. Failures: `orchestrator-rules.md` **Fix-check.**
 
 **5. s5.** `prefilter.py` with `--mode incremental` (`SKILL.md` §5, `--fixcheck-failed` per
-`orchestrator-rules.md`). Besides the additive rules, it restores whole, `status: carried`, with no
-s4 re-find needed, every open confirmed finding of the last run that is not contested, is in no
-fix-check bundle and has unchanged cited files (`--compare`) while `boundary_changed` is false; an
-s4 re-find of such an id is dropped as its duplicate. It puts each unsettled contested id's latest
-confirmed record into an s6 group unless s4 re-found it or a fix-check covers it. `s10-skip.json`
-lists the carried findings whose `verified_by` holds `"s10"` or `"s10-skipped-unchanged"`: in this
-mode that replaces the whole-tree commit and dirty test (§`s5`), and the snippet pre-check still
-applies. Then update the ledger, as in every mode (`orchestrator-rules.md` **Ledger.**).
+`orchestrator-rules.md`). Besides the additive rules:
+- It puts each unsettled contested id's latest confirmed record into an s6 group, unless s4
+  re-found it, a fix-check covers it, or a file it cites is no longer in scope (a history-only
+  secret excepted).
+- It restores whole, `status: carried`, with no s4 re-find needed, every other open confirmed
+  finding of the last run that is in no fix-check bundle, plus each `--fixcheck-failed` one. An s4
+  re-find of a carried id is dropped as its duplicate (`refound`), so the carried record keeps its
+  prior `source_ref` and `preconditions`.
+- `s10-skip.json` lists only the carried findings that are provably unchanged: `--compare` shows
+  their cited files unchanged, `boundary_changed` is false, they are not `--fixcheck-failed`, and
+  their `verified_by` holds `"s10"` or `"s10-skipped-unchanged"`. In this mode that replaces the
+  whole-tree commit and dirty test (§`s5`); s10 checks every other carried finding, and the snippet
+  pre-check still applies.
+- It keeps the last run's positive controls whose `file_refs` files did not change, go or move
+  (`s5.json` `positive_controls`); the assembler merges them with this run's.
+
+Then update the ledger, as in every mode (`orchestrator-rules.md` **Ledger.**).
 
 **6. s6 to s8.** As `SKILL.md`. s7 and s8 judge `findings[]` of the `findings.json` the s6-stage
 assembler wrote: carried, fix-checked, re-verified and new findings together, so chains across

@@ -96,11 +96,12 @@ applies.
 sweep's lens moves from `lenses_run` to `lenses_skipped` with the reason; its capture stays, and
 s9 adds a `truncation_notes` entry for it.
 
-**Fix-check.** A fix-check agent is re-dispatched with the same bundle and `description`. When
-`prefilter.py`, re-run after that, still prints `fix-check unanswered: <ids>` (findings no valid
-reply covers), re-run it with `--fixcheck-failed <id>[,<id>...]` naming them, and pass that same
-flag on every later `prefilter.py` run. Each such finding is carried as it was, never fixed and
-never skipped at s10, and s9 adds one `truncation_notes` entry naming them.
+**Fix-check.** `prefilter.py` prints `fix-check unanswered: <ids>` for bundled findings no valid
+reply covers. Re-dispatch the bundles that hold them once, with the same `description`, and re-run
+`prefilter.py`. For ids it lists again, re-run it with `--fixcheck-failed <id>[,<id>...]` naming
+them, and pass that same flag on every later `prefilter.py` run. Each such finding is carried as it
+was, never fixed and never skipped at s10, and s9 adds one `truncation_notes` entry naming them.
+The assembler exits 2 while any id is unanswered and not so named.
 
 **s5.** `prefilter.py` prints `history: N runs`: fewer than `runs.json` lists means a wrong
 `--history` (fix it and re-run) or an `unreadable history:` run (note it in `truncation_notes`).
@@ -110,10 +111,11 @@ result; once their re-dispatches are in, it lists only second failures. `group-<
 are the s6 bundles. `s5.json` holds `survivors` (the s6 candidates, bundled as `groups`),
 `rejected`, `restored` (prior records restored whole, carried ones included), `fixchecked`
 (fix-check records bound for s10), `fixed` (ids a fix-check found fixed), `overridden` (ids whose
-`fixed` verdict an s4 re-find takes to s6), `dropped` (s4 re-finds of a fix-checked or carried
-id), `moved` (new id to old id), `failed_agents`, `failed_fixcheck` (fix-check agent ids),
-`fixcheck_failed` and `fixcheck_unanswered` (finding ids); `s10-skip.json` lists the ids s10 may
-skip.
+`fixed` verdict an s4 re-find takes to s6), `dropped` (s4 re-finds of a fix-checked id),
+`refound` (s4 re-finds of a carried id), `moved` (new id to old id), `failed_agents`,
+`failed_fixcheck` (fix-check agent ids), `fixcheck_failed` and `fixcheck_unanswered` (finding
+ids) and `positive_controls` (prior controls an incremental run keeps); `s10-skip.json` lists the
+ids s10 may skip.
 
 **Ledger.** In every mode, once `prefilter.py` lists no s4 agent awaiting re-dispatch, stage the
 ledger and record this run's deep-dive reads (copy command: `cross-run.md` §Storage layout):

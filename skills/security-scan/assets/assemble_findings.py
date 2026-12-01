@@ -17,8 +17,10 @@ note instead. Records s5 restored whole go into findings[] as they are. Fix-chec
 run.fixed, and a survivor carrying fix_check that s6 confirms keeps it (overridden when s5 listed it
 in `overridden`) while an s6 rejection puts its prior id (s5's `moved` maps a moved one back) in
 run.fixed. A restored record whose fix_check has no `run` was carried by this run's fix-check; s5's
-`fixcheck_failed` ids add a truncation note. <work_dir>/ledger-totals.json (ledger.py update), when
-present, fills coverage.deep_dived_total and attack_surface_total.
+`fixcheck_failed` ids add a truncation note, and its `fixcheck_unanswered` ids stop the assembly
+(exit 2); its `positive_controls` (an incremental run's unchanged prior controls) join the s4 ones.
+<work_dir>/ledger-totals.json (ledger.py update), when present, fills coverage.deep_dived_total and
+attack_surface_total.
 
 s7.json is [{"survivor": id, "collapsed": [id, ...]}], applied per references/reporting.md (s7);
 s8.json lists the chains, each with ordered `steps` (finding ids), or is
@@ -131,6 +133,9 @@ def _rejection(rec, code, reason, cvss, duplicate_of=None):
 def assemble(work_dir, run, merges, chains, positive_controls, coverage, s6_failed=(), drop_controls=()):
     """The schema 1.2 document; raises Pending when an s6 block must be re-dispatched, ValueError on bad input."""
     s5 = _load(os.path.join(work_dir, "s5.json"))
+    if s5.get("fixcheck_unanswered"):
+        raise ValueError("fix-check unanswered: %s (re-dispatch once, then --fixcheck-failed)"
+                         % " ".join(s5["fixcheck_unanswered"]))
     prep = _load(os.path.join(work_dir, "scan-prep.json"))
     s4, replies = _agents(work_dir)
     survivors, restored = s5["survivors"], s5["restored"]
@@ -232,7 +237,8 @@ def assemble(work_dir, run, merges, chains, positive_controls, coverage, s6_fail
         out_chains.append(dict(ch, id=chain_id(steps), steps=steps))
 
     controls = {}
-    for c in [c for res in s4 for c in res.get("positive_controls") or []] + list(positive_controls):
+    for c in [c for res in s4 for c in res.get("positive_controls") or []] + list(positive_controls) \
+            + list(s5.get("positive_controls") or []):
         if isinstance(c, dict):
             c = {k: c[k] for k in CONTROL if k in c}  # drops the capture hook's "masked" flag
             controls.setdefault(json.dumps(c, sort_keys=True), c)

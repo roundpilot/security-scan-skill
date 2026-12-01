@@ -471,27 +471,38 @@ def load_checks(work_dir, files):
     return list(checks.values()), failed, sent
 
 
-def incremental_plan(prior_docs, target_root, changes, bundled, failed):
+def incremental_plan(prior_docs, target_root, changes, bundled, failed, files):
     """Incremental mode: ({id: record} carried whole without an s4 re-find, {id: record} of contested ids for one
-    s6 each, ids s10 may skip). Carried: the last run's confirmed findings with unchanged cited files, no boundary
-    change, no fix-check bundle and not contested, plus those whose fix-check failed twice (never skipped)."""
+    s6 each, ids s10 may skip). Every open finding of the last run that is in no fix-check bundle and not
+    re-checked is carried, plus those whose fix-check failed twice; only the provably unchanged ones (cited
+    files by --compare, no boundary change) may skip s10."""
     if not prior_docs:
         return {}, {}, []
     conf = [_confirmed(d) for d in prior_docs]
     last, known = conf[-1], {}
     for c in conf:  # later runs overwrite earlier ones
         known.update(c)
-    contested = contested_ids(prior_docs, target_root)
-    changed = _compare(prior_docs[-1], target_root)
-    still = changed is not None and not changes.get("boundary_changed")
-    carry = {i: _restore(r) for i, r in last.items()
-             if i in failed or (still and i not in changed and i not in contested and i not in bundled)}
-    skip = [i for i in carry if i not in failed
-            and any(v in RESTORABLE for v in last[i]["verification"].get("verified_by") or [])]
     gone = isinstance(prior_docs[-1].get("findings"), list)
+    # s6 cannot judge a record citing a file that left the scope; a history secret's file may be gone at HEAD
     recheck = {i: dict(_restore(known[i]), status="regressed" if gone and i not in last else "carried")
-               for i in sorted(contested - set(bundled)) if i in known}
+               for i in sorted(contested_ids(prior_docs, target_root) - set(bundled))
+               if i in known and (known[i].get("commit") or all(p in files for p in _cites(known[i])))}
+    carry = {i: _restore(r) for i, r in last.items() if i in failed or (i not in bundled and i not in recheck)}
+    changed = _compare(prior_docs[-1], target_root)
+    same = changed is not None and not changes.get("boundary_changed")
+    skip = [i for i in carry if same and i not in changed and i not in failed
+            and any(v in RESTORABLE for v in last[i]["verification"].get("verified_by") or [])]
     return carry, recheck, skip
+
+
+def kept_controls(prior, changes):
+    """The prior run's positive controls whose file_refs paths did not change, go or move."""
+    touched = set(changes.get("changed", [])) | set(changes.get("deleted", [])) \
+        | {p[0] for p in changes.get("renamed", [])}
+    ctl = prior.get("positive_controls")
+    return [c for c in ctl if isinstance(c, dict) and not touched & {
+        re.sub(r":[0-9]+(-[0-9]+)?$", "", r) for r in c.get("file_refs") or [] if isinstance(r, str)}] \
+        if isinstance(ctl, list) else []
 
 
 def _new_id(ch):
@@ -575,10 +586,11 @@ def run(work_dir, target, prior_docs=(), mode="additive", fixcheck_failed=()):
     # every fix-check id is reserved; only the s4 candidate at its base id and sink_ref takes it
     pins = {i: (i.split("-")[0], rec.get("sink_ref")) for i, (_, rec) in held.items()}
     pins.update((i, (i.split("-")[0], ch["prior"].get("sink_ref"))) for i, ch in closed.items())
-    carry, recheck, inc_skip = {}, {}, []
+    carry, recheck, inc_skip, controls = {}, {}, [], []
     if mode == "incremental":
-        carry, recheck, inc_skip = incremental_plan(prior_docs, target, _load(os.path.join(work_dir, "changes.json")),
-                                                    sent, set(fc_gave_up))
+        changes = _load(os.path.join(work_dir, "changes.json"))
+        carry, recheck, inc_skip = incremental_plan(prior_docs, target, changes, sent, set(fc_gave_up), files)
+        controls = kept_controls(prior_docs[-1], changes) if prior_docs else []
     # carried and contested ids are reserved the same way, so an s4 re-find pairs with them
     reserve = dict(pins)
     reserve.update((i, (i.split("-")[0], r.get("sink_ref"))) for i, r in list(carry.items()) + list(recheck.items()))
@@ -611,9 +623,10 @@ def run(work_dir, target, prior_docs=(), mode="additive", fixcheck_failed=()):
         with open(os.path.join(sdir, "group-%d.json" % k), "w", encoding="utf-8") as fh:
             json.dump(g, fh, indent=2)
     out = {"survivors": survivors, "rejected": rejected, "restored": restored, "fixchecked": fixchecked,
-           "fixed": m["fixed"], "overridden": m["overridden"], "dropped": m["dropped"] + refound, "moved": m["moved"],
-           "groups": [[c["id"] for c in g] for g in groups], "failed_agents": failed, "failed_fixcheck": fc_failed,
-           "fixcheck_failed": fc_gave_up, "fixcheck_unanswered": sorted(set(sent) - answered - set(fc_gave_up))}
+           "fixed": m["fixed"], "overridden": m["overridden"], "dropped": m["dropped"], "refound": refound,
+           "moved": m["moved"], "groups": [[c["id"] for c in g] for g in groups], "failed_agents": failed,
+           "failed_fixcheck": fc_failed, "fixcheck_failed": fc_gave_up,
+           "fixcheck_unanswered": sorted(set(sent) - answered - set(fc_gave_up)), "positive_controls": controls}
     with open(os.path.join(work_dir, "s5.json"), "w", encoding="utf-8") as fh:
         json.dump(out, fh, indent=2)
     # s10 may skip a whole restore only when the tree is unchanged (cross-run.md s5 and §Incremental mode)
