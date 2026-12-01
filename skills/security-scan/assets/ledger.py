@@ -31,6 +31,7 @@ ATTACK_SURFACE = {"code", "config", "template", "ci-iac", "script"}
 _LINE = re.compile(r"\s*(\d+)\t")
 _LENS = re.compile(r"lens:\s*([A-Za-z0-9_-]+)")
 _COMMIT = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+_DRIVE = re.compile(r"[A-Za-z]:/")
 
 
 def _load(path):
@@ -52,8 +53,12 @@ def _save(path, obj):
 
 def norm_path(p: str) -> str:
     p = posixpath.normpath(p.replace(chr(92), "/"))
+    return p[0].lower() + p[1:] if _DRIVE.match(p) else p
+
+
+def _fold(key: str) -> str:
     # Windows drive and UNC paths compare case-insensitively
-    return p.lower() if re.match(r"[A-Za-z]:/|//", p) else p
+    return key.lower() if _DRIVE.match(key) or key.startswith("//") else key
 
 
 def _text(content) -> str:
@@ -94,13 +99,14 @@ def read_ranges(transcript_path: str) -> dict:
             structured = (len(results) == 1 and isinstance(f, dict) and isinstance(f.get("startLine"), int)
                           and isinstance(f.get("numLines"), int))
             for b in results:
-                lines = out.setdefault(norm_path(reads[b["tool_use_id"]]), set())
+                # split on \n only: splitlines would cut a file line at a form feed and fake a prefix
+                found = (_LINE.match(line) for line in _text(b.get("content")).split("\n"))
+                got = {int(m.group(1)) for m in found if m}
                 if structured:
-                    lines.update(range(f["startLine"], f["startLine"] + f["numLines"]))
-                else:
-                    # split on \n only: splitlines would cut a file line at a form feed and fake a prefix
-                    found = (_LINE.match(line) for line in _text(b.get("content")).split("\n"))
-                    lines.update(int(m.group(1)) for m in found if m)
+                    # startLine is 1-based; when both sources exist, only lines they agree on count
+                    span = set(range(f["startLine"], f["startLine"] + f["numLines"]))
+                    got = span & got if got else span
+                out.setdefault(norm_path(reads[b["tool_use_id"]]), set()).update(got)
     return out
 
 
@@ -150,19 +156,22 @@ def _git_renames(target: str, commit) -> list:
     return out
 
 
-def _carry(src: dict, f: dict) -> dict:
-    """A file's entry with the prior coverage that still holds at its current hash."""
+def _carry(src: dict, f: dict, valid_lenses: set) -> dict:
+    """A file's entry with the prior coverage that still holds at its current hash and lens files."""
     dd, lenses = src.get("deep_dived"), src.get("lenses")
+    run = dd.get("run") if isinstance(dd, dict) else None
+    ok = type(run) is int and dd.get("sha256") == f["sha256"]
     return {"sha256": f["sha256"], "class": f["class"],
-            "deep_dived": dd if isinstance(dd, dict) and dd.get("sha256") == f["sha256"] else None,
-            "lenses": {k: v for k, v in lenses.items() if v == f["sha256"]} if isinstance(lenses, dict) else {}}
+            "deep_dived": {"run": run, "sha256": f["sha256"]} if ok else None,
+            "lenses": {k: v for k, v in lenses.items() if k in valid_lenses and v == f["sha256"]}
+            if isinstance(lenses, dict) else {}}
 
 
 def _plan(ledger, prep: dict, boundary: list, lens_hashes: dict, target_root: str):
     ledger = ledger if isinstance(ledger, dict) else {}
     files = ledger.get("files") if isinstance(ledger.get("files"), dict) else {}
     prior = {p: e for p, e in files.items() if isinstance(e, dict)}
-    cur ={f["path"]: f for f in prep["files"]}
+    cur = {f["path"]: f for f in prep["files"]}
     added, deleted = set(cur) - set(prior), set(prior) - set(cur)
     renamed = []
     pairs = _git_renames(target_root, ledger.get("commit")) if prep.get("git") and added and deleted else []
@@ -180,18 +189,20 @@ def _plan(ledger, prep: dict, boundary: list, lens_hashes: dict, target_root: st
             deleted.discard(old)
             added.discard(new)
     src = {new: old for old, new in renamed}
-    files = {p: _carry(prior.get(src.get(p, p), {}), f) for p, f in cur.items()}
+    prior_lenses = ledger.get("lens_hashes") if isinstance(ledger.get("lens_hashes"), dict) else {}
+    # a lens entry holds only while its lens file is unchanged and still there
+    valid = {n for n, h in lens_hashes.items() if prior_lenses.get(n) == h}
+    files = {p: _carry(prior.get(src.get(p, p), {}), f, valid) for p, f in cur.items()}
     changed = sorted(p for p in cur if prior.get(src.get(p, p), {}).get("sha256") != cur[p]["sha256"])
     old_boundary = {p for p in ledger.get("boundary") or [] if isinstance(p, str)}
     touched = set(changed) | set(src)
     gone = deleted | {old for old, _ in renamed}
-    prior_lenses = ledger.get("lens_hashes") if isinstance(ledger.get("lens_hashes"), dict) else {}
     # an empty file has nothing to deep-dive, so it never counts against coverage
     surface = [p for p, f in cur.items() if f["class"] in ATTACK_SURFACE and f["lines"] > 0]
     uncovered = sorted(p for p in surface if files[p]["deep_dived"] is None)
     return {"changed": changed, "added": sorted(added), "deleted": sorted(deleted), "renamed": sorted(renamed),
             "boundary_changed": bool(touched & set(boundary) or gone & (old_boundary | set(boundary))),
-            "lenses_changed": sorted(n for n, h in lens_hashes.items() if prior_lenses.get(n) != h),
+            "lenses_changed": sorted(set(lens_hashes) - valid),
             "uncovered": uncovered,
             "coverage": {"deep_dived": len(surface) - len(uncovered), "attack_surface": len(surface)}}, files
 
@@ -224,9 +235,12 @@ def _agents(work_dir: str):
 
 def _prep(work_dir: str) -> dict:
     prep = _load(os.path.join(work_dir, "scan-prep.json"))
-    if not isinstance(prep, dict) or not isinstance(prep.get("files"), list) \
-            or not isinstance(prep.get("target_path"), str):
-        raise ValueError("unreadable scan-prep.json in %s" % work_dir)
+    files = prep.get("files") if isinstance(prep, dict) else None
+    ok = isinstance(files, list) and isinstance(prep.get("target_path"), str) and all(
+        isinstance(f, dict) and isinstance(f.get("path"), str) and isinstance(f.get("class"), str)
+        and isinstance(f.get("sha256"), str) and type(f.get("lines")) is int and f["lines"] >= 0 for f in files)
+    if not ok:
+        raise ValueError("unreadable or malformed scan-prep.json in %s" % work_dir)
     return prep
 
 
@@ -235,9 +249,20 @@ def update(memory_dir: str, work_dir: str, run: int, skill_root: str = SKILL_ROO
     boundary, lenses = load_boundary(work_dir, ledger), lens_hashes(skill_root)
     _, files = _plan(ledger, prep, boundary, lenses, prep["target_path"])
     root, lines = prep["target_path"], {f["path"]: f["lines"] for f in prep["files"]}
-    index = {norm_path(root + "/" + p): p for p in files}
+    index, twins = {}, set()
+    for p in files:
+        key = _fold(norm_path(root + "/" + p))
+        if key in index:
+            twins.add(key)
+        index[key] = p
+    # files that differ only in case: a read cannot tell which one it was, so neither is credited
+    for key in twins:
+        del index[key]
     for kind, ranges in _agents(work_dir):
+        folded = {}
         for key, got in ranges.items():
+            folded.setdefault(_fold(key), set()).update(got)
+        for key, got in folded.items():
             path = index.get(key)
             if path is None or not got:
                 continue
@@ -279,12 +304,13 @@ def main(argv):
     except ValueError as exc:
         print("ledger: %s" % exc, file=sys.stderr)
         return 2
+    ledger = load_ledger(a.memory_dir)
+    if ledger is None and os.path.exists(os.path.join(a.memory_dir, "ledger.json")):
+        print("ledger: unreadable ledger.json, %s" % (
+            "replacing it" if a.cmd == "update" else "comparing as a first run"), file=sys.stderr)
     if a.cmd == "update":
         update(a.memory_dir, a.work_dir, a.run, a.skill_root)
         return 0
-    ledger = load_ledger(a.memory_dir)
-    if ledger is None and os.path.exists(os.path.join(a.memory_dir, "ledger.json")):
-        print("ledger: unreadable ledger.json, comparing as a first run", file=sys.stderr)
     _save(os.path.join(a.work_dir, "changes.json"), diff(
         ledger, prep, load_boundary(a.work_dir, ledger), lens_hashes(a.skill_root), prep["target_path"]))
     return 0

@@ -34,20 +34,24 @@ def _git(root, *args):
 
 
 def _transcript(path, reads):
-    """Write a subagent JSONL; reads are (file_path, first_line, count, structured)."""
+    """Write a subagent JSONL; reads are (file_path, first_line, count, structured).
+
+    structured: True gives only toolUseResult.file, False only N<TAB> prefixes, and a (startLine, numLines)
+    pair gives the prefixes for first_line..count plus a toolUseResult.file claiming that span.
+    """
     rows = []
     for i, (fp, start, n, structured) in enumerate(reads):
         tid = "toolu_%d" % i
         rows.append({"type": "assistant", "message": {"role": "assistant", "content": [
             {"type": "tool_use", "id": tid, "name": "Read", "input": {"file_path": fp, "offset": start, "limit": n}}]}})
         body = "".join("%6d\tx\n" % k for k in range(start, start + n))
-        # a structured result carries no line prefixes, so only toolUseResult.file can count it
         result = {"type": "tool_result", "tool_use_id": tid,
-                  "content": "x" if structured else [{"type": "text", "text": body}]}
+                  "content": "x" if structured is True else [{"type": "text", "text": body}]}
         row = {"type": "user", "message": {"role": "user", "content": [result]}}
         if structured:
+            s, m = (start, n) if structured is True else structured
             row["toolUseResult"] = {"type": "text", "file": {
-                "filePath": fp, "content": "x", "numLines": n, "startLine": start, "totalLines": start + n - 1}}
+                "filePath": fp, "content": "x", "numLines": m, "startLine": s, "totalLines": s + m - 1}}
         rows.append(row)
     _write(path, "".join(json.dumps(r) + "\n" for r in rows))
 
@@ -99,7 +103,7 @@ class LedgerTests(unittest.TestCase):
     def test_windows_paths_match(self):
         wd = self._work([("app/x.py", "code", 3, H1)], [("chunk: app", [("C:\\Repo\\App\\X.py", 1, 3, False)])])
         tp = os.path.join(wd, "t", "subagents", "agent-a0.jsonl")
-        self.assertEqual(mod.read_ranges(tp), {"c:/repo/app/x.py": {1, 2, 3}})
+        self.assertEqual(mod.read_ranges(tp), {"c:/Repo/App/X.py": {1, 2, 3}})
         self.assertEqual(self._update(wd)["files"]["app/x.py"]["deep_dived"], {"run": 1, "sha256": H1})
 
     def test_long_file_needs_all_ranges(self):
@@ -220,6 +224,56 @@ class LedgerTests(unittest.TestCase):
         _dump(os.path.join(wd, "t", "subagents", "agent-a0.meta.json"),
               {"agentType": "security-scan:s4", "description": "chunk: a"})
         self.assertEqual(self._update(wd)["files"]["a.py"]["deep_dived"], {"run": 1, "sha256": H1})
+
+    def test_case_only_twins_credit_neither(self):
+        wd = self._work([("App/X.py", "code", 3, H1), ("app/x.py", "code", 3, H2)],
+                        [("chunk: app", [("C:\\repo\\app\\x.py", 1, 3, True)])])
+        files = self._update(wd)["files"]
+        self.assertEqual((files["App/X.py"]["deep_dived"], files["app/x.py"]["deep_dived"]), (None, None))
+
+    def test_structured_and_prefixes_intersect(self):
+        tp = os.path.join(self._dir(), "agent-x.jsonl")
+        _transcript(tp, [("C:/repo/a.py", 3, 5, (1, 5)), ("C:/repo/b.py", 1, 3, True)])
+        self.assertEqual(mod.read_ranges(tp), {"c:/repo/a.py": {3, 4, 5}, "c:/repo/b.py": {1, 2, 3}})
+
+    def test_changed_lens_drops_stale_entries(self):
+        files = [("a.py", "code", 5, H1), ("b.py", "code", 5, H2)]
+        both = [("C:/repo/a.py", 1, 5, True), ("C:/repo/b.py", 1, 5, True)]
+        self._update(self._work(files, [("lens: crypto", both), ("lens: iac", both[1:])]))
+        _write(os.path.join(self.skill, "references", "lenses", "crypto.md"), "crypto lens v2\n")
+        wd = self._work(files, [("lens: crypto", both[:1])])
+        self.assertEqual(self._diff(wd)["lenses_changed"], ["crypto"])
+        led = self._update(wd, 2)
+        self.assertEqual((led["files"]["a.py"]["lenses"], led["files"]["b.py"]["lenses"]), ({"crypto": H1}, {"iac": H2}))
+        self.assertEqual(self._diff(wd)["lenses_changed"], [])
+        os.remove(os.path.join(self.skill, "references", "lenses", "iac.md"))
+        self.assertEqual(self._update(self._work(files), 3)["files"]["b.py"]["lenses"], {})
+
+    def test_carry_rebuilds_deep_dived(self):
+        _dump(os.path.join(self.mem, "ledger.json"), {
+            "commit": None, "boundary": [], "lens_hashes": mod.lens_hashes(self.skill), "brief_hashes": {}, "files": {
+                "a.py": {"sha256": H1, "class": "code", "deep_dived": {"run": 1, "sha256": H1, "note": "x"}},
+                "b.py": {"sha256": H2, "class": "code", "deep_dived": {"run": "1", "sha256": H2}}}})
+        files = self._update(self._work([("a.py", "code", 5, H1), ("b.py", "code", 5, H2)]), 2)["files"]
+        self.assertEqual((files["a.py"]["deep_dived"], files["b.py"]["deep_dived"]), ({"run": 1, "sha256": H1}, None))
+
+    def test_malformed_prep_exits_2(self):
+        wd = self._work([("a.py", "code", 5, H1)])
+        missing = {"path": "a.py", "class": "code", "sha256": H1}
+        for bad in (missing, dict(missing, lines="5")):
+            _dump(os.path.join(wd, "scan-prep.json"), {"target_path": "C:/repo", "files": [bad]})
+            for args in (("diff", self.mem, wd), ("update", self.mem, wd, "--run", "1")):
+                r = self._cli(*args, "--skill-root", self.skill)
+                self.assertEqual(r.returncode, 2)
+                self.assertIn("scan-prep.json", r.stderr)
+                self.assertNotIn("Traceback", r.stderr)
+
+    def test_update_warns_on_unreadable_ledger(self):
+        _write(os.path.join(self.mem, "ledger.json"), "{not json")
+        r = self._cli("update", self.mem, self._work([("a.py", "code", 5, H1)]), "--run", "1", "--skill-root", self.skill)
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("unreadable ledger.json", r.stderr)
+        self.assertIsNotNone(mod.load_ledger(self.mem))
 
 
 if __name__ == "__main__":
