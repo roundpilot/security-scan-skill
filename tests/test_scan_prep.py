@@ -258,7 +258,7 @@ class ScanPrepTests(unittest.TestCase):
         real, shows = subprocess.run, []
 
         def spy(cmd, *a, **k):
-            if "show" in cmd:
+            if "cat-file" in cmd and "show" not in cmd:
                 shows.append(cmd)
             return real(cmd, *a, **k)
         with mock.patch.object(mod, "MAX_READS", 2), mock.patch.object(mod.subprocess, "run", spy):
@@ -310,6 +310,8 @@ class ScanPrepTests(unittest.TestCase):
         for c in logs:
             self.assertFalse({"-p", "--patch", "-u", "--cc", "-c", "--raw"} & set(c), c)
         self.assertFalse([c for c in seen if "diff" in c])
+        self.assertFalse([c for c in seen if "show" in c])
+        self.assertTrue([c for c in seen if "cat-file" in c and "blob" in c])
 
     def test_lens_starts(self):
         root = self._tmp({

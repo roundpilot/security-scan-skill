@@ -54,7 +54,7 @@ Each entry in `prior_runs` is its own object with three required fields: `n` (th
 
 ## `findings[]`
 
-One entry per confirmed true positive. Every field below is required.
+One entry per confirmed true positive. Every field below is required, except those marked optional.
 
 | Field | Type | Notes |
 |---|---|---|

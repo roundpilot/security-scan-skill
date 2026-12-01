@@ -319,6 +319,22 @@ class TestCommitPinned(unittest.TestCase):
             f["cited_file_hashes"][0]["sha256"] = "0" * 64
             self.assertEqual(mod.changed_findings({"findings": [f]}, d), ["aaaa1111bbbb2222"])
 
+    def test_dotdot_empty_and_dot_paths_fail(self):
+        with tempfile.TemporaryDirectory() as d:
+            commit = _git_repo(d, "sub/a.py", b"k = 1\n")
+            for path in ("../sub/a.py", "sub/../../x", "", ".", "./"):
+                with self.subTest(path=path):
+                    with self.assertRaises(OSError):
+                        mod.hash_files(d, [path], commit)
+
+    def test_textconv_is_not_applied(self):
+        with tempfile.TemporaryDirectory() as d:
+            raw = b"raw bytes\n"
+            commit = _git_repo(d, "a.txt", raw)
+            _write(d, ".gitattributes", b"*.txt diff=up\n")
+            subprocess.run(["git", "-C", d, "config", "diff.up.textconv", "echo converted #"], check=True)
+            self.assertEqual(mod.hash_files(d, ["a.txt"], commit)[0][1], mod.normalised_sha256(raw))
+
     def test_cli_commit_flag(self):
         with tempfile.TemporaryDirectory() as d:
             commit = _git_repo(d, "old.py", b"k = 1\n", deleted=True)

@@ -226,7 +226,7 @@ def _history_leads(target: str):
         if reads >= MAX_READS:
             return leads, True
         reads += 1
-        blob = _git(target, "show", "%s:%s" % (commit, full))
+        blob = _git(target, "cat-file", "blob", "%s:%s" % (commit, full))
         if blob.returncode != 0 or len(blob.stdout) > _MAX_BLOB or b"\0" in blob.stdout:
             continue
         text = blob.stdout.decode("utf-8", "replace")

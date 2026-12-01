@@ -23,7 +23,7 @@ finding, `## <id>` and the lines within N (default 30) of source_ref, sink_ref a
 every line from line_start to line_end, as `### <path>:<first>-<last>` blocks
 (overlapping or touching windows merged, lines capped at 500 characters).
 
-A finding with a `commit` is read from that commit (git show), not the working tree.
+A finding with a `commit` is read from that commit (git cat-file blob), not the working tree.
 
 Standard library only.
 """

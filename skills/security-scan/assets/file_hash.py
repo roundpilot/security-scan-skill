@@ -8,7 +8,7 @@ Usage:
         Print one line per path: <path> TAB <sha256>. Exit 2 if a path is missing or outside the root.
 
     file_hash.py --commit <40-hex-commit> <repo-root> <path> [<path>...]
-        The same, hashing each path as it is in that commit (git show), for a file that may be gone at HEAD.
+        The same, hashing each path as it is in that commit (git cat-file blob), for a file that may be gone at HEAD.
         Exit 2 if the commit is not 40 lowercase hex or a path is not in it.
 
     file_hash.py --compare <prior-findings.json> <repo-root>
@@ -20,6 +20,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import posixpath
 import re
 import subprocess
 import sys
@@ -52,12 +53,13 @@ def git_blob(repo_root: str, commit: str, rel: str) -> bytes:
     if not isinstance(commit, str) or not _COMMIT.fullmatch(commit):
         raise FileNotFoundError("commit is not 40 lowercase hex: %r" % (commit,))
     rel = rel.replace(chr(92), "/")
-    if os.path.isabs(rel) or os.path.splitdrive(rel)[0]:
+    norm = posixpath.normpath(rel) if rel else "."
+    if os.path.isabs(rel) or os.path.splitdrive(rel)[0] or norm == "." or norm.split("/")[0] == "..":
         raise FileNotFoundError("no such file at commit: %s" % rel)
     try:
         proc = subprocess.run(
-            ["git", "-C", repo_root, "-c", "core.fsmonitor=false", "--no-optional-locks", "show",
-             "%s:./%s" % (commit, rel)], capture_output=True)
+            ["git", "-C", repo_root, "-c", "core.fsmonitor=false", "--no-optional-locks", "cat-file",
+             "blob", "%s:./%s" % (commit, rel)], capture_output=True)
     except ValueError as exc:  # a NUL in an argument
         raise FileNotFoundError("no such file at commit: %s" % rel) from exc
     if proc.returncode != 0:
