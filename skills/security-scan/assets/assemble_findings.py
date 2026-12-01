@@ -39,7 +39,7 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from apply_s10 import LEDGER as S10_LEDGER, SCHEMA, _errors, _load, _rehash, _work, blocks  # noqa: E402
+from apply_s10 import LEDGER as S10_LEDGER, SCHEMA, _errors, _load, _rehash, _work, blocks, write_json  # noqa: E402
 from finding_id import chain_id  # noqa: E402
 from prefilter import FAILED, _int  # noqa: E402
 
@@ -287,14 +287,8 @@ def main(argv):
         errs = _errors(doc, _load(SCHEMA))
         if not errs:
             os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
-            tmp = a.out + ".tmp"
-            with open(tmp, "w", encoding="utf-8") as fh:
-                json.dump(doc, fh, indent=2)
             # apply_s10's ledger describes the previous document, never this one
-            ledger = os.path.join(a.work_dir, S10_LEDGER)
-            if os.path.exists(ledger):
-                os.remove(ledger)
-            os.replace(tmp, a.out)
+            write_json(a.out, doc, stale=os.path.join(a.work_dir, S10_LEDGER))
     except Pending as exc:
         print("re-dispatch: %s" % " ".join(exc.ids))
         return 3

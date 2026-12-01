@@ -221,6 +221,22 @@ def _correct(f, fixes, was_restored, target, held, docs, n, item):
     return new, voided
 
 
+def write_json(path, doc, stale=None):
+    """Write doc to path through path.tmp, refusing a symlinked folder, file or tmp; stale is removed just before the swap."""
+    tmp = path + ".tmp"
+    for p in (os.path.dirname(os.path.abspath(path)), path, tmp):
+        # a scanned repo can commit a symlink at the output path to redirect this write
+        if os.path.islink(p):
+            raise OSError("refusing to write through the symlink %s" % p)
+    if os.path.lexists(tmp):
+        os.remove(tmp)
+    with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644), "w", encoding="utf-8") as fh:
+        json.dump(doc, fh, indent=2)
+    if stale and os.path.exists(stale):
+        os.remove(stale)
+    os.replace(tmp, path)
+
+
 def _errors(doc, schema):
     """The validator's (pointer, message) violations for doc."""
     errs = []
@@ -330,10 +346,7 @@ def apply(path, work_dir, memory_dir=None):
     run["apparently_fixed"] = sorted(known - {f["id"] for f in findings} - set(run.get("fixed") or [])
                                      - {f.get("moved_from") for f in findings})
 
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump(doc, fh, indent=2)
-    os.replace(tmp, path)
+    write_json(path, doc)
     with open(os.path.join(work_dir, LEDGER), "w", encoding="utf-8") as fh:
         json.dump({"applied": sorted(done), "fresh_s6": fresh, "superseded": superseded}, fh, indent=2)
 

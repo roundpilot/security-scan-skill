@@ -9,6 +9,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ASSETS = os.path.join(os.path.dirname(HERE), "skills", "security-scan", "assets")
@@ -390,6 +391,41 @@ class TestExit(Base):
         with contextlib.redirect_stderr(err):
             self.assertEqual(self.apply()[0], 2)
             self.assertEqual(mod.main([self.path + ".missing", self.work]), 2)
+
+
+class TestOutputPath(Base):
+    def test_symlinked_output_refused(self):
+        with open(self.path, encoding="utf-8") as fh:
+            before = fh.read()
+        self.reply("ID: %s\nVERIFIED\nID: %s\nVERIFIED\n" % (A_ID, B_ID))
+        for linked in (os.path.dirname(self.path), self.path, self.path + ".tmp"):
+            with self.subTest(linked=linked):
+                err = io.StringIO()
+                with mock.patch("os.path.islink", lambda p: os.path.abspath(p) == os.path.abspath(linked)), \
+                        contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(mod.main([self.path, self.work]), 2)
+                self.assertIn("symlink", err.getvalue())
+                with open(self.path, encoding="utf-8") as fh:
+                    self.assertEqual(fh.read(), before)
+                self.assertFalse(os.path.exists(self.path + ".tmp"))
+
+    def test_real_symlink_refused_and_stale_tmp_replaced(self):
+        with open(self.path + ".tmp", "w", encoding="utf-8") as fh:
+            fh.write("stale")
+        self.reply("ID: %s\nVERIFIED\nID: %s\nVERIFIED\n" % (A_ID, B_ID))
+        self.assertEqual(self.apply()[0], 0)
+        self.assertFalse(os.path.exists(self.path + ".tmp"))
+        victim = os.path.join(self.tmp.name, "victim.txt")
+        with open(victim, "w", encoding="utf-8") as fh:
+            fh.write("keep")
+        try:
+            os.symlink(victim, self.path + ".tmp")
+        except (OSError, NotImplementedError) as exc:
+            self.skipTest("this platform cannot create symlinks (%s)" % exc)
+        with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(mod.main([self.path, self.work]), 2)
+        with open(victim, encoding="utf-8") as fh:
+            self.assertEqual(fh.read(), "keep")
 
 
 if __name__ == "__main__":

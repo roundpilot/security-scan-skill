@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 """Test suite for assets/assemble_findings.py."""
+import contextlib
 import copy
+import io
 import json
 import os
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ASSETS = os.path.join(os.path.dirname(HERE), "skills", "security-scan", "assets")
@@ -232,6 +235,30 @@ class S6(Base):
         self.assertEqual(doc["chains"][0]["id"], chain_id([A, B]))
         self.assertEqual(sorted(r["reason_code"] for r in doc["rejected"]), ["DUPLICATE_OF", "LOW_CONFIDENCE"])
         self.assertFalse(os.path.exists(os.path.join(self.work, "s10-applied.json")))
+
+    def test_symlinked_output_refused(self):
+        self.s4("a1", [cand("CWE-89", "run", 2)])
+        prefilter.run(self.work, self.target)
+        self.reply(block(A))
+        args = [self.work]
+        for flag, data in (("run", self.run_), ("s7", []), ("s8", []), ("coverage", COVERAGE)):
+            self.write(flag + ".json", data)
+            args += ["--" + flag, os.path.join(self.work, flag + ".json")]
+        args += ["--out", self.out]
+        os.makedirs(os.path.dirname(self.out))
+        with open(self.out + ".tmp", "w", encoding="utf-8") as fh:
+            fh.write("stale")
+        for linked in (os.path.dirname(self.out), self.out, self.out + ".tmp"):
+            with self.subTest(linked=linked):
+                err = io.StringIO()
+                with mock.patch("os.path.islink", lambda p: os.path.abspath(p) == os.path.abspath(linked)), \
+                        contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(mod.main(args), 2)
+                self.assertIn("symlink", err.getvalue())
+                self.assertFalse(os.path.exists(self.out))
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(mod.main(args), 0)
+        self.assertEqual((os.path.exists(self.out), os.path.exists(self.out + ".tmp")), (True, False))
 
     def test_missing_severity_is_an_error(self):
         self.s5([dict(survivor("CWE-89", "run", 2), severity={"likelihood": "high"})])
