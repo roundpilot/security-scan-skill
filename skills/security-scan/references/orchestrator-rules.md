@@ -110,7 +110,7 @@ root and re-run once (`cross-run.md` §`s5`). `failed agents: <ids>` names the s
 result; once their re-dispatches are in, it lists only second failures. `group-<k>: <ids>` lines
 are the s6 bundles. `s5.json` holds `survivors` (the s6 candidates, bundled as `groups`),
 `rejected`, `restored` (prior records restored whole, carried ones included), `fixchecked`
-(fix-check records bound for s10), `fixed` (ids a fix-check found fixed), `overridden` (ids whose
+(fix-check records bound for s10), `fixed` (`{id, title, reason}` per id a fix-check found fixed), `overridden` (ids whose
 `fixed` verdict an s4 re-find takes to s6), `dropped` (s4 re-finds of a fix-checked id),
 `refound` (s4 re-finds of a carried id), `moved` (new id to old id), `failed_agents`,
 `failed_fixcheck` (fix-check agent ids), `fixcheck_failed` and `fixcheck_unanswered` (finding

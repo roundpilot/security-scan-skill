@@ -13,8 +13,8 @@ assembles nothing: the id is printed as `re-dispatch: <ids>`, the replies it was
 counting for it (<work_dir>/s6-superseded.json) and no output is written. A survivor named in
 --s6-failed that still has no verdict becomes a LOW_CONFIDENCE rejection at s6 with a truncation
 note instead. Records s5 restored whole go into findings[] as they are. Fix-check results: s5's
-`fixchecked` records enter findings[] (verified_by ["fix-check"]) for s10, its `fixed` ids go to
-run.fixed, and a survivor carrying fix_check that s6 confirms keeps it (overridden when s5 listed it
+`fixchecked` records enter findings[] (verified_by ["fix-check"]) for s10, its `fixed` entries
+({id, title, reason}) go to run.fixed, and a survivor carrying fix_check that s6 confirms keeps it (overridden when s5 listed it
 in `overridden`) while an s6 rejection puts its prior id (s5's `moved` maps a moved one back) in
 run.fixed. A restored record whose fix_check has no `run` was carried by this run's fix-check; s5's
 `fixcheck_failed` ids add a truncation note, and its `fixcheck_unanswered` ids stop the assembly
@@ -152,7 +152,7 @@ def assemble(work_dir, run, merges, chains, positive_controls, coverage, s6_fail
         fc = s.get("fix_check")
         # s6 rejecting a gap's path or an s4 re-find leaves the prior id fixed
         if fc and v is not None and (v["verdict"] == "FALSE_POSITIVE" or v["confidence"] < MIN_CONFIDENCE):
-            fixed.append(s5.get("moved", {}).get(s["id"], s["id"]))
+            fixed.append({"id": s5.get("moved", {}).get(s["id"], s["id"]), "title": s["title"], "reason": fc["reason"]})
         if v is None:
             rejected.append(_rejection(s, "LOW_CONFIDENCE", S6_FAILED, None))
             gave_up.append(s["id"])
@@ -264,7 +264,7 @@ def assemble(work_dir, run, merges, chains, positive_controls, coverage, s6_fail
     cov.setdefault("deep_dived_total", None)
     cov.setdefault("attack_surface_total", None)
     run = dict(run)
-    run["fixed"] = sorted(set(fixed))
+    run["fixed"] = sorted({f["id"]: f for f in fixed}.values(), key=lambda f: f["id"])
     run.setdefault("apparently_fixed", [])
     return {"schema_version": "1.2", "run": run, "findings": findings, "rejected": rejected, "chains": out_chains,
             "positive_controls": list(controls.values()), "coverage": cov}

@@ -321,9 +321,9 @@ def contested_ids(prior_docs, target_root):
     fixed_in = {}
     for j, d in enumerate(prior_docs):
         listed = d["run"].get("fixed") if isinstance(d.get("run"), dict) else None
-        for i in listed if isinstance(listed, list) else []:
-            if isinstance(i, str):
-                fixed_in[i] = j
+        for entry in listed if isinstance(listed, list) else []:
+            if isinstance(entry, dict) and isinstance(entry.get("id"), str):
+                fixed_in[entry["id"]] = j
     return {i for i in out if i not in fixed_in
             or any(i in conf[j] or i in rej[j] for j in range(fixed_in[i] + 1, len(prior_docs)))}
 
@@ -565,7 +565,8 @@ def merge_fix_checks(kept, checks, reserved=()):
             c["fix_check"] = {"verdict": "fixed", "overridden": False, "reason": closed.pop(c["id"])["reason"]}
             out["overridden"].append(c["id"])
         out["to_s6"].append(c)
-    out["fixed"] = sorted(closed)
+    out["fixed"] = [{"id": i, "title": (closed[i].get("prior") or {}).get("title", ""), "reason": closed[i]["reason"]}
+                    for i in sorted(closed)]
     return out
 
 

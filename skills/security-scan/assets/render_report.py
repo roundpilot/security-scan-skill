@@ -234,6 +234,10 @@ def _md_finding(finding):
         "- **CVSS:** " + _code(finding["cvss_vector"]),
         "- **Confidence:** %s — %s" % (finding["confidence"]["score"], _line(finding["confidence"]["reason"])),
     ]
+    if finding.get("commit"):
+        lines.append("- **Commit:** " + _code(finding["commit"][:7]))
+    if finding.get("moved_from"):
+        lines.append("- **Moved from:** " + _code(finding["moved_from"]))
     if finding["also_seen_at"]:
         lines.append("- **Also seen at:** " + ", ".join(_code(ref) for ref in finding["also_seen_at"]))
     if _fix_verdict(finding):
@@ -321,7 +325,8 @@ def _md_since(d):
     detail = "%s. %s" % (", ".join(_code(i) for i in fixed), _line(_fixed_note(d))) if fixed else NOTHING_FIXED
     lines.append("- **No longer detected:** " + detail)
     if run.get("fixed"):
-        lines.append("- **Fixed this run:** " + ", ".join(_code(i) for i in run["fixed"]))
+        lines.append("- **Fixed this run:**")
+        lines += ["  - %s — %s — %s" % (_code(f["id"]), _line(f["title"]), _line(f["reason"])) for f in run["fixed"]]
     return "\n".join(lines)
 
 
@@ -407,6 +412,10 @@ def _vuln_card(finding):
         _detail("Data Flow", "<strong>Source:</strong> %s<br><strong>Sink:</strong> %s"
                 % (_e(finding["source_ref"]), _e(finding["sink_ref"]))),
     ]
+    if finding.get("commit"):
+        body.append(_detail("Commit", _pill(finding["commit"][:7])))
+    if finding.get("moved_from"):
+        body.append(_detail("Moved From", _pill(finding["moved_from"])))
     if finding["also_seen_at"]:
         body.append(_detail("Also Seen At", "".join(_pill(ref) for ref in finding["also_seen_at"])))
     confidence = finding["confidence"]
@@ -519,7 +528,9 @@ def _since_section(d):
         "  " + _detail("No Longer Detected", detail, last=not run.get("fixed")),
     ]
     if run.get("fixed"):
-        body.append("  " + _detail("Fixed This Run", "".join(_pill(i) for i in run["fixed"]), last=True))
+        rows = "".join("<p>%s %s &mdash; %s</p>" % (_pill(f["id"]), _e(f["title"]), _e(f["reason"]))
+                       for f in run["fixed"])
+        body.append("  " + _detail("Fixed This Run", rows, last=True))
     return _section("Since Last Run", "var(--accent)", "\n".join(body))
 
 

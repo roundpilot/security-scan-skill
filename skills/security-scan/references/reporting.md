@@ -77,8 +77,9 @@ backticks are fixed copy it emits verbatim:
    each with: id, CWE (`—` when null), file:line with its source and sink, CVSS vector,
    confidence, impact (2–3 plain-language sentences), exploit scenario, preconditions, a concrete
    recommendation naming the specific location and change needed, and the code snippet. A carried
-   or regressed finding says so in its heading and gives its `first_seen_run` on the id line. With
-   no findings the section reads `No findings this run.`
+   or regressed finding says so in its heading and gives its `first_seen_run` on the id line; a
+   history-only finding adds its `commit` (7 characters), a moved one its `moved_from`. With no
+   findings the section reads `No findings this run.`
 3. **Exploit chains** — one block per chain: severity and CVSS vector, ordered steps, the PoC page
    (`poc_path`, or `none generated`), and the narrative. With none:
    `No exploit chains were identified this run.`
@@ -96,7 +97,8 @@ backticks are fixed copy it emits verbatim:
    their `first_seen_run`, then `No longer detected`: each id in `run.apparently_fixed`, followed by
    `Absence is not proof of a fix; a suffixed id (-2, -3, ...) may have been renumbered rather than fixed; read it against coverage: <completed>/<planned> planned chunks completed; lenses skipped: <lens names, comma-separated, or none>.`
    An id that drops out is never reported as "fixed" — absence is equally consistent with "nobody
-   looked this run." With an empty list: `No prior-run findings are absent this run.`
+   looked this run." With an empty list: `No prior-run findings are absent this run.` Then, only
+   when `run.fixed` is not empty, `Fixed this run`: one line per entry with its id, title and reason.
 8. **Closing note** — fixed text, never summarised:
    `These are LLM-generated triage candidates requiring human review, not confirmed vulnerabilities. The call-graph and reachability reasoning behind them is a best-effort textual read, not a compiled one, and can miss dynamic dispatch, reflection, and framework routing.`
 
@@ -192,7 +194,9 @@ CVSS/pipeline/APP_DESCRIPTION slots happened in the first place:
     facts such as an "also seen at" clause that is not literally present in that field — the
     dedicated "Also Seen At" block below is where that fact belongs); `source_ref`/`sink_ref`
     render verbatim with no invented parenthetical annotation; an "Also Seen At" block lists
-    `also_seen_at` as `vuln-location` pills and is omitted entirely when the array is empty; a
+    `also_seen_at` as `vuln-location` pills and is omitted entirely when the array is empty;
+    "Commit" (the first 7 characters of `commit`) and "Moved From" (`moved_from`) blocks appear only
+    when the finding has that field; a
     "Confidence" block shows `confidence.score` alongside `confidence.reason` verbatim; a "Threat
     Model" block lists `threat_ids` as `badge-threat` pills and is omitted entirely when the array
     is empty.
@@ -226,7 +230,8 @@ CVSS/pipeline/APP_DESCRIPTION slots happened in the first place:
     coverage cross-reference: "Absence is not proof of a fix; a suffixed id (-2, -3, ...) may have
     been renumbered rather than fixed; read it against coverage: <completed>/<planned> planned
     chunks completed; lenses skipped: <lens names, comma-separated, or none>." With an empty list it
-    reads "No prior-run findings are absent this run." The
+    reads "No prior-run findings are absent this run." A "Fixed This Run" block follows only when
+    `run.fixed` is not empty: one paragraph per entry, its id as a pill, then title and reason. The
     renderer never diffs ids: the end of `s10` fills `run.apparently_fixed` from run history (`cross-run.md`),
     so the block restates a field `findings.json` already holds.
 

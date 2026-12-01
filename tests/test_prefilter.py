@@ -93,6 +93,10 @@ def check(fid, verdict, rec=None, reason="evidence at src/a.py:10"):
     return {"id": fid, "verdict": verdict, "reason": reason, "record": rec}
 
 
+def fixed_ids(entries):
+    return [e["id"] for e in entries]
+
+
 def confirmed(sym, file="src/a.py", **kw):
     """A prior confirmed record for selection and bundles."""
     r = {"id": finding_id(file, "CWE-89", sym), "file": file, "cwe": "CWE-89", "sink_symbol": sym,
@@ -499,7 +503,7 @@ class Contested(unittest.TestCase):
     def test_fixed_id_not_contested_until_reported_again(self):
         docs = self.history("tp", "fp")
         self.assertEqual(self.contested(docs), {PRIOR_ID})
-        docs[1]["run"]["fixed"] = [PRIOR_ID]
+        docs[1]["run"]["fixed"] = [{"id": PRIOR_ID, "title": "prior", "reason": "guarded"}]
         self.assertEqual(self.contested(docs), set())
         docs.append(doc())
         self.assertEqual(self.contested(docs), set())
@@ -586,7 +590,7 @@ class FixCheckMerge(unittest.TestCase):
     def test_still_present_drops_s4_duplicate(self):
         rec = dict(cand(line_start=14, line_end=16, sink_ref="src/a.py:14"), id=PRIOR_ID, first_seen_run=1)
         out = mod.merge_fix_checks([self.s4()], [check(PRIOR_ID, "still-present", rec)])
-        self.assertEqual((out["to_s6"], out["dropped"], out["fixed"], out["overridden"]), ([], [PRIOR_ID], [], []))
+        self.assertEqual((out["to_s6"], out["dropped"], fixed_ids(out["fixed"]), out["overridden"]), ([], [PRIOR_ID], [], []))
         (r,) = out["to_s10"]
         self.assertEqual((r["id"], r["sink_ref"], r["status"], r["first_seen_run"]),
                          (PRIOR_ID, "src/a.py:14", "carried", 1))
@@ -596,7 +600,7 @@ class FixCheckMerge(unittest.TestCase):
     def test_gap_goes_to_s6_then_s10(self):
         rec = dict(cand(source_ref="src/a.py:40"), id=PRIOR_ID)
         out = mod.merge_fix_checks([self.s4()], [check(PRIOR_ID, "gap", rec)])
-        self.assertEqual((out["to_s10"], out["dropped"], out["fixed"]), ([], [PRIOR_ID], []))
+        self.assertEqual((out["to_s10"], out["dropped"], fixed_ids(out["fixed"])), ([], [PRIOR_ID], []))
         (r,) = out["to_s6"]
         self.assertEqual((r["id"], r["source_ref"], r["fix_check"]["verdict"]), (PRIOR_ID, "src/a.py:40", "gap"))
 
@@ -606,11 +610,12 @@ class FixCheckMerge(unittest.TestCase):
         (r,) = out["to_s10"]
         self.assertEqual((r["id"], r["line_start"], r["fix_check"]["verdict"], r["fix_check"]["reason"]),
                          (PRIOR_ID, 20, "inconclusive", "depends on DEBUG"))
-        self.assertEqual((out["to_s6"], out["fixed"], out["dropped"]), ([], [], []))
+        self.assertEqual((out["to_s6"], fixed_ids(out["fixed"]), out["dropped"]), ([], [], []))
 
     def test_fixed_without_refind_is_fixed(self):
-        out = mod.merge_fix_checks([], [check(PRIOR_ID, "fixed")])
-        self.assertEqual((out["fixed"], out["to_s6"], out["to_s10"], out["overridden"]), ([PRIOR_ID], [], [], []))
+        out = mod.merge_fix_checks([], [dict(check(PRIOR_ID, "fixed"), prior={"title": "SQLi"})])
+        self.assertEqual((out["fixed"], out["to_s6"], out["to_s10"], out["overridden"]),
+                         ([{"id": PRIOR_ID, "title": "SQLi", "reason": "evidence at src/a.py:10"}], [], [], []))
 
     def test_moved_sink_takes_new_id(self):
         rec = dict(cand(file="src/b.py", source_ref="src/b.py:5", sink_ref="src/b.py:10"), id=PRIOR_ID)
@@ -679,27 +684,27 @@ class FixCheckRun(unittest.TestCase):
     def test_fixed_but_s4_refinds_goes_to_s6(self):
         edit_target(self.target)
         out = self.s5([cand()], [check(PRIOR_ID, "fixed", reason="guarded at src/a.py:3")])
-        self.assertEqual((out["groups"], out["overridden"], out["fixed"]), ([[PRIOR_ID]], [PRIOR_ID], []))
+        self.assertEqual((out["groups"], out["overridden"], fixed_ids(out["fixed"])), ([[PRIOR_ID]], [PRIOR_ID], []))
         self.assertEqual(out["survivors"][0]["fix_check"]["verdict"], "fixed")
         doc_ = self.assemble("TRUE_POSITIVE")
         (f,) = doc_["findings"]
         self.assertEqual(f["fix_check"], {"verdict": "fixed", "run": 2, "overridden": True,
                                           "reason": "guarded at src/a.py:3"})
         self.assertEqual(f["verification"]["verified_by"], ["fix-check", "s6"])
-        self.assertEqual(doc_["run"]["fixed"], [])
+        self.assertEqual(fixed_ids(doc_["run"]["fixed"]), [])
         doc_ = self.assemble("FALSE_POSITIVE")
-        self.assertEqual((doc_["findings"], doc_["run"]["fixed"]), ([], [PRIOR_ID]))
+        self.assertEqual((doc_["findings"], fixed_ids(doc_["run"]["fixed"])), ([], [PRIOR_ID]))
 
     def test_fixed_refind_after_a_line_shift_is_overridden(self):
         edit_target(self.target)
         shifted = cand(line_start=12, line_end=14, sink_ref="src/a.py:12", source_ref="src/a.py:7")
         out = self.s5([shifted], [check(PRIOR_ID, "fixed")])
-        self.assertEqual((out["groups"], out["overridden"], out["fixed"]), ([[PRIOR_ID]], [PRIOR_ID], []))
+        self.assertEqual((out["groups"], out["overridden"], fixed_ids(out["fixed"])), ([[PRIOR_ID]], [PRIOR_ID], []))
         (s,) = out["survivors"]
         self.assertEqual((s["sink_ref"], s["fix_check"]["verdict"]), ("src/a.py:12", "fixed"))
         sibling = dict(self.prior, id=PRIOR_ID + "-2", sink_ref="src/a.py:30", line_start=30, line_end=30)
         out = self.s5([shifted], [check(PRIOR_ID, "fixed")], others=[sibling])
-        self.assertEqual((out["overridden"], out["fixed"]), ([], [PRIOR_ID]))
+        self.assertEqual((out["overridden"], fixed_ids(out["fixed"])), ([], [PRIOR_ID]))
         self.assertNotIn(PRIOR_ID, [s["id"] for s in out["survivors"]])
 
     def test_restored_refind_still_goes_to_s6(self):
@@ -717,12 +722,12 @@ class FixCheckRun(unittest.TestCase):
         self.assertEqual((s["sink_ref"], s["moved_from"], s["fix_check"]["verdict"]), ("src/a.py:30", PRIOR_ID, "gap"))
         with self.assertRaises(assemble_findings.Pending):  # s6 pending: nothing is fixed yet
             self.assemble("TRUE_POSITIVE", "0" * 16)
-        self.assertEqual(self.assemble("TRUE_POSITIVE", "0" * 16, s6_failed=[new])["run"]["fixed"], [])
+        self.assertEqual(fixed_ids(self.assemble("TRUE_POSITIVE", "0" * 16, s6_failed=[new])["run"]["fixed"]), [])
         os.remove(os.path.join(self.work, "s6-superseded.json"))
         doc_ = self.assemble("TRUE_POSITIVE", new)
         (f,) = doc_["findings"]
-        self.assertEqual((f["id"], f["moved_from"], doc_["run"]["fixed"]), (new, PRIOR_ID, []))
-        self.assertEqual(self.assemble("FALSE_POSITIVE", new)["run"]["fixed"], [PRIOR_ID])
+        self.assertEqual((f["id"], f["moved_from"], fixed_ids(doc_["run"]["fixed"])), (new, PRIOR_ID, []))
+        self.assertEqual(fixed_ids(self.assemble("FALSE_POSITIVE", new)["run"]["fixed"]), [PRIOR_ID])
 
     def test_s4_pairs_by_base_and_sink_ref(self):
         edit_target(self.target)
@@ -781,11 +786,11 @@ class FixCheckRun(unittest.TestCase):
     def test_gap_same_sink_rejected_by_s6_is_fixed(self):
         edit_target(self.target)
         out = self.s5([cand()], [check(PRIOR_ID, "gap", dict(self.prior, source_ref="src/a.py:40"))])
-        self.assertEqual((out["groups"], out["dropped"], out["fixed"]), ([[PRIOR_ID]], [PRIOR_ID], []))
+        self.assertEqual((out["groups"], out["dropped"], fixed_ids(out["fixed"])), ([[PRIOR_ID]], [PRIOR_ID], []))
         self.assertEqual(out["overridden"], [])  # the agent said gap: never recorded as fixed
         self.assertEqual(out["survivors"][0]["source_ref"], "src/a.py:40")
         self.assertEqual(out["survivors"][0]["fix_check"]["verdict"], "gap")
-        self.assertEqual(self.assemble("FALSE_POSITIVE")["run"]["fixed"], [PRIOR_ID])
+        self.assertEqual(fixed_ids(self.assemble("FALSE_POSITIVE")["run"]["fixed"]), [PRIOR_ID])
         (f,) = self.assemble("TRUE_POSITIVE")["findings"]
         self.assertEqual((f["fix_check"]["verdict"], f["fix_check"]["overridden"]), ("gap", False))
 
@@ -829,9 +834,9 @@ class FixCheckRun(unittest.TestCase):
         for status, checks, prior, reach in cases:
             with self.subTest(status=status, checks=checks, reach=reach):
                 out = self.s5([], checks, status, prior, reach)
-                self.assertEqual((out["failed_fixcheck"], out["fixed"], out["fixchecked"]), (["f1"], [], []))
+                self.assertEqual((out["failed_fixcheck"], fixed_ids(out["fixed"]), out["fixchecked"]), (["f1"], [], []))
         out = self.s5([], [check(PRIOR_ID, "fixed")], prior=secret, reach={PRIOR_ID: False})
-        self.assertEqual((out["failed_fixcheck"], out["fixed"]), ([], [PRIOR_ID]))
+        self.assertEqual((out["failed_fixcheck"], fixed_ids(out["fixed"])), ([], [PRIOR_ID]))
         out = self.s5([], [check(PRIOR_ID, "inconclusive", {})], prior=secret, reach={PRIOR_ID: True})
         self.assertEqual(([r["id"] for r in out["fixchecked"]], out["failed_fixcheck"]), ([PRIOR_ID], []))
 
@@ -886,7 +891,7 @@ class Incremental(unittest.TestCase):
         edit_target(self.target)
         out, skip = self.s5([doc([self.a, self.b])], {"changed": ["src/a.py"]}, bundle=[self.a],
                             checks=[check(PRIOR_ID, "fixed")])
-        self.assertEqual(([r["id"] for r in out["restored"]], skip, out["fixed"]), ([B_ID], [B_ID], [PRIOR_ID]))
+        self.assertEqual(([r["id"] for r in out["restored"]], skip, fixed_ids(out["fixed"])), ([B_ID], [B_ID], [PRIOR_ID]))
 
     def test_stale_changes_still_carry_and_s10_checks(self):
         edit_target(self.target)  # --compare lists PRIOR_ID, but changes.json says nothing changed
@@ -947,7 +952,7 @@ class Incremental(unittest.TestCase):
                             checks=[check(PRIOR_ID, "still-present", self.a)], failed=[B_ID])
         (r,) = out["restored"]
         self.assertEqual((r["id"], r["description"], r["status"]), (B_ID, "prior text", "carried"))
-        self.assertEqual((skip, out["fixed"], out["fixcheck_failed"], out["fixcheck_unanswered"]), ([], [], [B_ID], []))
+        self.assertEqual((skip, fixed_ids(out["fixed"]), out["fixcheck_failed"], out["fixcheck_unanswered"]), ([], [], [B_ID], []))
         with self.assertRaisesRegex(ValueError, "0{16}"):
             self.s5([doc([self.a, self.b])], {"boundary_changed": True}, bundle=[self.a, self.b], failed=["0" * 16])
 
@@ -982,7 +987,7 @@ class Incremental(unittest.TestCase):
                                        % (PRIOR_ID, "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N")}, fh)
                 d = assemble_findings.assemble(self.work, {"target_path": self.target, "n": 3}, [], [], [],
                                                {"truncation_notes": []})
-                self.assertEqual(([f["id"] for f in d["findings"]], d["run"]["fixed"]), ([B_ID], []))
+                self.assertEqual(([f["id"] for f in d["findings"]], fixed_ids(d["run"]["fixed"])), ([B_ID], []))
                 os.remove(os.path.join(self.work, "agents", "s6a.json"))
 
     def test_cli_incremental(self):

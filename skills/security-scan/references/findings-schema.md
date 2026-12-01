@@ -47,7 +47,7 @@ One `run` object per scan invocation.
 | `tech_stack` | string[] | from s1 |
 | `mode` | enum | `additive`, `fresh` or `incremental` |
 | `prior_runs` | object[] | one entry per earlier run |
-| `fixed` | string[] | required in 1.2: ids a fix-check confirmed fixed; `[]` when no fix-check ran |
+| `fixed` | object[] | required in 1.2: findings a fix-check confirmed fixed, each `{id, title, reason}` (the prior finding's `id` and `title`, the fix-check's `reason`); `[]` when no fix-check ran |
 | `apparently_fixed` | string[] | every known-confirmed id (see `cross-run.md`) absent from this run's `findings[]`; filled after s10, immediately before the final validation, so s10 rejections and id recomputes are reflected; s11 renders it as "No longer detected"; `[]` when there are none |
 
 Each entry in `prior_runs` is its own object with three required fields: `n` (that prior run's number), `date` (that run's date), and `findings_count` (how many confirmed findings it had). These reuse two of the same field names as the outer `run` object but describe a different, earlier run each time.
@@ -86,7 +86,7 @@ One entry per confirmed true positive. Every field below is required, except tho
 | `verification` | object | `{verdict, verified_by, corrections}` — detailed below |
 | `first_seen_run` | int | run N where this id first appeared confirmed |
 | `status` | enum | `new`, `carried`, `regressed` — semantics below |
-| `commit` | string | optional: 40 lowercase hex; the finding is pinned to this git commit, for a secret found only in history. `cited_file_hashes` hash `git show <commit>:<file>`, and `check_snippets_match_source.py` reads the lines from that blob, so the file may be gone at HEAD. Produce the hash with `file_hash.py --commit <commit> <target> <path>` |
+| `commit` | string | optional: 40 lowercase hex; the finding is pinned to this git commit, for a secret found only in history. `cited_file_hashes` hash `git cat-file blob <commit>:<file>`, and `check_snippets_match_source.py` reads the lines from that blob, so the file may be gone at HEAD. Produce the hash with `file_hash.py --commit <commit> <target> <path>` |
 | `secret_hash8` | string | 8 lowercase hex; required whenever `commit` is present: the first 8 hex of the secret's hash, so the value itself is never written |
 | `fix_check` | object | optional: the latest fix-check result, `{verdict, run, overridden, reason}` — detailed below |
 | `moved_from` | string | optional: the id the finding had before its file or symbol moved |

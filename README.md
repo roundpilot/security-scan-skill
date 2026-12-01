@@ -61,7 +61,7 @@ Whatever survives both passes gets written to exactly one document, `findings.js
 
 **Claude Code only.** Other coding agents, such as Codex, Cursor and Antigravity, aren't supported or tested: the scan's independent checks rely on Claude Code's subagents.
 
-security-scan is a Claude Code plugin: the skill, three scan agents that can only read files (Read, Grep and Glob; no shell, no writes), and a hook that saves their results for the pipeline's scripts. Install the whole plugin; copying the skill folder on its own no longer works.
+security-scan is a Claude Code plugin: the skill, four scan agents that can only read files (Read, Grep and Glob; no shell, no writes), and a hook that saves their results for the pipeline's scripts. Install the whole plugin; copying the skill folder on its own no longer works.
 
 ### From GitHub
 

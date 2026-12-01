@@ -340,7 +340,7 @@ class TestSkipAndHistory(Base):
         self.write_doc([dict(self.a, moved_from=old), self.b])
         with open(self.path, encoding="utf-8") as fh:
             doc = json.load(fh)
-        doc["run"]["fixed"] = [fixed]
+        doc["run"]["fixed"] = [{"id": fixed, "title": "t", "reason": "guarded"}]
         with open(self.path, "w", encoding="utf-8") as fh:
             json.dump(doc, fh)
         self.reply("ID: %s\nVERIFIED\nID: %s\nVERIFIED\n" % (A_ID, B_ID))

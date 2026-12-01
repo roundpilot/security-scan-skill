@@ -16,7 +16,9 @@
     "mode": "additive",
     "prior_runs": [],
     "apparently_fixed": [],
-    "fixed": []
+    "fixed": [
+      {"id": "0123456789abcdef", "title": "SQL injection in report search", "reason": "query parameterised at app/reports.py:31"}
+    ]
   },
   "findings": [
     {

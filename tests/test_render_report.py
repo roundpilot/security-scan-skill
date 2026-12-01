@@ -547,7 +547,8 @@ class TestRenderReport(unittest.TestCase):
 
     def test_rescan_fields_render(self):
         doc = _load(os.path.join(HERE, "fixtures", "valid-1.2.json"))
-        doc["run"]["fixed"] = ["6a05a67fa6d67cab"]
+        doc["run"]["fixed"] = [{"id": "6a05a67fa6d67cab", "title": "SQLi <b>", "reason": "bound at a.py:3 &"}]
+        doc["findings"][0]["moved_from"] = "aaaabbbbccccdddd"
         doc["coverage"]["deep_dived_total"] = 7
         md, page = _render(doc)
         check = doc["findings"][0]["fix_check"]
@@ -559,8 +560,14 @@ class TestRenderReport(unittest.TestCase):
                 want = label + (" (overridden)" if overridden else "")
                 self.assertIn("- **Fix check:** %s — R \\<b>&" % want, md)
                 self.assertIn("<strong>%s</strong> &mdash; R &lt;b&gt;&amp;" % html.escape(want), page)
-        self.assertIn("- **Fixed this run:** `6a05a67fa6d67cab`", md.split("## 7. Since last run")[1])
+        since = md.split("## 7. Since last run")[1]
+        self.assertIn("- **Fixed this run:**\n  - `6a05a67fa6d67cab` — SQLi \\<b> — bound at a.py:3 &", since)
         self.assertIn("Fixed This Run", page)
+        self.assertIn("6a05a67fa6d67cab</span> SQLi &lt;b&gt; &mdash; bound at a.py:3 &amp;", page)
+        self.assertIn("- **Moved from:** `aaaabbbbccccdddd`", md)
+        self.assertIn("- **Commit:** `0123456`", md)
+        self.assertIn('Moved From</div><div class="vuln-detail-content"><span class="vuln-location">aaaabbbbccccdddd', page)
+        self.assertIn('Commit</div><div class="vuln-detail-content"><span class="vuln-location">0123456<', page)
         self.assertIn("- **Deep-dived:** 7 of 12 files", md)
         self.assertIn(">7/12<", page)
         doc["coverage"]["deep_dived_total"] = None

@@ -345,7 +345,7 @@ def apply(path, work_dir, memory_dir=None):
         r["duplicate_of"] = renames.get(r["duplicate_of"], r["duplicate_of"])
     known = set().union(*(_confirmed(d) for d in docs))
     # an id a fix-check confirmed fixed, or one a finding moved from, is not merely absent
-    run["apparently_fixed"] = sorted(known - {f["id"] for f in findings} - set(run.get("fixed") or [])
+    run["apparently_fixed"] = sorted(known - {f["id"] for f in findings} - {x["id"] for x in run.get("fixed") or []}
                                      - {f.get("moved_from") for f in findings})
 
     write_json(path, doc)

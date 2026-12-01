@@ -447,7 +447,7 @@ class FixCheck(Base):
                          fix_check={"verdict": "still-present", "overridden": False, "reason": "reached at app.py:2"})
         unsure = restored(self.target, "CWE-78", "other", 6,
                           fix_check={"verdict": "inconclusive", "overridden": False, "reason": "depends on env"})
-        self.s5([survivor("CWE-89", "entry", 2, file="lib.py")], fixchecked=[still, unsure], fixed=[C],
+        self.s5([survivor("CWE-89", "entry", 2, file="lib.py")], fixchecked=[still, unsure], fixed=[{"id": C, "title": "Path traversal", "reason": "joined under ROOT at app.py:10"}],
                 overridden=[], dropped=[A], failed_fixcheck=[])
         self.reply(block(L))
         doc = self.assemble()
@@ -460,7 +460,8 @@ class FixCheck(Base):
         self.assertEqual(f[A]["cited_file_hashes"], hashes(self.target, "app.py"))
         self.assertEqual(f[L]["verification"]["verified_by"], ["s6"])
         self.assertNotIn("fix_check", f[L])
-        self.assertEqual(doc["run"]["fixed"], [C])
+        self.assertEqual(doc["run"]["fixed"], [{"id": C, "title": "Path traversal",
+                                                "reason": "joined under ROOT at app.py:10"}])
         self.assertEqual(doc["coverage"]["stage_counts"]["verified"], 3)
         self.assertEqual(skip_set({A, B}, [], doc["findings"]), set())  # s10 checks them
         self.assertEqual(errors(doc), [])
@@ -477,7 +478,9 @@ class FixCheck(Base):
         self.assertEqual([f[i]["verification"]["verified_by"] for i in (A, B)], [["fix-check", "s6"]] * 2)
         self.reply(block(A, "FALSE_POSITIVE") + block(B, conf=5))
         doc = self.assemble()
-        self.assertEqual((doc["findings"], doc["run"]["fixed"]), ([], sorted([A, B])))
+        self.assertEqual((doc["findings"], doc["run"]["fixed"]),
+                         ([], sorted([{"id": A, "title": "t", "reason": "via /v2"},
+                                      {"id": B, "title": "t", "reason": "guarded"}], key=lambda x: x["id"])))
         self.assertEqual(errors(doc), [])
         self.reply("")  # s6 never decided: nothing is claimed fixed
         self.assertEqual(self.assemble(s6_failed=[A, B])["run"]["fixed"], [])
@@ -497,7 +500,7 @@ class FixCheck(Base):
         self.assertEqual((f[A]["fix_check"]["run"], f[old["id"]]["fix_check"]["run"], f[B]["moved_from"]), (2, 1, C))
         self.assertEqual((doc["run"]["fixed"], errors(doc)), ([], []))
         self.reply(block(B, "FALSE_POSITIVE"))
-        self.assertEqual(self.assemble()["run"]["fixed"], [C])
+        self.assertEqual(self.assemble()["run"]["fixed"], [{"id": C, "title": "t", "reason": "via helper"}])
 
     def test_failed_fixcheck_noted(self):
         self.s5([survivor("CWE-89", "run", 2)], fixchecked=[], fixed=[], overridden=[], dropped=[],

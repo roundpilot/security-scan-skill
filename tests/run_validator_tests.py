@@ -492,6 +492,18 @@ class TestSchema12(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertIn("fixed", out)
 
+    def test_fixed_items_carry_id_title_reason(self):
+        self.assertEqual(validate_doc(load_valid12())[0], 0)
+        good = {"id": "0123456789abcdef", "title": "t", "reason": "r"}
+        for bad in ("0123456789abcdef", dict(good, id="nope"), {"id": good["id"], "title": "t"},
+                    dict(good, extra=1), dict(good, reason=3)):
+            with self.subTest(bad=bad):
+                doc = load_valid12()
+                doc["run"]["fixed"] = [bad]
+                code, out = validate_doc(doc)
+                self.assertEqual(code, 1, out)
+                self.assertIn("/run/fixed/0", out)
+
     def test_missing_coverage_totals_rejected_in_12(self):
         for key in ("deep_dived_total", "attack_surface_total"):
             with self.subTest(key=key):

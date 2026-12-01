@@ -34,7 +34,19 @@
           }
         },
         "apparently_fixed": {"type": "array", "items": {"type": "string", "pattern": "^[0-9a-f]{16}(-[0-9]+)?$"}},
-        "fixed": {"type": "array", "items": {"type": "string", "pattern": "^[0-9a-f]{16}(-[0-9]+)?$"}}
+        "fixed": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "title", "reason"],
+            "properties": {
+              "id": {"type": "string", "pattern": "^[0-9a-f]{16}(-[0-9]+)?$"},
+              "title": {"type": "string"},
+              "reason": {"type": "string"}
+            }
+          }
+        }
       }
     },
     "findings": {
