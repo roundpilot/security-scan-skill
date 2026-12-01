@@ -11,6 +11,10 @@ from finding_id import finding_id  # noqa: E402
 FAILED = ("unparsed", "input-not-read")
 GROUP_MAX = 5
 DUP_LINES = 10
+KEEP = {"id", "file", "line_start", "line_end", "vuln_class", "cwe", "title", "impact",
+        "description", "exploit_scenario", "preconditions", "recommendation", "code_snippet",
+        "source_ref", "sink_ref", "sink_symbol", "intended_behavior", "root_cause", "lens",
+        "threat_ids", "confidence", "commit", "secret_hash8"}
 
 
 def _load(path):
@@ -53,7 +57,23 @@ def _rej(c, code, reason):
 
 def _score(c):
     s = (c.get("confidence") or {}).get("score")
-    return s if isinstance(s, (int, float)) and not isinstance(s, bool) else -1.0
+    ok = isinstance(s, (int, float)) and not isinstance(s, bool) and s == s
+    return s if ok else -1.0
+
+
+def _int(v):
+    return isinstance(v, int) and not isinstance(v, bool)
+
+
+def _malformed(c):
+    for f in ("file", "sink_symbol", "title"):
+        v = c.get(f)
+        if not isinstance(v, str) or (f != "title" and not v):
+            return f
+    for f in ("line_start", "line_end"):
+        if not _int(c.get(f)):
+            return f
+    return None
 
 
 def _line(ref):
@@ -67,12 +87,16 @@ def apply_filters(cands, scan_files):
     """TEST_PATH, HALLUCINATED_REF, LOW_CONFIDENCE; scan_files maps path -> {class, lines}."""
     kept, rejected = [], []
     for c in cands:
+        bad = _malformed(c)
+        if bad:
+            rejected.append(_rej(c, "HALLUCINATED_REF", "malformed record: " + bad))
+            continue
         info = scan_files.get(c.get("file"))
         if info is not None and info.get("class") == "test" \
                 and c.get("vuln_class") != "hardcoded-credential":
             rejected.append(_rej(c, "TEST_PATH", "file is classified as test"))
         elif (info is None and not c.get("commit")) or (
-                info is not None and isinstance(c.get("line_end"), int)
+                info is not None and not c.get("commit")
                 and c["line_end"] > info.get("lines", 0)):
             rejected.append(_rej(c, "HALLUCINATED_REF", "cited file or line is not in the scan"))
         elif _score(c) < 0.5 or not (c.get("source_ref") or c.get("sink_ref")):
@@ -99,7 +123,11 @@ def attach_secret_hash(kept, leads):
 
 
 def _base_id(c):
-    return finding_id(c.get("file", ""), c.get("cwe"), c.get("sink_symbol", ""))
+    def txt(v):
+        return v if isinstance(v, str) else ""
+    cwe = c.get("cwe")
+    return finding_id(txt(c.get("file")), cwe if isinstance(cwe, str) else None,
+                      txt(c.get("sink_symbol")))
 
 
 def assign_ids(kept):
@@ -133,15 +161,15 @@ def drop_duplicates(kept):
     def same(a, b):
         return (a.get("file"), a.get("vuln_class"), a.get("sink_ref")) == \
             (b.get("file"), b.get("vuln_class"), b.get("sink_ref")) \
-            and abs(a.get("line_start", 0) - b.get("line_start", 0)) <= DUP_LINES
+            and a.get("sink_ref") and abs(a["line_start"] - b["line_start"]) <= DUP_LINES
     return _dup_pass(kept, same)
 
 
 def collapse_same_sink(kept):
     """Identical (file, sink_ref, cwe) merge even across vuln_class."""
     def key(c):
-        return (c.get("file"), c.get("sink_ref"), c.get("cwe"))
-    return _dup_pass(kept, lambda a, b: key(a) == key(b))
+        return (c.get("file"), c.get("sink_ref"), c.get("cwe"), c.get("commit"))
+    return _dup_pass(kept, lambda a, b: a.get("sink_ref") and key(a) == key(b))
 
 
 def finalize_rejected(rejected, survivors):
@@ -181,8 +209,8 @@ def run(work_dir):
     cands = [dict(c, seq=i) for i, c in enumerate(cands)]
     prep = _load(os.path.join(work_dir, "scan-prep.json"))
     files = {f["path"]: f for f in prep.get("files", [])}
-    kept, rejected = attach_secret_hash(cands, prep.get("history_leads", []))
-    kept, rej = apply_filters(kept, files)
+    kept, rejected = apply_filters(cands, files)
+    kept, rej = attach_secret_hash(kept, prep.get("history_leads", []))
     rejected += rej
     kept, rej = drop_duplicates(kept)
     rejected += rej
@@ -191,9 +219,14 @@ def run(work_dir):
     survivors = assign_ids(kept)
     rejected = finalize_rejected(sorted(rejected, key=lambda r: r["_c"]["seq"]), survivors)
     for s in survivors:
-        del s["seq"]
+        for k in set(s) - KEEP:
+            del s[k]
     groups = group_for_s6(survivors)
-    os.makedirs(os.path.join(work_dir, "s6"), exist_ok=True)
+    sdir = os.path.join(work_dir, "s6")
+    os.makedirs(sdir, exist_ok=True)
+    for old in os.listdir(sdir):
+        if old.startswith("group-") and old.endswith(".json"):
+            os.remove(os.path.join(sdir, old))
     for k, g in enumerate(groups, 1):
         with open(os.path.join(work_dir, "s6", "group-%d.json" % k), "w", encoding="utf-8") as fh:
             json.dump(g, fh, indent=2)

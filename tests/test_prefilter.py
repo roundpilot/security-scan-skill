@@ -97,6 +97,29 @@ class Filters(unittest.TestCase):
         self.assertEqual((len(kept), rej), (2, []))
 
 
+class Fixes(unittest.TestCase):
+    def test_no_sink_ref_not_collapsed(self):
+        a, b = cand(sink_ref="", title="a"), cand(sink_ref="", title="b")
+        kept, rej = mod.collapse_same_sink([a, b])
+        self.assertEqual((len(kept), rej), (2, []))
+
+    def test_malformed_records_rejected(self):
+        for field, val in (("file", None), ("line_start", None), ("sink_symbol", ""),
+                           ("title", 3), ("line_end", True)):
+            kept, rej = mod.apply_filters([cand(**{field: val})], FILES)
+            self.assertEqual(kept, [])
+            self.assertEqual(rej[0]["reason_code"], "HALLUCINATED_REF")
+            self.assertEqual(rej[0]["reason"], "malformed record: " + field)
+
+    def test_nan_score_low_confidence(self):
+        kept, rej = mod.apply_filters([cand(confidence={"score": float("nan")})], FILES)
+        self.assertEqual((kept, rej[0]["reason_code"]), ([], "LOW_CONFIDENCE"))
+
+    def test_commit_line_end_not_checked(self):
+        kept, rej = mod.apply_filters([cand(commit="a" * 40, line_end=500)], FILES)
+        self.assertEqual((len(kept), rej), (1, []))
+
+
 class Ids(unittest.TestCase):
     def test_collision_suffix_order(self):
         late = cand(sink_ref="src/a.py:40", line_start=40)
@@ -125,6 +148,21 @@ class Groups(unittest.TestCase):
 
 
 class Cli(unittest.TestCase):
+    def test_bundles_clean_and_cleared(self):
+        sibs = [cand(sink_ref="src/a.py:%d" % (20 + i * 20), line_start=20 + i * 20,
+                     line_end=20 + i * 20, sink_symbol="f%d" % i) for i in range(3)]
+        work, out, _ = self.run_cli([("a1", "ok", sibs), ("a2", "ok", [cand(file=None)])])
+        self.assertEqual(len(out["groups"]), 3)
+        sdir = os.path.join(work, "s6")
+        for name in os.listdir(sdir):
+            with open(os.path.join(sdir, name)) as fh:
+                self.assertTrue(all("agent" not in c and "seq" not in c for c in json.load(fh)))
+        self.assertTrue(all("agent" not in c for c in out["survivors"]))
+        write_agent(work, "a1", "ok", sibs[:1])
+        subprocess.run([sys.executable, "-I", CLI, work, "--target", work], check=True,
+                       capture_output=True)
+        self.assertEqual(os.listdir(sdir), ["group-1.json"])
+
     def run_cli(self, agents):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
