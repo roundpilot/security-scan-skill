@@ -454,7 +454,7 @@ class TestRedactedCredential(unittest.TestCase):
                  ('API_KEY=abc123  # live', 'API_KEY=[REDACTED]', True),  # before a trailing comment
                  ('token: abc123', 'token: [REDACTED]', True),  # YAML
                  ('KEY=', 'KEY=[REDACTED]', False),  # no value after `=`
-                 ('ENV SECRET_KEY abc123', 'ENV SECRET_KEY [REDACTED]', False),  # unquoted, not after `=` or `:`
+                 ('ENV SECRET_KEY abc123', 'ENV SECRET_KEY [REDACTED]', True),  # a token after whitespace
                  ('KEY=abc123;run(x)', 'KEY=[REDACTED];run(x)', False),  # an unquoted marker that is not last
                  ('URL = "postgres://u:pw@h/db"', 'URL = "[REDACTED]"', True),  # the whole literal
                  ('URL = "postgres://u:pw@h/db"', 'URL = "postgres://u:[REDACTED]@h/db"', False),  # part of it
@@ -470,9 +470,16 @@ class TestRedactedCredential(unittest.TestCase):
                  ('PAIR = ("k1", "k2")', 'PAIR = ("[REDACTED]", "k2", "[REDACTED]")', False),  # pieces out of order
                  ('cursor.execute("SELECT * FROM users WHERE id=" + uid + "")',
                   'cursor.execute("SELECT * FROM users WHERE id=[REDACTED]', False),  # `=` inside a literal
-                 ('safe = shlex.quote(cmd)', 'safe = [REDACTED]', False),  # code, not a single token
+                 ('safe = shlex.quote(cmd)', 'safe = [REDACTED]', True),  # one whitespace-free token
                  ('KEY = "a" + run(x) + "b"', 'KEY = [REDACTED]', False),
-                 ('if user.is_admin: os.system(cmd)', 'if user.is_admin: [REDACTED]', False),
+                 ('if user.is_admin: os.system(cmd)', 'if user.is_admin: [REDACTED]', True),
+                 ('if a: os.system(cmd) # x', 'if a: [REDACTED] # x', True),
+                 ('cmd = "DB_PASSWORD=abc node app.js"', 'cmd = "DB_PASSWORD=[REDACTED] node app.js"', True),
+                 ('cmd = "run abc node"', 'cmd = "run [REDACTED] node"', False),  # in a literal, only after = or :
+                 ('k = "x"+y', 'k = "x[REDACTED]', False),  # a closing quote is not a token's start
+                 ("v = b'abc'", "v = b'[REDACTED]'", True),  # prefixed literal
+                 ('v = @"a""b";', 'v = @"[REDACTED]";', True),  # C# verbatim literal
+                 ('e = "K = \\"abc\\" x"', 'e = "K = \\"[REDACTED]\\" x"', True),  # escaped JSON literal
                  ('password:  # set from vault', 'password: [REDACTED]', False),  # a comment, not a value
                  ('KEY=  # empty', 'KEY=[REDACTED]', False),
                  ('URL = "postgres://u:pw@h/db"', 'URL = "postgres://u:[REDACTED]', False),  # `:` inside a literal

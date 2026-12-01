@@ -10,9 +10,9 @@ adjacent in the source (e.g. a function's signature spliced onto its last
 statement, skipping the body in between) describes code that does not
 exist, and must fail here even though every individual line it quotes is
 real. A `[REDACTED]` in a snippet line stands for the whole contents of one
-quoted literal (a credential value; a line may hold several), or, as the last
-thing on the line after an `=` or `:` outside any quoted literal, for a single
-unquoted token (a trailing comment aside).
+quoted literal (a credential value; a line may hold several) or for one
+whitespace-free token, the two forms redact.py masks with; redact.literal_spans
+and redact.token_ok define both, for the masker and for this check.
 
 Usage: python check_snippets_match_source.py <findings.json> <target-repo-root> [--windows [N]]
        python check_snippets_match_source.py <findings.json> <target-repo-root> --write-bundles <dir>
@@ -44,14 +44,14 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from file_hash import git_blob  # noqa: E402
-from redact import UNQUOTED_TOKEN  # noqa: E402
+from redact import MARK, literal_spans, token_ok  # noqa: E402
 
 DEFAULT_RADIUS = 30
 GROUP_MAX = 5
 USAGE = ("usage: check_snippets_match_source.py <findings.json> <target-repo-root> "
          "[--windows [N] | --write-bundles <dir> [--skip-ids <file> --restored <s5.json>]]")
 MAX_LINE = 500
-REDACTED = "[REDACTED]"  # stands for a credential value in a snippet line
+REDACTED = MARK  # stands for a credential value in a snippet line
 CONTROLS = {code: 0xFFFD for code in range(32) if code != 9}  # C0 controls other than tab
 
 
@@ -116,9 +116,8 @@ def _line_matches(source_line, snippet_line):
     comment-tolerant form only ever narrows a SOURCE line by stripping a
     trailing comment, never rewrites a snippet line, so it cannot paper
     over missing or extra code -- only a trailing comment. Each REDACTED
-    marker in the snippet line stands for the non-empty contents of a
-    literal quoted on both sides of it, or, last on the line after an `=` or
-    `:` outside any literal, for one unquoted token that is not a comment."""
+    marker in the snippet line stands for the non-empty contents of one
+    quoted literal of the source line, or for one token redact.token_ok allows."""
     if _same_line(source_line, snippet_line):
         return True
     comment_at = source_line.find(" #")
@@ -128,26 +127,33 @@ def _line_matches(source_line, snippet_line):
 
 
 def _same_line(source_line, snippet_line):
-    """True if the lines are equal, or each REDACTED marker covers a quoted literal's contents or, last, an unquoted token."""
+    """True if the lines are equal, or the snippet is the source with some literals' contents or tokens marked."""
     pieces = snippet_line.split(REDACTED)
     if len(pieces) == 1:
         return source_line == snippet_line
-    pattern = re.escape(pieces[0])
-    last = len(pieces) - 1
-    head = "".join(pieces[:last])  # the text before the last marker, to see if it sits outside any literal
-    for index, (before, after) in enumerate(zip(pieces, pieces[1:]), start=1):
-        if (index == last and not after and re.search(r"[=:] *$", before)
-                and all(head.count(q) % 2 == 0 for q in "\"'`")):
-            pattern += UNQUOTED_TOKEN
-            continue
-        quote = before[-1:]
-        if quote not in ("'", '"') or not after.startswith(quote):
-            return False
-        if index < last and len(after) < 2:  # a middle piece needs its own closing and opening quote
-            return False
-        # one or more characters other than the closing quote, a backslash escape counting as one
-        pattern += r"(?:[^%s\\]|\\.)+" % quote + re.escape(after)
-    return re.fullmatch(pattern, source_line) is not None
+    if (len(pieces[0]) + len(pieces[-1]) > len(source_line) or not source_line.startswith(pieces[0])
+            or not source_line.endswith(pieces[-1])):
+        return False
+    spans = literal_spans(source_line)
+    contents = {sp[1]: sp[2] for sp in spans if sp[2] > sp[1]}
+    n, m, k = len(source_line), len(snippet_line), len(REDACTED)
+    # reach[j]: the source positions that snippet_line[:j] can stand for
+    reach = [set() for _ in range(m + 1)]
+    reach[0].add(0)
+    for j in range(m):
+        for i in reach[j]:
+            if snippet_line.startswith(REDACTED, j):
+                after = snippet_line[j + k] if j + k < m else None
+                if i in contents:
+                    reach[j + k].add(contents[i])
+                e = i + 1
+                while e <= n and not source_line[e - 1].isspace():
+                    if (source_line[e] == after if e < n else after is None) and token_ok(source_line, i, e, spans):
+                        reach[j + k].add(e)
+                    e += 1
+            if i < n and source_line[i] == snippet_line[j]:
+                reach[j + 1].add(i + 1)
+    return n in reach[m]
 
 
 def _find_occurrences(source_kept, snippet_kept):

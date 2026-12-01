@@ -320,7 +320,7 @@ class ScanPrepTests(unittest.TestCase):
         got = {n: (l["length"], l["hash8"], l["classification"]) for n, l in leads.items()}
         self.assertEqual(got, {2: (13, _h8("s3cretValue99"), "looks-live"), 4: (12, _h8("t0kenValue77"), "looks-live"),
                                6: (0, _h8(""), "empty")})
-        self.assertEqual(leads[4]["context"], ["  password: [REDACTED]", "    [REDACTED]", "  token:",
+        self.assertEqual(leads[4]["context"], ["  password: |", "    [REDACTED]", "  token:",
                                                "    [REDACTED]", "  api_key:"])
         dumped = json.dumps(leads)
         self.assertNotIn("s3cretValue99", dumped)
@@ -332,10 +332,32 @@ class ScanPrepTests(unittest.TestCase):
         leads = {l["line"]: l for l in mod.build(root)["history_leads"]}
         self.assertEqual({n: (l["hash8"], l["classification"]) for n, l in leads.items()},
                          {1: (_h8("abcdef123456"), "looks-live"), 5: (_h8("zyxwv98765"), "looks-live")})
-        self.assertEqual(leads[1]["context"], ["API_TOKEN = (", "    [REDACTED]", "    [REDACTED]"])
-        self.assertEqual(leads[5]["context"], ["    [REDACTED]", ")", 'DB_PASSWORD = """', "[REDACTED]", '"""'])
+        self.assertEqual(leads[1]["context"], ["API_TOKEN = (", '    "[REDACTED]"', '    "[REDACTED]"'])
+        self.assertEqual(leads[5]["context"], ['    "[REDACTED]"', ")", 'DB_PASSWORD = """', "[REDACTED]", '"""'])
         for value in ("abcdef123456", "ghijkl", "zyxwv98765"):
             self.assertNotIn(value, json.dumps(leads))
+
+    def test_mapping_under_a_sensitive_key_is_not_hidden(self):
+        body = "credentials:\n  username: admin\n  region: eu-west-1\n  password: p4ssValue66\nother: 1\n"
+        root = self._history_repo("config/app.yml", body)
+        leads = {l["line"]: l for l in mod.build(root)["history_leads"]}
+        self.assertEqual(sorted(leads), [1, 4])
+        self.assertEqual((leads[1]["length"], leads[1]["classification"]), (0, "empty"))
+        self.assertEqual(leads[4]["context"], ["  username: admin", "  region: eu-west-1", "  password: [REDACTED]",
+                                               "other: 1"])
+        self.assertNotIn("p4ssValue66", json.dumps(leads))
+
+    def test_context_masked_by_the_file_type(self):
+        env = "DEBUG=1\nDJANGO_SECRET_KEY=k3(x9!m@q#z8)w\nDB_PASSWORD=hunter2\n"
+        settings = "A = 1\napp.secret_key = b'k3x9mQ2w8e7rT5'\nAPI_KEY = `abcd1234efgh`\n"
+        for name, body, values in ((".env", env, ("k3(x9!m@q#z8)w", "hunter2")),
+                                   ("app/settings.py", settings, ("k3x9mQ2w8e7rT5", "abcd1234efgh"))):
+            with self.subTest(name=name):
+                root = self._history_repo(name, body)
+                dumped = json.dumps(mod.build(root)["history_leads"])
+                for value in values:
+                    self.assertFalse(value in dumped)  # not assertNotIn, whose message would print it
+                self.assertIn("[REDACTED]", dumped)
 
     def test_deleted_private_key_is_a_lead(self):
         rows = [base64.b64encode(os.urandom(48)).decode() for _ in range(3)]

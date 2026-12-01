@@ -93,14 +93,14 @@ def _mask_reply(raw):
             run += line
             continue
         head, prose, field, value, vtext = parts
-        (masked, n), (prose, m) = mask_credentials(run), mask_credentials(prose)
+        (masked, n), (prose, m) = mask_credentials(run, prose=True), mask_credentials(prose, prose=True)
         value, k = mask_record({field.split(".")[0]: value})
         if k:
             body = vtext.rstrip("\r\n")
             vtext = json.dumps(next(iter(value.values())), ensure_ascii=False) + vtext[len(body):]
         out += [masked, head, prose, " -> ", vtext]
         hit, run = hit + n + m + k, ""
-    masked, n = mask_credentials(run)
+    masked, n = mask_credentials(run, prose=True)
     return "".join(out) + masked, hit + n
 
 
@@ -114,10 +114,10 @@ def _mask_json_text(raw):
             text = json.loads(m.group(0))
         except (ValueError, RecursionError):
             return m.group(0)
-        masked, n = mask_credentials(text)
+        masked, n = mask_credentials(text, prose=True)
         hit[0] += n
         return json.dumps(masked, ensure_ascii=False) if n else m.group(0)
-    masked, n = mask_credentials(JSON_STRING.sub(one, raw))
+    masked, n = mask_credentials(JSON_STRING.sub(one, raw), prose=True)
     return masked, hit[0] + n
 
 
@@ -125,7 +125,7 @@ def parse(agent_type, raw):
     from redact import mask_credentials, mask_record
     injection, hit = [], 0
     for m in INJECTION.findall(raw):
-        masked, n = mask_credentials(m)
+        masked, n = mask_credentials(m, prose=True)
         injection.append(masked)
         hit += n
     result, status = None, "unparsed"
@@ -178,7 +178,7 @@ def record(work_dir, event, info):
     rec["type"] = info["agent_type"]
     if info["description"]:
         from redact import mask_credentials
-        rec["description"], n = mask_credentials(info["description"])
+        rec["description"], n = mask_credentials(info["description"], prose=True)
         rec["masked"] = rec.get("masked", False) or n > 0
     rec.setdefault("description", "")
     rec.setdefault("masked", False)
