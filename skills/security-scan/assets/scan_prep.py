@@ -3,6 +3,7 @@
 
 Usage:
     scan_prep.py <target> --out <work_dir>
+        [--prior <findings.json>]
         Write <work_dir>/scan-prep.json. Exit 2 on a usage error, 3 when the target's git config
         could run commands (stdout: one "<scope> <key>" line each, nothing written).
 """
@@ -19,6 +20,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from file_hash import normalised_sha256  # noqa: E402
+from redact import _SHAPE, mask_credentials  # noqa: E402
 
 LOCKFILES = {"package-lock.json", "yarn.lock", "pnpm-lock.yaml", "Cargo.lock", "poetry.lock",
              "go.sum", "composer.lock", "Gemfile.lock"}
@@ -33,6 +35,28 @@ _EXT = {
     "script": {".sh", ".bash", ".zsh", ".ps1", ".bat", ".cmd"},
 }
 _TEST_DIRS = {"test", "tests", "__tests__", "spec", "specs"}
+MAX_LEADS = 200
+_MAX_BLOB = 1 << 20
+_HIST_PATHS = (".env*", "*.pem", "*.key", "id_rsa", "credentials*.json", "*settings*", "*config*",
+               "*.yml", "*.yaml", "*.ini", "*.properties")
+_CRED = re.compile(
+    r"""[\w.-]*(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|credential)[\w.-]*"""
+    r"""["']?\s*[:=]\s*(?:"(?P<d>(?:\\.|[^"\\])*)"|'(?P<s>(?:\\.|[^'\\])*)'|(?P<u>[^\s"',;#]*))""", re.I)
+_TEMPLATE = re.compile(r"\$\{.*\}|\{\{.*\}\}|\$\(|%\(\w+\)s|<[^<>]+>")
+_TEST_KEY = re.compile(r"sk_test_|pk_test_|AKIAIOSFODNN7EXAMPLE|EXAMPLE|test[_-]?(?:key|token|secret)", re.I)
+_PLACEHOLDER = re.compile(r"change[_-]?me|x{4,}|\*{4,}|placeholder|your[_-]|dummy|todo|replace[_-]?me", re.I)
+_LENSES = {
+    "crypto": re.compile(r"import hashlib|from hashlib|hmac|Crypto\.|cryptography|javax\.crypto|MessageDigest"
+                         r"|createCipher|createHash|OpenSSL|bcrypt"),
+    "deserialization": re.compile(r"pickle\.loads?\b|yaml\.load\(|ObjectInputStream|\bunserialize\(|Marshal\.load"
+                                  r"|BinaryFormatter|jsonpickle|readObject\("),
+    "memory-safety": re.compile(r"\b(?:memcpy|memmove|strcpy|strcat|sprintf|gets|alloca|malloc)\s*\(|\bunsafe\b"),
+    "ai-llm": re.compile(r"from openai import|import openai|anthropic|langchain|google\.generativeai|ollama"
+                         r"|from transformers"),
+}
+_NATIVE = {".c", ".h", ".cc", ".cpp", ".cxx", ".hpp", ".rs"}
+_ARGS = re.compile(r"argparse|optparse|sys\.argv")
+_TABULAR = re.compile(r"\bcsv\b|read_csv|parquet|openpyxl|jsonlines")
 
 
 class GitConfigDanger(Exception):
@@ -155,7 +179,112 @@ def _scope(target: str, is_git: bool) -> dict:
             "skipped_links": links, "unreadable": unreadable}
 
 
-def build(target: str) -> dict:
+def _classify_value(val: str) -> str:
+    if not val.strip():
+        return "empty"
+    if _TEMPLATE.search(val):
+        return "template"
+    if _TEST_KEY.search(val):
+        return "test-key"
+    return "placeholder" if _PLACEHOLDER.search(val) else "looks-live"
+
+
+def _match_values(text: str):
+    """Yield (1-based line, pattern, value) for each credential-shaped match."""
+    for n, line in enumerate(text.splitlines(), 1):
+        for m in _CRED.finditer(line):
+            val = next(g for g in (m.group("d"), m.group("s"), m.group("u")) if g is not None)
+            yield n, "credential-assignment", val
+        m = _SHAPE.search(line)
+        if m:
+            yield n, "credential-shape", m.group(0)
+
+
+def _context(text: str, line: int) -> list:
+    # mask the whole text, then index by the masked line count so a PEM body never shows
+    lines = text.splitlines(keepends=True)
+    at = len(mask_credentials("".join(lines[:line]))[0].splitlines()) - 1
+    masked = mask_credentials(text)[0].splitlines()
+    return masked[max(0, at - 2):at + 3]
+
+
+def _history_leads(target: str):
+    """Return (leads, truncated) from masked blobs of credential-like paths in all history."""
+    prefix = _git(target, "rev-parse", "--show-prefix").stdout.decode("utf-8", "replace").strip()
+    log = _git(target, "log", "--all", "--name-only", "-z", "--format=%x01%H")
+    leads, seen, commit = [], set(), None
+    for tok in _lines(log, b"\0"):
+        if tok.startswith("\x01"):
+            commit = tok[1:]
+            continue
+        full = tok.lstrip("\n")
+        rel = full[len(prefix):]
+        if not full.startswith(prefix) or not any(fnmatch.fnmatch(rel.rsplit("/", 1)[-1], g) for g in _HIST_PATHS):
+            continue
+        blob = _git(target, "show", "%s:%s" % (commit, full))
+        if blob.returncode != 0 or len(blob.stdout) > _MAX_BLOB or b"\0" in blob.stdout:
+            continue
+        text = blob.stdout.decode("utf-8", "replace")
+        for line, pattern, val in _match_values(text):
+            h8 = hashlib.sha256(val.encode("utf-8")).hexdigest()[:8]
+            if (rel, h8) in seen:
+                continue
+            if len(leads) >= MAX_LEADS:
+                return leads, True
+            seen.add((rel, h8))
+            leads.append({"commit": commit, "path": rel, "line": line, "pattern": pattern, "length": len(val),
+                          "hash8": h8, "context": _context(text, line), "classification": _classify_value(val)})
+    return leads, False
+
+
+def _lens_starts(target: str, files: list) -> dict:
+    out = {k: [] for k in ("crypto", "deserialization", "iac", "memory-safety", "batch-etl", "ai-llm")}
+    for f in files:
+        if f["class"] in ("binary", "doc"):
+            continue
+        rel = f["path"]
+        if f["class"] == "ci-iac":
+            out["iac"].append(rel)
+        try:
+            data = _read(os.path.join(target, rel))
+        except OSError:
+            continue
+        if len(data) > _MAX_BLOB:
+            continue
+        text = data.decode("utf-8", "replace")
+        ext = os.path.splitext(rel)[1].lower()
+        for lens, rx in _LENSES.items():
+            if (lens != "memory-safety" or ext in _NATIVE) and rx.search(text):
+                out[lens].append(rel)
+        if f["class"] in ("code", "script") and _ARGS.search(text) and _TABULAR.search(text):
+            out["batch-etl"].append(rel)
+    return {k: sorted(v) for k, v in out.items()}
+
+
+def _reachable(target: str, finding: dict, leads: list) -> bool:
+    commit = finding.get("commit")
+    if isinstance(commit, str) and re.fullmatch(r"[0-9a-fA-F]{7,64}", commit):
+        proc = _git(target, "for-each-ref", "--contains", commit)
+        if proc.returncode == 0 and proc.stdout.strip():
+            return True
+    h8 = finding.get("secret_hash8")
+    return h8 is not None and any(l["path"] == finding.get("path") and l["hash8"] == h8 for l in leads)
+
+
+def load_prior(path: str) -> list:
+    """Return the findings list of a prior findings.json; ValueError when unusable."""
+    try:
+        with open(path, encoding="utf-8") as fh:
+            doc = json.load(fh)
+    except (OSError, ValueError) as exc:
+        raise ValueError("cannot read prior findings: %s" % path) from exc
+    items = doc.get("findings") if isinstance(doc, dict) else doc
+    if not isinstance(items, list) or not all(isinstance(i, dict) for i in items):
+        raise ValueError("prior findings malformed: %s" % path)
+    return items
+
+
+def build(target: str, prior=None) -> dict:
     danger = git_danger(target)
     if danger:
         raise GitConfigDanger(danger)
@@ -164,16 +293,26 @@ def build(target: str) -> dict:
     canon = canonical_path(target)
     doc = {"target_path": canon, "repo_slug": slug_for(canon), "git": is_git, "commit": commit, "dirty": dirty}
     doc.update(_scope(target, is_git))
-    doc.update({"history_leads": [], "lens_starts": {}})
+    leads, truncated = _history_leads(target) if is_git else ([], False)
+    doc.update({"history_leads": leads, "history_leads_truncated": truncated,
+                "lens_starts": _lens_starts(target, doc["files"])})
+    if prior is not None:
+        doc["history_reachable"] = {str(f.get("id")): _reachable(target, f, leads) for f in prior if f.get("commit")}
     return doc
 
 
 def main(argv):
-    if len(argv) != 4 or argv[2] != "--out" or not os.path.isdir(argv[1]):
-        print("usage: scan_prep.py <target> --out <work_dir>", file=sys.stderr)
+    if (len(argv) not in (4, 6) or argv[2] != "--out" or (len(argv) == 6 and argv[4] != "--prior")
+            or not os.path.isdir(argv[1])):
+        print("usage: scan_prep.py <target> --out <work_dir> [--prior <findings.json>]", file=sys.stderr)
         return 2
     try:
-        doc = build(argv[1])
+        prior = load_prior(argv[5]) if len(argv) == 6 else None
+    except ValueError as exc:
+        print(exc, file=sys.stderr)
+        return 2
+    try:
+        doc = build(argv[1], prior)
     except GitConfigDanger as exc:
         print("".join("%s %s\n" % pair for pair in exc.args[0]), end="")
         return 3
