@@ -39,7 +39,7 @@ class RedactTests(unittest.TestCase):
                          ("-----BEGIN RSA PRIVATE KEY-----\nafter", 1))
 
     def test_pem_idempotent(self):
-        pem = "-----BEGIN RSA PRIVATE KEY-----\nAAAA\n-----END RSA PRIVATE KEY-----\nafter\n"
+        pem = "-----BEGIN RSA PRIVATE KEY-----\nAAAA\n-----END RSA PRIVATE KEY-----\nthe key was loaded.\n"
         masked, n = mod.mask_credentials(pem)
         self.assertEqual(n, 1)
         self.assertEqual(mod.mask_credentials(masked), (masked, 0))
@@ -59,6 +59,27 @@ class RedactTests(unittest.TestCase):
         pem = head + b + "\n-----END PRIVATE KEY-----\nmid\n" + head + b + "\n"
         masked, n = mod.mask_credentials(pem)
         self.assertEqual((masked, n), (head + "mid\n" + head, 2))
+
+    def test_truncated_pem_short_body(self):
+        head = "-----BEGIN RSA PRIVATE KEY-----\n"
+        pem = head + "AAAA\nBBBB\n"
+        self.assertEqual(mod.mask_credentials(pem), (head, 1))
+        self.assertTrue(mod.looks_unredacted(pem))
+
+    def test_encrypted_pem_with_headers(self):
+        head = "-----BEGIN RSA PRIVATE KEY-----\n"
+        pem = (head + "Proc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,ABCDEF\n\nQUJDREVGR0hJSktM\nTU5PUA==\n"
+               "-----END RSA PRIVATE KEY-----\nafter\n")
+        self.assertEqual(mod.mask_credentials(pem), (head + "after\n", 1))
+
+    def test_encrypted_pem_truncated(self):
+        head = "-----BEGIN RSA PRIVATE KEY-----\n"
+        pem = head + "Proc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,ABCDEF\n\nQUJDREVGR0hJSktM\n"
+        self.assertEqual(mod.mask_credentials(pem), (head, 1))
+
+    def test_citation_then_prose_kept(self):
+        text = "-----BEGIN RSA PRIVATE KEY-----\nThe key above is loaded at start."
+        self.assertEqual(mod.mask_credentials(text), (text, 0))
 
     def test_idempotent_and_looks_unredacted(self):
         masked, _ = mod.mask_credentials('password = "hunter22"')
