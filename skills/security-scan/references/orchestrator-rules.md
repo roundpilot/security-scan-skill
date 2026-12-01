@@ -118,7 +118,7 @@ are the s6 bundles. `s5.json` holds `survivors` (the s6 candidates, bundled as `
 `failed_fixcheck` (fix-check agent ids), `fixcheck_failed` and `fixcheck_unanswered` (finding
 ids), `positive_controls` (prior controls an incremental run keeps) and `notes` (its collision
 suffixes, which s9 adds to `truncation_notes`); `s10-skip.json` lists the ids s10 may skip.
-`incremental: the last run is unreadable, running additive`: the run is `additive` from here (pass
+`incremental: the last run is unreadable, running additive` (on stderr): the run is `additive` from here (pass
 `--mode additive` from then on).
 
 **Ledger.** In every mode, once `prefilter.py` lists no s4 agent awaiting re-dispatch, stage the

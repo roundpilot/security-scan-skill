@@ -310,6 +310,7 @@ class Cli(unittest.TestCase):
         argv = args(target, mem) if args else [work, "--target", target, "--history", mem]
         p = subprocess.run([sys.executable, "-I", CLI] + argv, capture_output=True, text=True)
         self.assertEqual(p.returncode, 0, p.stderr)
+        self.stderr = p.stderr
         if args:
             return work, None, p.stdout
         with open(os.path.join(work, "s5.json")) as fh:
@@ -351,18 +352,20 @@ class Cli(unittest.TestCase):
         notice = "incremental: the last run is unreadable, running additive"
         _, out, stdout = self.history_cli(lambda t: [("run-1", doc([record(t)])), ("run-2", "{not json")],
                                           args=None)
-        self.assertNotIn(notice, stdout)
+        self.assertNotIn(notice, stdout + self.stderr)
         work, _, stdout = self.history_cli(
             lambda t: [("run-1", doc([record(t)])), ("run-2", "{not json")],
             args=lambda t, mem: [os.path.join(os.path.dirname(t), "work"), "--target", t, "--history", mem,
                                  "--mode", "incremental"])
-        self.assertIn(notice, stdout.splitlines())
+        self.assertIn(notice, self.stderr.splitlines())
         with open(os.path.join(work, "s5.json")) as fh:
             self.assertEqual([s["id"] for s in json.load(fh)["survivors"]], [PRIOR_ID])
         _, _, stdout = self.history_cli(
             lambda t: [("run-1", doc([record(t)])), ("run-2", "{not json")],
             args=lambda t, mem: ["--contested", "--history", mem, "--target", t, "--mode", "incremental"])
-        self.assertEqual(stdout.splitlines(), [notice])
+        # stdout of --contested is one id per line, nothing else
+        self.assertEqual(stdout, "")
+        self.assertIn(notice, self.stderr.splitlines())
 
     def test_cli_contested_ids(self):
         _, _, stdout = self.history_cli(
@@ -380,6 +383,17 @@ class CarryForward(unittest.TestCase):
 
     def cf(self, docs, *cands, mode="additive"):
         return mod.carry_forward(list(cands) or [cand()], docs, self.target, mode)
+
+    def test_collision_note_only_for_a_new_suffix(self):
+        prior = [record(self.target), record(self.target, id=PRIOR_ID + "-2", sink_ref="src/a.py:20", line_start=20)]
+        refound = [cand(), cand(sink_ref="src/a.py:20", line_start=20)]
+        notes = []
+        mod.carry_forward([dict(c) for c in refound], [doc(prior)], self.target, "additive", None, notes)
+        self.assertEqual(notes, [])
+        notes = []
+        mod.carry_forward(refound + [cand(sink_ref="src/a.py:40", line_start=40)], [doc(prior)], self.target,
+                          "additive", None, notes)
+        self.assertEqual(notes, ["s5: collision suffix %s-3" % PRIOR_ID])
 
     def test_whole_restore_unchanged_files(self):
         corr = [{"field": "code_snippet", "was": 'k = "%s"' % FAKE_KEY, "now": "k", "stage": "s10"}]
@@ -876,6 +890,16 @@ class Incremental(unittest.TestCase):
         out = mod.run(self.work, self.target, docs, "incremental", failed)
         with open(os.path.join(self.work, "s10-skip.json")) as fh:
             return out, json.load(fh)
+
+    def test_contested_sibling_keeps_a_fixed_id_on_its_sink(self):
+        edit_target(self.target)
+        sibling = dict(self.a, id=PRIOR_ID + "-2", sink_ref="src/a.py:30", line_start=30, line_end=30)
+        shifted = cand(line_start=12, line_end=14, sink_ref="src/a.py:12", source_ref="src/a.py:7")
+        docs = [doc([self.a, sibling]), doc([self.a], rejected=[rejection(PRIOR_ID + "-2")])]
+        out, _ = self.s5(docs, {"changed": ["src/a.py"]}, cands=[shifted], checks=[check(PRIOR_ID, "fixed")],
+                         bundle=[self.a])
+        self.assertEqual((out["overridden"], fixed_ids(out["fixed"])), ([], [PRIOR_ID]))
+        self.assertIn(PRIOR_ID + "-2", [s["id"] for s in out["survivors"]])  # the contested re-check
 
     def test_nothing_changed_carries_every_open_finding(self):
         out, skip = self.s5([doc([self.a, self.b])])

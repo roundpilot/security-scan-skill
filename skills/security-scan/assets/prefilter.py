@@ -353,7 +353,10 @@ def carry_forward(kept, prior_docs, target_root, mode, pinned=None, notes=None):
     kept, rejected = drop_duplicates(kept, prefer)
     kept, rej = collapse_same_sink(kept, prefer)
     rejected += rej
-    assign_ids(kept, pinned, notes)
+    fresh = []
+    assign_ids(kept, pinned, fresh)
+    if notes is not None:  # a suffixed id a prior run already confirmed is no new collision
+        notes += [n for n in fresh if n.rsplit(" ", 1)[1] not in known]
     contested = contested_ids(prior_docs, target_root)
     changed = _compare(prior_docs[-1], target_root) if prior_docs else None
     to_s6, restored = [], []
@@ -598,7 +601,7 @@ def run(work_dir, target, prior_docs=(), mode="additive", fixcheck_failed=()):
     held, closed = _claims(checks, set(carry) | set(recheck))
     # every fix-check id is reserved; only the s4 candidate at its base id and sink_ref takes it
     pins = {i: (i.split("-")[0], rec.get("sink_ref")) for i, (_, rec) in held.items()}
-    last_ids = set(_confirmed(prior_docs[-1])) if prior_docs and mode != "fresh" else set()
+    last_ids = (set(_confirmed(prior_docs[-1])) if prior_docs and mode != "fresh" else set()) | set(recheck)
     for i, ch in closed.items():
         # fix-checks run on changed files, so a re-find's line has usually moved: without a sibling, base alone pairs
         siblings = any(j != i and j.split("-")[0] == i.split("-")[0] for j in last_ids)
@@ -671,7 +674,7 @@ def main(argv):
     docs, bad = load_history(a.history)
     if a.mode == "incremental" and docs and not docs[-1]:
         # nothing can be carried from a run that cannot be read
-        print("incremental: the last run is unreadable, running additive")
+        print("incremental: the last run is unreadable, running additive", file=sys.stderr)
         a.mode = "additive"
     if a.contested:
         if bad:
