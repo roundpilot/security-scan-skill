@@ -1,0 +1,303 @@
+#!/usr/bin/env python3
+"""Test suite for assets/assemble_findings.py."""
+import copy
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ASSETS = os.path.join(os.path.dirname(HERE), "skills", "security-scan", "assets")
+sys.path.insert(0, ASSETS)
+
+import assemble_findings as mod  # noqa: E402
+import file_hash  # noqa: E402
+import prefilter  # noqa: E402
+from check_snippets_match_source import skip_set  # noqa: E402
+from finding_id import chain_id, finding_id  # noqa: E402
+
+CLI = os.path.join(ASSETS, "assemble_findings.py")
+VALIDATOR = os.path.join(ASSETS, "validate_findings.py")
+FIXTURE = os.path.join(HERE, "fixtures", "valid-1.2.json")
+APP = b"def run(q):\n    db.execute(q)\n\n\ndef other(x):\n    os.system(x)\n\n\ndef third(p):\n    return open(p).read()\n"
+LIB = b"def entry(req):\n    db.execute(req.args['q'])\n"
+CVSS = "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N"
+LOW = "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:L/I:N/A:N"
+SEV = {"likelihood": "high", "impact": "high", "overall": "high"}
+COVERAGE = {"chunks_planned": 2, "chunks_completed": 2, "lenses_run": ["logic-bug"], "lenses_skipped": [],
+            "truncation_notes": []}
+A = finding_id("app.py", "CWE-89", "run")
+B = finding_id("app.py", "CWE-78", "other")
+C = finding_id("app.py", "CWE-22", "third")
+L = finding_id("lib.py", "CWE-89", "entry")
+
+
+def cand(cwe, sym, line, file="app.py", **kw):
+    c = {"file": file, "line_start": line, "line_end": line, "vuln_class": "injection", "cwe": cwe, "title": "t",
+         "impact": "i", "description": "d", "exploit_scenario": "e", "preconditions": [], "recommendation": "r",
+         "code_snippet": "s", "source_ref": "%s:%d" % (file, line), "sink_ref": "%s:%d" % (file, line),
+         "sink_symbol": sym, "intended_behavior": "i", "root_cause": "r", "lens": "l", "threat_ids": [],
+         "confidence": {"score": 0.9, "reason": "r"}, "severity": dict(SEV)}
+    c.update(kw)
+    return c
+
+
+def survivor(cwe, sym, line, **kw):
+    c = cand(cwe, sym, line, **kw)
+    c["id"] = finding_id(c["file"], c["cwe"], c["sink_symbol"])
+    return c
+
+
+def hashes(target, *paths):
+    return [{"path": p, "sha256": h} for p, h in file_hash.hash_files(target, list(paths))]
+
+
+def restored(target, cwe, sym, line, **kw):
+    """A prior run's confirmed record as s5 restores it whole."""
+    r = survivor(cwe, sym, line)
+    r.update(cvss_vector=CVSS, also_seen_at=[], status="carried", first_seen_run=1,
+             cited_file_hashes=hashes(target, "app.py"),
+             verification={"verdict": "TRUE_POSITIVE", "verified_by": ["s6", "s10"], "corrections": []})
+    r.update(kw)
+    return r
+
+
+def block(fid, verdict="TRUE_POSITIVE", conf=8, cvss=CVSS, reason="reached from GET /q"):
+    return "ID: %s\nVERDICT: %s (confidence: %s/10) — %s\nCVSS: %s\n" % (fid, verdict, conf, reason, cvss)
+
+
+def chain(steps):
+    return {"title": "c", "steps": list(steps), "severity": "high", "cvss_vector": CVSS, "blocking_controls": [],
+            "narrative": "n", "poc_generated": False, "poc_path": None}
+
+
+def byid(doc):
+    return {f["id"]: f for f in doc["findings"]}
+
+
+def errors(doc):
+    return mod._errors(doc, mod._load(mod.SCHEMA))
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.target, self.work = os.path.join(tmp.name, "repo"), os.path.join(tmp.name, "work")
+        self.out = os.path.join(tmp.name, "out", "findings.json")
+        os.makedirs(self.target)
+        os.makedirs(os.path.join(self.work, "agents"))
+        for name, body in (("app.py", APP), ("lib.py", LIB)):
+            with open(os.path.join(self.target, name), "wb") as fh:
+                fh.write(body)
+        self.write("scan-prep.json", {"files": [{"path": "app.py", "class": "source", "lines": 10},
+                                                {"path": "lib.py", "class": "source", "lines": 2}],
+                                      "history_leads": []})
+        with open(FIXTURE, encoding="utf-8") as fh:
+            self.run_ = json.load(fh)["run"]
+        for key in ("fixed", "apparently_fixed"):
+            del self.run_[key]
+        self.run_.update(target_path=self.target, n=2)
+
+    def write(self, name, data):
+        with open(os.path.join(self.work, name), "w", encoding="utf-8") as fh:
+            json.dump(data, fh)
+
+    def s5(self, survivors=(), restored=(), rejected=()):
+        self.write("s5.json", {"survivors": list(survivors), "rejected": list(rejected), "restored": list(restored),
+                               "groups": [[s["id"]] for s in survivors], "failed_agents": []})
+
+    def agent(self, name, kind, **rec):
+        self.write(os.path.join("agents", name + ".json"),
+                   dict({"type": "security-scan:" + kind, "status": "ok", "injection": [], "masked": False}, **rec))
+
+    def reply(self, text, name="s6a"):
+        self.agent(name, "s6", text=text, result=None)
+
+    def s4(self, name, cands=(), controls=(), examined=1):
+        self.agent(name, "s4", text="", result={"candidates": list(cands), "positive_controls": list(controls),
+                                                 "files_examined": examined, "held_back": ""})
+
+    def assemble(self, merges=(), chains=(), controls=()):
+        return mod.assemble(self.work, copy.deepcopy(self.run_), copy.deepcopy(list(merges)),
+                            copy.deepcopy(list(chains)), list(controls), copy.deepcopy(COVERAGE))
+
+    def cli(self, merges=(), chains=()):
+        args = [self.work]
+        for flag, data in (("run", self.run_), ("s7", list(merges)), ("s8", list(chains)), ("coverage", COVERAGE)):
+            self.write(flag + ".json", data)
+            args += ["--" + flag, os.path.join(self.work, flag + ".json")]
+        p = subprocess.run([sys.executable, "-I", CLI] + args + ["--out", self.out], capture_output=True, text=True)
+        return p.returncode, p.stdout + p.stderr
+
+
+class S6(Base):
+    def test_parse_single_and_group_blocks(self):
+        single = "INJECTION: app.py:3\nI read app.py and its callers.\n" + block(A)
+        self.assertEqual(mod.parse_s6(single), {A: {"verdict": "TRUE_POSITIVE", "confidence": 8,
+                                                    "reason": "reached from GET /q", "cvss": CVSS}})
+        bad_cvss = "ID: %s\nVERDICT: TRUE_POSITIVE (confidence: 8/10) — r\nCVSS: CVSS:3.1/AV:N\n" % L
+        shared = "ID: %s\nID: %s\nVERDICT: TRUE_POSITIVE (confidence: 9/10) — r\nCVSS: %s\n" % (L + "-2", L + "-3", CVSS)
+        group = (block(A) + "\nnotes on the next sibling\n" + block(B, "FALSE_POSITIVE", 9, LOW, "allow-listed")
+                 + block(C) + block(C) + bad_cvss + shared)
+        got = mod.parse_s6(group)
+        self.assertEqual(got[A]["cvss"], CVSS)
+        self.assertEqual(got[B], {"verdict": "FALSE_POSITIVE", "confidence": 9, "reason": "allow-listed", "cvss": LOW})
+        self.assertEqual({i: got[i] for i in (C, L, L + "-2", L + "-3")}, dict.fromkeys((C, L, L + "-2", L + "-3")))
+        self.assertEqual(mod.parse_s6("VERDICT: TRUE_POSITIVE (confidence: 8/10) — r\nCVSS: %s\n" % CVSS), {})
+
+    def test_missing_block_listed_for_redispatch(self):
+        self.s5([survivor("CWE-89", "run", 2), survivor("CWE-78", "other", 6), survivor("CWE-22", "third", 10)])
+        self.reply(block(A) + block(B) + block(B))  # B repeated, C missing
+        with self.assertRaises(mod.Pending) as cm:
+            self.assemble()
+        self.assertEqual(cm.exception.ids, [B, C])
+        code, out = self.cli()
+        self.assertEqual(code, 3, out)
+        self.assertIn("re-dispatch: %s %s" % (B, C), out)
+        self.assertFalse(os.path.exists(self.out))
+        self.reply(block(B) + block(C), "s6b")  # the re-dispatch reply decides; the repeated block stops counting
+        self.assertEqual(sorted(byid(self.assemble())), sorted([A, B, C]))
+        self.reply(block(A, "FALSE_POSITIVE"), "s6c")  # conflicts with s6a
+        with self.assertRaises(mod.Pending) as cm:
+            self.assemble()
+        self.assertEqual(cm.exception.ids, [A])
+        self.reply(block(A, "FALSE_POSITIVE"), "s6d")
+        self.assertEqual(self.assemble()["rejected"][0]["id"], A)
+
+    def test_false_positive_goes_to_rejected_with_cvss(self):
+        self.s5([survivor("CWE-89", "run", 2, source_ref="lib.py:2"), survivor("CWE-78", "other", 6)])
+        self.reply(block(A, "FALSE_POSITIVE", 9, LOW, "allow-listed") + block(B, conf=6, reason="weak trace"))
+        doc = self.assemble()
+        self.assertEqual(doc["findings"], [])
+        fp, low = doc["rejected"]
+        self.assertEqual(fp, {"id": A, "title": "t", "file": "app.py", "line_start": 2, "reason_code": "FALSE_POSITIVE",
+                              "reason": "allow-listed", "rejected_at_stage": "s6", "duplicate_of": None,
+                              "cvss_vector": LOW, "sink_ref": "app.py:2",
+                              "cited_file_hashes": hashes(self.target, "app.py", "lib.py")})
+        self.assertEqual((low["id"], low["reason_code"], low["rejected_at_stage"], low["cvss_vector"]),
+                         (B, "LOW_CONFIDENCE", "s6", CVSS))
+        self.assertIn("weak trace", low["reason"])
+        self.assertNotIn("sink_ref", low)
+        self.assertEqual(errors(doc), [])
+
+    def test_s6_appended_to_verified_by(self):
+        self.s5([survivor("CWE-89", "run", 2), survivor("CWE-78", "other", 6, status="carried", first_seen_run=1)])
+        self.reply(block(A, conf=7) + block(B, cvss=LOW))
+        f = byid(self.assemble())
+        self.assertEqual(f[A]["verification"], {"verdict": "TRUE_POSITIVE", "verified_by": ["s6"], "corrections": []})
+        self.assertEqual((f[A]["cvss_vector"], f[A]["status"], f[A]["first_seen_run"]), (CVSS, "new", 2))
+        self.assertEqual((f[B]["cvss_vector"], f[B]["status"], f[B]["first_seen_run"]), (LOW, "carried", 1))
+
+    def test_cited_file_hashes_filled(self):
+        self.s5([survivor("CWE-89", "run", 2, source_ref="lib.py:2")])
+        self.reply(block(A))
+        self.assertEqual(self.assemble()["findings"][0]["cited_file_hashes"], hashes(self.target, "app.py", "lib.py"))
+        self.s5([survivor("CWE-89", "run", 2, source_ref="gone.py:1")])
+        with self.assertRaises(ValueError):
+            self.assemble()
+
+    def test_output_validates(self):
+        ctl = {"title": "Parameterised queries", "description": "d", "file_refs": ["lib.py"]}
+        self.s4("a1", [cand("CWE-89", "run", 2), cand("CWE-78", "other", 6), cand("CWE-89", "run", 2, title="again")],
+                [ctl], 3)
+        self.s4("a2", [cand("CWE-22", "third", 10, confidence={"score": 0.2, "reason": "r"})],
+                [dict(ctl, masked=True), dict(ctl, title="Escaped output")], 4)
+        prefilter.run(self.work, self.target)
+        self.reply(block(A) + block(B))
+        self.write("s10-applied.json", {"applied": [A], "fresh_s6": [], "superseded": {}})
+        code, out = self.cli(chains=[chain([A, B])])
+        self.assertEqual(code, 0, out)
+        p = subprocess.run([sys.executable, "-I", VALIDATOR, self.out], capture_output=True, text=True)
+        self.assertEqual(p.returncode, 0, p.stdout)
+        with open(self.out, encoding="utf-8") as fh:
+            doc = json.load(fh)
+        self.assertEqual((doc["schema_version"], doc["run"]["fixed"], doc["run"]["apparently_fixed"]), ("1.2", [], []))
+        self.assertEqual({i: f["severity"] for i, f in byid(doc).items()}, {A: SEV, B: SEV})
+        cov = doc["coverage"]
+        self.assertEqual(cov["stage_counts"], {"raw": 4, "filtered": 2, "verified": 2, "deduped": 2,
+                                               "s10_skipped_unchanged": 0})
+        self.assertEqual((cov["files_in_scope"], cov["files_examined"], cov["deep_dived_total"],
+                          cov["attack_surface_total"]), (2, 7, None, None))
+        self.assertEqual(doc["positive_controls"], [ctl, dict(ctl, title="Escaped output")])
+        self.assertEqual(doc["chains"][0]["id"], chain_id([A, B]))
+        self.assertEqual(sorted(r["reason_code"] for r in doc["rejected"]), ["DUPLICATE_OF", "LOW_CONFIDENCE"])
+        self.assertFalse(os.path.exists(os.path.join(self.work, "s10-applied.json")))
+
+    def test_missing_severity_is_an_error(self):
+        self.s5([dict(survivor("CWE-89", "run", 2), severity={"likelihood": "high"})])
+        self.reply(block(A))
+        code, out = self.cli()
+        self.assertEqual(code, 1, out)
+        self.assertIn("/findings/0/severity", out)
+
+
+class S7(Base):
+    def test_s7_collapse_adds_also_seen_at(self):
+        self.s5([survivor("CWE-89", "run", 2), survivor("CWE-89", "entry", 2, file="lib.py")])
+        self.reply(block(A) + block(L, cvss=LOW))
+        doc = self.assemble(merges=[{"survivor": A, "collapsed": [L]}])
+        (f,) = doc["findings"]
+        self.assertEqual((f["id"], f["also_seen_at"]), (A, ["lib.py:2"]))
+        self.assertEqual(f["cited_file_hashes"], hashes(self.target, "app.py", "lib.py"))
+        (r,) = doc["rejected"]
+        self.assertEqual(dict(r, reason=None), {"id": L, "title": "t", "file": "lib.py", "line_start": 2,
+                                                "reason_code": "DUPLICATE_OF", "reason": None,
+                                                "rejected_at_stage": "s6", "duplicate_of": A, "cvss_vector": LOW})
+        self.assertEqual(doc["coverage"]["stage_counts"]["deduped"], 1)
+        self.assertEqual(errors(doc), [])
+
+    def test_s7_repoints_duplicate_of_and_chain_steps(self):
+        dup = {"id": L + "-2", "title": "t", "file": "lib.py", "line_start": 2, "reason_code": "DUPLICATE_OF",
+               "reason": "same sink", "rejected_at_stage": "s5", "duplicate_of": L, "cvss_vector": None}
+        self.s5([survivor("CWE-89", "run", 2), survivor("CWE-89", "entry", 2, file="lib.py"),
+                 survivor("CWE-78", "other", 6), survivor("CWE-22", "third", 10)], rejected=[dup])
+        self.reply(block(A) + block(L) + block(B) + block(C))
+        # the second merge names L, already collapsed into A, so A collapses into B
+        doc = self.assemble(merges=[{"survivor": A, "collapsed": [L]}, {"survivor": B, "collapsed": [L]}],
+                            chains=[chain([L, C])])
+        self.assertEqual(sorted(byid(doc)), sorted([B, C]))
+        self.assertEqual(byid(doc)[B]["also_seen_at"], ["app.py:2", "lib.py:2"])
+        self.assertEqual({r["id"]: r["duplicate_of"] for r in doc["rejected"]}, {L + "-2": B, L: B, A: B})
+        self.assertEqual([(c["id"], c["steps"]) for c in doc["chains"]], [(chain_id([B, C]), [B, C])])
+        self.assertEqual(errors(doc), [])
+        with self.assertRaises(ValueError):
+            self.assemble(merges=[{"survivor": A, "collapsed": ["0" * 16]}])
+
+    def test_s7_known_confirmed_survives(self):
+        old = restored(self.target, "CWE-78", "other", 6)
+        self.s5([survivor("CWE-89", "run", 2)], restored=[old])
+        self.reply(block(A))
+        doc = self.assemble(merges=[{"survivor": A, "collapsed": [B]}])
+        self.assertEqual(list(byid(doc)), [B])
+        self.assertEqual([(r["id"], r["duplicate_of"]) for r in doc["rejected"]], [(A, B)])
+        self.assertEqual(errors(doc), [])
+
+    def test_s7_restored_same_location_no_also_seen_at(self):
+        old = restored(self.target, "CWE-200", "run", 2)  # the same sink, filed under another CWE
+        self.s5([survivor("CWE-89", "run", 2)], restored=[old])
+        self.reply(block(A))
+        doc = self.assemble(merges=[{"survivor": old["id"], "collapsed": [A]}])
+        self.assertEqual(doc["findings"], [old])
+        (note,) = doc["coverage"]["truncation_notes"]
+        self.assertIn(A, note)
+        self.assertIn(old["id"], note)
+        self.assertEqual(errors(doc), [])
+
+    def test_s7_restored_new_location_leaves_skip_set(self):
+        old = restored(self.target, "CWE-89", "run", 2)
+        self.s5([survivor("CWE-89", "entry", 2, file="lib.py")], restored=[old])
+        self.reply(block(L))
+        doc = self.assemble(merges=[{"survivor": A, "collapsed": [L]}])
+        (f,) = doc["findings"]
+        self.assertEqual(f["also_seen_at"], ["lib.py:2"])
+        self.assertEqual(f["cited_file_hashes"], hashes(self.target, "app.py", "lib.py"))
+        self.assertEqual(skip_set({A}, [old], [old]), {A})
+        self.assertEqual(skip_set({A}, [old], doc["findings"]), set())
+        self.assertEqual(doc["coverage"]["truncation_notes"], [])
+
+
+if __name__ == "__main__":
+    unittest.main()

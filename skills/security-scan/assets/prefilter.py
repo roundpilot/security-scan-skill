@@ -17,7 +17,7 @@ DUP_LINES = 10
 KEEP = {"id", "file", "line_start", "line_end", "vuln_class", "cwe", "title", "impact",
         "description", "exploit_scenario", "preconditions", "recommendation", "code_snippet",
         "source_ref", "sink_ref", "sink_symbol", "intended_behavior", "root_cause", "lens",
-        "threat_ids", "confidence", "commit", "secret_hash8", "status", "first_seen_run"}
+        "threat_ids", "confidence", "severity", "commit", "secret_hash8", "status", "first_seen_run"}
 RESTORABLE = ("s10", "s10-skipped-unchanged")
 PIN = ("file", "sink_symbol", "sink_ref", "vuln_class")
 
