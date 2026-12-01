@@ -148,7 +148,11 @@ FIX_VERDICTS = {"fixed": "Fixed", "still-present": "Still present", "gap": "Fixe
 
 def _fix_verdict(finding):
     check = finding.get("fix_check")
-    return FIX_VERDICTS[check["verdict"]] + (" (overridden)" if check["overridden"] else "") if check else None
+    if not check:
+        return None
+    if check["verdict"] not in FIX_VERDICTS:
+        raise MissingField(None, _join(check._path, "verdict") + " (unknown verdict %r)" % check["verdict"])
+    return FIX_VERDICTS[check["verdict"]] + (" (overridden)" if check["overridden"] else "")
 
 
 def _deep_dived(d):

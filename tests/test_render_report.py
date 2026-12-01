@@ -557,7 +557,7 @@ class TestRenderReport(unittest.TestCase):
                 check.update(verdict=verdict, overridden=overridden, reason="R <b>&")
                 md, page = _render(doc)
                 want = label + (" (overridden)" if overridden else "")
-                self.assertIn("- **Fix check:** %s — R \<b>&" % want, md)
+                self.assertIn("- **Fix check:** %s — R \\<b>&" % want, md)
                 self.assertIn("<strong>%s</strong> &mdash; R &lt;b&gt;&amp;" % html.escape(want), page)
         self.assertIn("- **Fixed this run:** `6a05a67fa6d67cab`", md.split("## 7. Since last run")[1])
         self.assertIn("Fixed This Run", page)
@@ -570,6 +570,12 @@ class TestRenderReport(unittest.TestCase):
         self.assertNotIn("Deep-dived", page)
         self.assertNotIn("Fixed this run", md)
         self.assertNotIn("Fixed This Run", page)
+
+    def test_unknown_fix_verdict_is_a_missing_field(self):
+        doc = _load(os.path.join(HERE, "fixtures", "valid-1.2.json"))
+        doc["findings"][0]["fix_check"]["verdict"] = "bogus"
+        with self.assertRaisesRegex(mod.MissingField, r"findings\[0\]\.fix_check\.verdict \(unknown verdict 'bogus'\)"):
+            mod.render_markdown(doc)
 
     def test_1_1_document_shows_no_rescan_labels(self):
         md, page = _render(_load(VALID))
