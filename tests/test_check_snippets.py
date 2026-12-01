@@ -596,15 +596,17 @@ class TestCommitPinned(unittest.TestCase):
             self.assertIn("API_KEY = 'abc123'", r.stdout)
 
 
-def _bundles(d, findings, skip=None):
+def _bundles(d, findings, skip=None, restored=()):
     """Run --write-bundles into d/s10; return (process, {name: parsed bundle}, {name: raw text})."""
     out = os.path.join(d, "s10")
     args = [_doc(d, findings), d, "--write-bundles", out]
     if skip is not None:
-        skip_path = os.path.join(d, "skip.json")
+        skip_path, s5_path = os.path.join(d, "skip.json"), os.path.join(d, "s5.json")
         with open(skip_path, "w", encoding="utf-8") as fh:
             json.dump(skip, fh)
-        args += ["--skip-ids", skip_path]
+        with open(s5_path, "w", encoding="utf-8") as fh:
+            json.dump({"restored": list(restored)}, fh)
+        args += ["--skip-ids", skip_path, "--restored", s5_path]
     proc = _run(args)
     raw = {}
     for name in sorted(n for n in os.listdir(out) if n.endswith(".json")) if os.path.isdir(out) else []:
@@ -656,7 +658,7 @@ class TestBundles(unittest.TestCase):
             bad = _finding(id="f1", code_snippet="not in the file")
             good = _finding(id="f2")
             fresh = _finding(id="f3")
-            proc, bundles, _ = _bundles(d, [bad, good, fresh], skip=["f1", "f2"])
+            proc, bundles, _ = _bundles(d, [bad, good, fresh], skip=["f1", "f2"], restored=[bad, good])
         self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
         lines = proc.stdout.splitlines()
         self.assertTrue(lines[0].startswith("f1: code_snippet: does not appear verbatim"), proc.stdout)
@@ -665,6 +667,18 @@ class TestBundles(unittest.TestCase):
         self.assertEqual([f["id"] for f in bundles["group-1.json"]["findings"]], ["f1", "f3"])
         self.assertEqual(bundles["group-1.json"]["precheck"],
                          [lines[0], "f3: pre-check passed (checks 1 and 10)"])
+
+    def test_s7_also_seen_at_voids_skip(self):
+        with tempfile.TemporaryDirectory() as d:
+            _write(d, "app.py", _lines(10))
+            same = _finding(id="f1", also_seen_at=[])
+            grown = _finding(id="f2", also_seen_at=["app.py:6"])  # s7 collapsed a new location into it
+            unlisted = _finding(id="f3")  # skip-listed but not among the restored records
+            proc, bundles, _ = _bundles(d, [same, grown, unlisted], skip=["f1", "f2", "f3"],
+                                        restored=[same, dict(grown, also_seen_at=[])])
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual(proc.stdout, "group-1: f2 f3\n")
+        self.assertEqual(sorted(bundles), ["group-1.json"])
 
     def test_commit_finding_bundle(self):
         with tempfile.TemporaryDirectory() as d:
@@ -694,7 +708,9 @@ class TestBundles(unittest.TestCase):
             kept = os.path.exists(os.path.join(d, "s10", "keep.txt"))
             bad = [_run([_doc(d, app), d] + extra) for extra in
                    (["--write-bundles"], ["--write-bundles", d, "--skip-ids"], ["--write-bundles", d, "--windows"],
-                    ["--write-bundles", d, "--skip-ids", os.path.join(d, "missing.json")])]
+                    ["--write-bundles", d, "--restored"], ["--write-bundles", d, "--write-bundles", d],
+                    ["--write-bundles", d, "--skip-ids", os.path.join(d, "missing.json")],
+                    ["--write-bundles", d, "--restored", os.path.join(d, "missing.json")])]
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertEqual(proc.stdout.splitlines(),
                          ["group-1: a1 a2 a3 a4 a5", "group-2: a6", "group-3: b1"])

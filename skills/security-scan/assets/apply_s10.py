@@ -3,13 +3,16 @@
 
 Usage: apply_s10.py <findings.json> <work_dir> [--history <memory_dir>]
 
-Reads the security-scan:s10 results in <work_dir>/agents/ (the newest reply naming an id decides it),
-<work_dir>/s10-skip.json (restored ids s10 may skip) and <work_dir>/s5.json (records restored whole).
-A skip-listed finding that passes the snippet pre-check and has no reply is stamped
+Reads the security-scan:s10 results in <work_dir>/agents/, <work_dir>/s10-skip.json (restored ids
+s10 may skip) and <work_dir>/s5.json (records restored whole). A skip-listed finding that passes the
+snippet pre-check, kept the also_seen_at it was restored with and has no reply is stamped
 s10-skipped-unchanged and counted; every other finding needs its own `ID:` block. A missing,
-repeated, shared or unparsable block applies nothing for that id. findings.json is rewritten in
-place and the applied ids go to <work_dir>/s10-applied.json, so a re-run after a re-dispatch applies
-each block once. A REJECTED finding whose pre-check fails is HALLUCINATED_REF, else FALSE_POSITIVE.
+repeated, shared, conflicting or unparsable block, or a correction that would fail the schema,
+applies nothing for that id and lists it for re-dispatch; the blocks it was listed over stop
+counting, so the re-dispatch reply decides. findings.json is rewritten in place; applied ids,
+voided restores and superseded replies go to <work_dir>/s10-applied.json, so a re-run applies each
+block once. A REJECTED finding whose pre-check fails is HALLUCINATED_REF, else FALSE_POSITIVE.
+Exits 2 when run.prior_runs is non-empty outside fresh mode and no prior run loads from --history.
 
 Prints `<id>: CORRECTED not applied: ...`, `id <old> -> <new>`, chain changes, a tally,
 `re-dispatch: <ids>`, `fresh s6: <ids>` (voided restores) and the validator's violations.
@@ -24,7 +27,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from check_snippets_match_source import check_finding  # noqa: E402
+from check_snippets_match_source import check_finding, skip_set  # noqa: E402
 from file_hash import hash_files  # noqa: E402
 from finding_id import chain_id, finding_id  # noqa: E402
 from prefilter import _confirmed, load_history  # noqa: E402
@@ -71,17 +74,17 @@ def blocks(text):
 
 
 def load_replies(work_dir):
-    """Every s10 reply's blocks, merged oldest first so the newest reply naming an id decides it."""
+    """{id: [(agent file name, its block lines or None), ...]} over every s10 reply that names the id."""
     adir = os.path.join(work_dir, "agents")
-    paths = [os.path.join(adir, n) for n in os.listdir(adir) if n.endswith(".json")] if os.path.isdir(adir) else []
     out = {}
-    for path in sorted(paths, key=lambda p: (os.path.getmtime(p), p)):
+    for name in sorted(os.listdir(adir)) if os.path.isdir(adir) else []:
         try:
-            rec = _load(path)
+            rec = _load(os.path.join(adir, name)) if name.endswith(".json") else None
         except (OSError, ValueError, RecursionError):
             continue
         if isinstance(rec, dict) and rec.get("type") == AGENT and isinstance(rec.get("text"), str):
-            out.update(blocks(rec["text"]))
+            for i, lines in blocks(rec["text"]).items():
+                out.setdefault(i, []).append((name, lines))
     return out
 
 
@@ -111,6 +114,26 @@ def correction(body):
         except (ValueError, RecursionError):
             pass
     return None
+
+
+def decide(fid, mentions):
+    """The one outcome every block for fid gives, CORRECTED as [(field, value)]; (None, None) if missing, broken or conflicting."""
+    found = set()
+    for _, lines in mentions:
+        kind, arg = verdict(lines or [])
+        if kind == "CORRECTED":
+            fixes = [correction(body) for body in arg]
+            for body, fix in zip(arg, fixes):
+                if fix is None:
+                    print("%s: CORRECTED not applied: %s" % (fid, body))
+            kind, arg = (None, None) if None in fixes else (kind, json.dumps(fixes, sort_keys=True))
+        if kind is None:
+            return None, None
+        found.add((kind, arg))
+    if len(found) != 1:
+        return None, None
+    kind, arg = found.pop()
+    return kind, json.loads(arg) if kind == "CORRECTED" else arg
 
 
 def _set(rec, field, value):
@@ -168,9 +191,38 @@ def _rejection(f, reason, bad_citation):
     return r
 
 
-def _errors(doc):
+def _correct(f, fixes, was_restored, target, held, docs, n, item):
+    """(corrected copy of f, whether it voids a restore); ValueError when a field is absent, a file unhashable or the schema fails."""
+    new, entries = copy.deepcopy(f), []
+    for field, value in fixes:
+        try:
+            entries.append({"field": field, "was": _set(new, field, value), "now": value, "stage": "s10"})
+        except (KeyError, TypeError):
+            raise ValueError("%s is not a field of the finding" % field)
+    roots = {field.split(".")[0] for field, _ in fixes}
+    voided = was_restored and bool(roots & VOIDS)
+    ver = new["verification"]
+    if voided:  # a voided restore inherits nothing (orchestrator-rules.md)
+        ver["verified_by"], ver["corrections"] = [], entries
+    else:
+        ver["corrections"] += entries
+    ver["verified_by"].append("s10")
+    err = _rehash(new, target) if roots & CITES else None
+    if err:
+        raise ValueError("cited_file_hashes: %s" % err)
+    nid = _new_id(new, held) if roots & ID_INPUTS else None
+    if nid:
+        new["id"] = nid
+        new["status"], new["first_seen_run"] = _history(nid, docs, n)
+    errs = []
+    validate_findings.walk(new, item, "/findings/%s" % f["id"], errs)
+    if errs:
+        raise ValueError("%s: %s" % errs[0])
+    return new, voided
+
+
+def _errors(doc, schema):
     """The validator's (pointer, message) violations for doc."""
-    schema = _load(SCHEMA)
     errs = []
     version = doc.get("schema_version") if isinstance(doc, dict) else None
     if isinstance(version, str) and version not in schema.get("x-known-versions", []):
@@ -181,29 +233,39 @@ def _errors(doc):
 
 
 def apply(path, work_dir, memory_dir=None):
-    doc = _load(path)
-    if _errors(doc):
+    doc, schema = _load(path), _load(SCHEMA)
+    if _errors(doc, schema):
         raise ValueError("%s fails validation; fix it before s10" % path)
     run = doc["run"]
     target = run["target_path"]
     if not os.path.isdir(target):
         raise ValueError("run.target_path is not a directory: %s" % target)
     docs, bad = load_history(memory_dir)
+    if run["mode"] != "fresh" and run["prior_runs"] and len(docs) == len(bad):
+        raise ValueError("run.prior_runs lists %d run(s) but no prior findings.json loaded from --history %s"
+                         % (len(run["prior_runs"]), memory_dir))
     if bad:
         print("unreadable history: %s" % " ".join(bad))
     docs = [] if run["mode"] == "fresh" else docs
-    skip_ids = {i for i in _work(work_dir, "s10-skip.json", []) if isinstance(i, str)}
-    restored = {r.get("id") for r in _work(work_dir, "s5.json", {}).get("restored", []) if isinstance(r, dict)}
-    done = {i for i in _work(work_dir, LEDGER, []) if isinstance(i, str)}
-    replies = load_replies(work_dir)
     findings, rejected = doc["findings"], doc["rejected"]
+    restored_recs = _work(work_dir, "s5.json", {}).get("restored", [])
+    restored = {r.get("id") for r in restored_recs if isinstance(r, dict)}
+    skip_ids = skip_set({i for i in _work(work_dir, "s10-skip.json", []) if isinstance(i, str)}, restored_recs, findings)
+    ledger = _work(work_dir, LEDGER, {})
+    if not isinstance(ledger, dict):
+        raise ValueError("%s in %s is not a ledger object" % (LEDGER, work_dir))
+    done, fresh = set(ledger.get("applied", [])), list(ledger.get("fresh_s6", []))
+    superseded = dict(ledger.get("superseded", {}))
+    replies = load_replies(work_dir)
+    # a re-dispatch supersedes the blocks it was issued over
+    live = {i: [m for m in ms if m[0] not in superseded.get(i, [])] for i, ms in replies.items()}
 
     bad_citation = {}
     for f in findings:
         problems = []
         check_finding(f, target, problems)
         bad_citation[f["id"]] = bool(problems)
-    # a pre-check violation or a reply voids the skip (cross-run.md s5)
+    # a pre-check violation, an s7 location or a reply voids the skip (cross-run.md s5)
     skipped = {f["id"] for f in findings if f["id"] in skip_ids - done
                and f["id"] not in replies and not bad_citation[f["id"]]}
     for f in findings:
@@ -211,24 +273,24 @@ def apply(path, work_dir, memory_dir=None):
             f["verification"]["verified_by"].append("s10-skipped-unchanged")
     doc["coverage"]["stage_counts"]["s10_skipped_unchanged"] = len(skipped)
 
-    renames, gone, redispatch, fresh = {}, set(), [], []
+    renames, gone, redispatch = {}, set(), []
     tally = {"VERIFIED": 0, "CORRECTED": 0, "REJECTED": 0}
+    item = schema["properties"]["findings"]["items"]
     for f in list(findings):
         fid = f["id"]
         if fid in done or fid in skipped:
             continue
-        kind, arg = verdict(replies.get(fid) or [])
+        kind, arg = decide(fid, live.get(fid, []))
         if kind == "CORRECTED":
-            new, entries = copy.deepcopy(f), []
-            for body in arg:
-                fix = correction(body)
-                try:
-                    entries.append({"field": fix[0], "was": _set(new, *fix), "now": fix[1], "stage": "s10"})
-                except (KeyError, TypeError):  # no JSON value (fix is None) or a field the finding lacks
-                    print("%s: CORRECTED not applied: %s" % (fid, body))
-                    kind = None
+            held = {x["id"] for x in findings + rejected if x is not f}
+            try:
+                new, voided = _correct(f, arg, fid in restored, target, held, docs, run["n"], item)
+            except ValueError as exc:
+                print("%s: CORRECTED not applied: %s" % (fid, exc))
+                kind = None
         if kind is None:
             redispatch.append(fid)
+            superseded[fid] = sorted({name for name, _ in replies.get(fid, [])})
             continue
         done.add(fid)
         tally[kind] += 1
@@ -236,32 +298,20 @@ def apply(path, work_dir, memory_dir=None):
             findings.remove(f)
             rejected.append(_rejection(f, arg, bad_citation[fid]))
             gone.add(fid)
-            continue
-        if kind == "CORRECTED":
-            roots = {e["field"].split(".")[0] for e in entries}
-            voided = fid in restored and bool(roots & VOIDS)
-            ver = new["verification"]
-            if voided:  # a voided restore inherits nothing (orchestrator-rules.md)
-                ver["verified_by"], ver["corrections"] = [], entries
-            else:
-                ver["corrections"] += entries
-            if roots & CITES:
-                err = _rehash(new, target)
-                if err:
-                    print("%s: cited_file_hashes not updated: %s" % (fid, err))
-            nid = _new_id(new, {x["id"] for x in findings + rejected if x is not f}) if roots & ID_INPUTS else None
-            if nid:
-                print("id %s -> %s" % (fid, nid))
-                if "-" in nid:
-                    doc["coverage"]["truncation_notes"].append("s10: %s recomputed onto a held id, now %s" % (fid, nid))
-                new["id"], renames[fid] = nid, nid
-                new["status"], new["first_seen_run"] = _history(nid, docs, run["n"])
-                done.add(nid)
+        elif kind == "VERIFIED":
+            f["verification"]["verified_by"].append("s10")
+        else:
+            if new["id"] != fid:
+                print("id %s -> %s" % (fid, new["id"]))
+                if "-" in new["id"]:
+                    doc["coverage"]["truncation_notes"].append(
+                        "s10: %s recomputed onto a held id, now %s" % (fid, new["id"]))
+                renames[fid] = new["id"]
+                done.add(new["id"])
             if voided:
                 fresh.append(new["id"])
             f.clear()
             f.update(new)
-        f["verification"]["verified_by"].append("s10")
 
     for ch in list(doc["chains"]):
         steps = [renames.get(s, s) for s in ch["steps"] if s not in gone]
@@ -283,7 +333,7 @@ def apply(path, work_dir, memory_dir=None):
         json.dump(doc, fh, indent=2)
     os.replace(tmp, path)
     with open(os.path.join(work_dir, LEDGER), "w", encoding="utf-8") as fh:
-        json.dump(sorted(done), fh)
+        json.dump({"applied": sorted(done), "fresh_s6": fresh, "superseded": superseded}, fh, indent=2)
 
     print("verified %d, corrected %d, rejected %d, skipped %d" % (
         tally["VERIFIED"], tally["CORRECTED"], tally["REJECTED"], len(skipped)))
@@ -291,7 +341,7 @@ def apply(path, work_dir, memory_dir=None):
         print("re-dispatch: %s" % " ".join(redispatch))
     if fresh:
         print("fresh s6: %s" % " ".join(fresh))
-    errs = _errors(doc)
+    errs = _errors(doc, schema)
     for ptr, msg in errs:
         print("%s: %s" % (ptr or "/", msg))
     if errs:

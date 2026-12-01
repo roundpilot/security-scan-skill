@@ -15,7 +15,8 @@ thing on the line after an `=` or `:` outside any quoted literal, for a single
 unquoted token (a trailing comment aside).
 
 Usage: python check_snippets_match_source.py <findings.json> <target-repo-root> [--windows [N]]
-       python check_snippets_match_source.py <findings.json> <target-repo-root> --write-bundles <dir> [--skip-ids <file>]
+       python check_snippets_match_source.py <findings.json> <target-repo-root> --write-bundles <dir>
+              [--skip-ids <file> --restored <s5.json>]
 Exit:  0 clean | 1 with one line per violation (finding id, field, and what
        was wrong) | 2 on execution error.
 
@@ -27,7 +28,8 @@ every line from line_start to line_end, as `### <path>:<first>-<last>` blocks
 --write-bundles <dir> clears <dir>/group-*.json and writes one s10 bundle per group of up to five
 findings citing the same `file`: {"findings", "precheck", "ranges": [{"path", "start", "end"}]}, the
 ranges being the --windows lines merged across the group. Bundles hold no source text. A finding
-listed in the --skip-ids JSON list is left out unless it has a violation. A `commit` finding gets
+listed in the --skip-ids JSON list is left out unless it has a violation or its also_seen_at differs
+from its record in the --restored s5.json (s7 gave it a location). A `commit` finding gets
 "commit_check": "pass"|"fail" and adds no ranges. Stdout is the violation lines, then one
 `group-<k>: <ids>` line per bundle.
 
@@ -46,7 +48,7 @@ from file_hash import git_blob  # noqa: E402
 DEFAULT_RADIUS = 30
 GROUP_MAX = 5
 USAGE = ("usage: check_snippets_match_source.py <findings.json> <target-repo-root> "
-         "[--windows [N] | --write-bundles <dir> [--skip-ids <file>]]")
+         "[--windows [N] | --write-bundles <dir> [--skip-ids <file> --restored <s5.json>]]")
 MAX_LINE = 500
 REDACTED = "[REDACTED]"  # stands for a credential value in a snippet line
 UNQUOTED_TOKEN = r"[^\s\"'`()\[\]{}#][^\s\"'`()\[\]{}]*"  # one value token, not a comment or code
@@ -338,6 +340,13 @@ def windows_for_finding(finding: dict, target_root: str, radius: int = DEFAULT_R
     return "\n\n".join(blocks)
 
 
+def skip_set(skip_ids, restored, findings):
+    """The skip-file ids s10 may still skip: restored records whose also_seen_at s7 left unchanged (cross-run.md s5)."""
+    before = {r["id"]: r.get("also_seen_at") for r in restored if isinstance(r, dict) and isinstance(r.get("id"), str)}
+    return {f["id"] for f in findings if isinstance(f, dict) and isinstance(f.get("id"), str)
+            and f["id"] in skip_ids and f["id"] in before and f.get("also_seen_at") == before[f["id"]]}
+
+
 def write_bundles(checked, target_root, out_dir, skip_ids=frozenset()):
     """Write the s10 bundles for [(finding, its violation lines)] into out_dir; return each group's ids."""
     by_file = {}
@@ -375,28 +384,29 @@ def _window_section(finding, target_root, radius):
 
 
 def _parse_args(argv):
-    """Return (findings_path, target_root, radius or None, bundle_dir or None, skip_ids_path or None); ValueError on bad usage."""
+    """Return (findings_path, target_root, radius, bundle_dir, skip_ids_path, s5_path), unset ones None; ValueError on bad usage."""
     if len(argv) < 3:
         raise ValueError("missing arguments")
     flags = argv[3:]
     if not flags:
-        return argv[1], argv[2], None, None, None
-    if flags[0] == "--write-bundles" and len(flags) in (2, 4):
-        if len(flags) == 4 and flags[2] != "--skip-ids":
+        return argv[1], argv[2], None, None, None, None
+    if flags[0] == "--write-bundles":
+        opts = dict(zip(flags[::2], flags[1::2]))
+        if len(flags) % 2 or len(opts) != len(flags) // 2 or set(opts) - {"--write-bundles", "--skip-ids", "--restored"}:
             raise ValueError("unknown arguments")
-        return argv[1], argv[2], None, flags[1], flags[3] if len(flags) == 4 else None
+        return argv[1], argv[2], None, opts["--write-bundles"], opts.get("--skip-ids"), opts.get("--restored")
     if flags[0] != "--windows" or len(flags) > 2:
         raise ValueError("unknown arguments")
     if len(flags) == 1:
-        return argv[1], argv[2], DEFAULT_RADIUS, None, None
+        return argv[1], argv[2], DEFAULT_RADIUS, None, None, None
     if not (flags[1].isascii() and flags[1].isdigit()):
         raise ValueError("radius must be a non-negative integer")
-    return argv[1], argv[2], int(flags[1]), None, None
+    return argv[1], argv[2], int(flags[1]), None, None, None
 
 
 def main(argv):
     try:
-        findings_path, target_root, radius, bundle_dir, skip_path = _parse_args(argv)
+        findings_path, target_root, radius, bundle_dir, skip_path, s5_path = _parse_args(argv)
     except ValueError:
         print(USAGE, file=sys.stderr)
         return 2
@@ -406,10 +416,13 @@ def main(argv):
     try:
         with open(findings_path, encoding="utf-8") as fh:
             doc = json.load(fh)
-        skip_ids = []
+        skip_ids, s5 = [], {}
         if skip_path is not None:
             with open(skip_path, encoding="utf-8") as fh:
                 skip_ids = json.load(fh)
+        if s5_path is not None:
+            with open(s5_path, encoding="utf-8") as fh:
+                s5 = json.load(fh)
     except (OSError, ValueError, RecursionError) as exc:
         print("error: %s" % exc, file=sys.stderr)
         return 2
@@ -417,8 +430,8 @@ def main(argv):
     if not isinstance(doc, dict) or not isinstance(doc.get("findings"), list):
         print("error: %s has no findings[] array" % findings_path, file=sys.stderr)
         return 2
-    if not isinstance(skip_ids, list):
-        print("error: %s is not a JSON list of ids" % skip_path, file=sys.stderr)
+    if not isinstance(skip_ids, list) or not isinstance(s5, dict) or not isinstance(s5.get("restored", []), list):
+        print("error: --skip-ids needs a JSON list, --restored an s5.json with a restored list", file=sys.stderr)
         return 2
     findings = doc["findings"]
 
@@ -437,7 +450,8 @@ def main(argv):
             if radius is not None:
                 sections.append(_window_section(finding, target_root, radius))
         if bundle_dir is not None:
-            groups = write_bundles(checked, target_root, bundle_dir, {i for i in skip_ids if isinstance(i, str)})
+            skip = skip_set({i for i in skip_ids if isinstance(i, str)}, s5.get("restored", []), findings)
+            groups = write_bundles(checked, target_root, bundle_dir, skip)
     except OSError as exc:
         print("error: %s" % exc, file=sys.stderr)
         return 2

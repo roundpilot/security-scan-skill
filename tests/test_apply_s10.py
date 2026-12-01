@@ -58,10 +58,10 @@ class Base(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def write_doc(self, findings, mode="additive", rejected=()):
+    def write_doc(self, findings, mode="additive", rejected=(), prior_runs=()):
         with open(FIXTURE, encoding="utf-8") as fh:
             doc = json.load(fh)
-        doc["run"].update(target_path=self.target, n=2, mode=mode)
+        doc["run"].update(target_path=self.target, n=2, mode=mode, prior_runs=list(prior_runs))
         doc["findings"] = copy.deepcopy(findings)
         doc["rejected"] = list(rejected)
         steps = [f["id"] for f in findings]
@@ -69,13 +69,18 @@ class Base(unittest.TestCase):
         with open(self.path, "w", encoding="utf-8") as fh:
             json.dump(doc, fh)
 
-    def reply(self, text, name="s10a", age=0):
-        path = os.path.join(self.work, "agents", name + ".json")
-        with open(path, "w", encoding="utf-8") as fh:
+    def reply(self, text, name="s10a"):
+        with open(os.path.join(self.work, "agents", name + ".json"), "w", encoding="utf-8") as fh:
             json.dump({"type": "security-scan:s10", "status": "ok", "text": text, "result": None,
                        "injection": [], "masked": False}, fh)
-        stamp = time.time() - 100 + age  # later age means a newer reply
-        os.utime(path, (stamp, stamp))
+
+    def reset(self, findings):
+        """A fresh document and work directory: no replies, no ledger."""
+        self.write_doc(findings)
+        for name in os.listdir(os.path.join(self.work, "agents")):
+            os.remove(os.path.join(self.work, "agents", name))
+        if os.path.exists(os.path.join(self.work, "s10-applied.json")):
+            os.remove(os.path.join(self.work, "s10-applied.json"))
 
     def write_work(self, name, data):
         with open(os.path.join(self.work, name), "w", encoding="utf-8") as fh:
@@ -183,7 +188,7 @@ class TestBlocks(Base):
                  "no outcome": "ID: {a}\nlooks fine\nID: {b}\nVERIFIED!\n"}
         for label, text in cases.items():
             with self.subTest(label):
-                self.write_doc([self.a, self.b])
+                self.reset([self.a, self.b])
                 self.reply(text.format(a=A_ID, b=B_ID))
                 code, out, doc = self.apply()
                 self.assertEqual(code, 0, out)
@@ -202,9 +207,9 @@ class TestBlocks(Base):
         self.assertIn("re-dispatch: %s" % B_ID, out.splitlines())
 
     def test_rerun_applies_each_block_once(self):
-        self.reply("ID: %s\nVERIFIED\n" % A_ID, name="first", age=0)
+        self.reply("ID: %s\nVERIFIED\n" % A_ID, name="first")
         self.apply()
-        self.reply("ID: %s\nCORRECTED: sink_symbol: moved -> \"handler\"\n" % B_ID, name="again", age=5)
+        self.reply("ID: %s\nCORRECTED: sink_symbol: moved -> \"handler\"\n" % B_ID, name="again")
         code, out, doc = self.apply()
         self.assertEqual(code, 0, out)
         new = finding_id("app.py", "CWE-78", "handler")
@@ -215,11 +220,19 @@ class TestBlocks(Base):
         self.assertEqual((code, again), (0, doc))
         self.assertNotIn("re-dispatch", out)
 
-    def test_newer_reply_decides(self):
-        self.reply("ID: %s\nVERIFIED\nID: %s\nVERIFIED\nVERIFIED\n" % (A_ID, B_ID), name="old", age=0)
-        self.reply("ID: %s\nREJECTED: unreachable\n" % B_ID, name="new", age=5)
+    def test_conflicting_blocks_wait_for_the_redispatch(self):
+        self.reply("ID: %s\nVERIFIED\nID: %s\nVERIFIED\n" % (A_ID, B_ID), name="one")
+        self.reply("ID: %s\nREJECTED: unreachable\nID: %s\nVERIFIED\n" % (B_ID, A_ID), name="two")
         code, out, doc = self.apply()
         self.assertEqual(code, 0, out)
+        self.assertIn("re-dispatch: %s" % B_ID, out.splitlines())  # agreeing blocks for A apply
+        self.assertEqual(self.byid(doc)[B_ID], self.b)
+        self.assertEqual(self.byid(doc)[A_ID]["verification"]["verified_by"], ["s6", "s10"])
+        # the blocks a re-dispatch was issued over no longer count: only the new reply decides
+        self.reply("ID: %s\nREJECTED: unreachable\n" % B_ID, name="three")
+        code, out, doc = self.apply()
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("re-dispatch", out)
         self.assertEqual([r["id"] for r in doc["rejected"]], [B_ID])
 
 
@@ -229,6 +242,7 @@ class TestSkipAndHistory(Base):
         self.b["code_snippet"] = "os.system(y)"  # fails the pre-check, which voids the skip
         self.write_doc([self.a, self.b])
         self.write_work("s10-skip.json", [A_ID, B_ID])
+        self.write_work("s5.json", {"restored": [self.a, self.b]})
         for _ in range(2):
             code, out, doc = self.apply()
             self.assertEqual(code, 0, out)
@@ -253,6 +267,39 @@ class TestSkipAndHistory(Base):
             {"field": "sink_ref", "was": "app.py:2", "now": "app.py:1", "stage": "s10"}]})
         self.assertEqual(b["verification"]["verified_by"], ["s6", "s10", "s10"])
         self.assertIn("fresh s6: %s" % A_ID, out.splitlines())
+        code, out, again = self.apply()  # a re-run still names the voided restore
+        self.assertEqual((code, again), (0, doc))
+        self.assertIn("fresh s6: %s" % A_ID, out.splitlines())
+
+    def test_s7_also_seen_at_voids_skip(self):
+        self.write_work("s10-skip.json", [A_ID, B_ID])
+        self.write_work("s5.json", {"restored": [self.a, self.b]})
+        self.b["also_seen_at"] = ["app.py:5"]  # s7 collapsed a new location into the restored record
+        self.write_doc([self.a, self.b])
+        code, out, doc = self.apply()
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.byid(doc)[B_ID]["verification"]["verified_by"], ["s6"])
+        self.assertEqual(doc["coverage"]["stage_counts"]["s10_skipped_unchanged"], 1)
+        self.assertIn("re-dispatch: %s" % B_ID, out.splitlines())
+
+    def test_history_required_when_prior_runs_listed(self):
+        mem = os.path.join(self.tmp.name, "memory")
+        os.makedirs(os.path.join(mem, "run-1"))
+        with open(os.path.join(mem, "run-1", "findings.json"), "w", encoding="utf-8") as fh:
+            fh.write("{not json")
+        self.write_doc([self.a, self.b], prior_runs=[{"n": 1, "date": "2026-11-01", "findings_count": 1}])
+        self.reply("ID: %s\nVERIFIED\nID: %s\nVERIFIED\n" % (A_ID, B_ID))
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            for extra in ([], ["--history", os.path.join(self.tmp.name, "nowhere")], ["--history", mem]):
+                with self.subTest(extra=extra):
+                    code, out, doc = self.apply(*extra)
+                    self.assertEqual(code, 2, out)
+                    self.assertEqual(doc["findings"], [self.a, self.b])
+        self.assertIn("no prior findings.json", err.getvalue())
+        with open(os.path.join(mem, "run-1", "findings.json"), "w", encoding="utf-8") as fh:
+            json.dump({"findings": [], "rejected": []}, fh)
+        self.assertEqual(self.apply("--history", mem)[0], 0)
 
     def test_apparently_fixed_and_status_from_history(self):
         mem = os.path.join(self.tmp.name, "memory")
@@ -281,12 +328,25 @@ class TestSkipAndHistory(Base):
 
 
 class TestExit(Base):
-    def test_validation_failure_exits_1(self):
+    def test_correction_failing_the_schema_is_not_applied(self):
         self.reply("ID: %s\nCORRECTED: confidence.score: overstated -> 7\nID: %s\nVERIFIED\n" % (A_ID, B_ID))
         code, out, doc = self.apply()
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.byid(doc)[A_ID], self.a)
+        self.assertIn("re-dispatch: %s" % A_ID, out.splitlines())
+        self.assertIn("%s: CORRECTED not applied: /findings/%s/confidence/score" % (A_ID, A_ID), out)
+
+    def test_validation_failure_exits_1(self):
+        mem = os.path.join(self.tmp.name, "memory")
+        os.makedirs(os.path.join(mem, "run-1"))
+        bogus = dict(self.a, id="not-an-id")  # a malformed prior id lands in run.apparently_fixed
+        with open(os.path.join(mem, "run-1", "findings.json"), "w", encoding="utf-8") as fh:
+            json.dump({"findings": [bogus], "rejected": []}, fh)
+        self.reply("ID: %s\nVERIFIED\nID: %s\nVERIFIED\n" % (A_ID, B_ID))
+        code, out, doc = self.apply("--history", mem)
         self.assertEqual(code, 1, out)
-        self.assertEqual(self.byid(doc)[A_ID]["confidence"]["score"], 7)
-        self.assertIn("/findings/0/confidence/score", out)
+        self.assertEqual(doc["run"]["apparently_fixed"], ["not-an-id"])
+        self.assertIn("/run/apparently_fixed/0", out)
 
     def test_bad_input_exits_2(self):
         with open(self.path, "w", encoding="utf-8") as fh:

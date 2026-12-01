@@ -80,6 +80,13 @@ def main():
                 problems.append("agents/s4.md does not name scan-prep.json")
         if stage == "s10" and ("-> <value>" not in agent or "must parse as JSON" not in agent):
             problems.append("agents/s10.md lacks `-> <value>` or `must parse as JSON`")
+        # apply_s10 and the s9 assembler attribute verdicts only through ID: blocks
+        blocks = {"s6": "In every reply, a single finding included, write those two lines once per id, each "
+                        "preceded by `ID: <id>`.",
+                  "s10": "In every reply, a single finding included, write one block per id: `ID: <id>`, "
+                         "then exactly one of the three outcomes above"}
+        if stage in blocks and blocks[stage] not in " ".join(agent.split()):
+            problems.append("agents/%s lacks the every-reply `ID: <id>` block rule" % name)
     for doc in [os.path.join(AGENTS, "%s.md" % s) for s in ("s4", "s6", "s10")] + [os.path.join(SKILL_DIR, "references", "orchestrator-rules.md")]:
         with open(doc, encoding="utf-8") as fh:
             if NOTICE not in fh.read():
