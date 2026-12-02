@@ -572,6 +572,13 @@ CORPUS = [
     ("Makefile", "\tDB_PASSWORD=%s; ./run" % S2, "\tDB_PASSWORD=[REDACTED]; ./run", S2),
     ("app/x.py", 'PROXY = "user:%s@proxy.corp:3128"' % S2, 'PROXY = "user:[REDACTED]@proxy.corp:3128"', S2),
     ("app/x.py", 'xmpp = "xmpp:user@example.com"', None, None),
+    # breaker B4: a reference after a scheme word stays only as the whole rest, with no literal
+    ("config/a.yml", "Authorization: Bearer ${{ secrets.X }}%s" % S2, "Authorization: Bearer [REDACTED]", S2),
+    ("config/a.yml", "Authorization: Bearer {{ a }} {{ pw | default('%s') }}" % S2,
+     "Authorization: Bearer {{ a }} {{ pw | default('[REDACTED]') }}", S2),
+    ("app/x.py", 'h = {"Authorization": "Bearer " + os.getenv("T", "%s")}' % S2,
+     'h = {"Authorization": "Bearer " + os.getenv("T", "[REDACTED]")}', S2),
+    ("config/a.yml", "Authorization: Bearer {{ a }} {{ b }}", None, None),
 ]
 
 # (file, text, expected masked text, credential values): values that span lines
@@ -2075,7 +2082,7 @@ def _frozen_rows():
 
 PROBES = _frozen_rows()
 # rows a round has yet to fix, each failing until its fix lands: the breaker rulings not yet landed
-PROBE_XFAIL = [(p, t) for k in ("B4", "B5") for p, t, _ in _BREAKER[k]]
+PROBE_XFAIL = [(p, t) for k in ("B5",) for p, t, _ in _BREAKER[k]]
 # accepted: forms deferred in task-R-fix2.md (positional credentials, initialisers, Terraform defaults, split
 # JSON pairs, whitespace .properties, list items, JS regex literals)
 PROBE_DEFERRED = [
@@ -2333,7 +2340,9 @@ class FrozenProbes(unittest.TestCase):
             _R("app/x.py", "{{", 'password = "\'" + "', '"'), _R("app/x.py", "{{", "password = '"),
             _R("config/a.yml", "{{ a ", 'password: "', "'x'\""), _R("app/x.py", "{{ a ", 'password = "', "'x'\""),
             _R("README.md", "**password**=a "), _R("README.md", "password = a "),
-            _R("app/x.py", 'password = "{" '), _R("app/x.py", 'password = "#{a("')])  # B3.1 interpolations
+            _R("app/x.py", 'password = "{" '), _R("app/x.py", 'password = "#{a("'),  # B3.1 interpolations
+            _R("app/x.py", 'password = "a" + os.getenv("T", "a", '), _R("a.yml", "Authorization: Bearer ${X}y "),
+            _R("a.yml", "Authorization: Bearer {{ 'a' }} ")])  # B4 references and lookups after a scheme
 
     def test_context_line_keeps_each_rows_verdict(self):
         # task-R-fix5.md N1.5: a line before a row never changes it (a secret stays masked, other rows unchanged)

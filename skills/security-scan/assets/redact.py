@@ -74,7 +74,6 @@ _AUTH_PARAMS = {"realm", "charset", "error", "scope", "error_description", "erro
 _DIGEST_VALUE = r'[ \t]*=[ \t]*(?:(\\?")((?:[^"\\]|\\[^"]){0,1000})\1|([^\s,"\\]+))'  # "x", \"x\" (escaped JSON), x
 _DIGEST = re.compile(r"\b(?:response|password)" + _DIGEST_VALUE, re.I)
 _DIGEST_AUTHZ = re.compile(r"\b(?:response|password|username)" + _DIGEST_VALUE, re.I)
-_TEMPLATE_AT = re.compile(r"\$?\{\{[^{}\n]{0,200}\}\}")
 _PEM_BEGIN = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")
 _PEM_LINE = re.compile(r"[A-Za-z0-9+/=]*|[A-Za-z][A-Za-z0-9-]*:(?:\s.*)?")
 _PEM_BODY = re.compile(r"[A-Za-z0-9+/=]+")
@@ -87,6 +86,7 @@ _PEM_IN = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----\\[rn](?=(?:\\[rn])*[A-
 _PH = (r"%(?:\([\w.]*\))?[-#0 +]*\d*(?:\.\d+)?[a-zA-Z]|(?<!\$)\{[^{}]*\}|\$\{[\w.]+\}|\$?\{\{[^{}]*\}\}"
        r"|\$[A-Z_][A-Z0-9_]*(?![\w$])|#\{[^{}]*\}|<[A-Za-z_][\w -]*>")
 _PLACEHOLDER = re.compile(r"(?:(?i:Bearer|Basic|Token|Digest)\b)?(?:\s|%s)*" % _PH)
+_ONE_PH = re.compile(_PH)
 _SQL_PLACEHOLDER = re.compile(r"(?:%s|\?|:[A-Za-z_]\w*|\$\d+|@[A-Za-z_]\w*)+" % _PH)
 # evidence a reader needs and no secret: enums, references, paths, versions, dotted identifiers
 _ENUMS = {"true", "false", "yes", "no", "on", "off", "enabled", "disabled", "none", "null", "nil", "inherit",
@@ -431,6 +431,20 @@ def _template_values(body):
     return out
 
 
+def _template_run(t, v, r):
+    """End of the run of {{ }} blocks, references, placeholders and spaces from v, before r: walked once, so it stops
+    at the first other word."""
+    while v < r:
+        m = _TEMPLATE.match(t, v, r) or _REFERENCE.match(t, v, r) or _ONE_PH.match(t, v, r)
+        if m and m.end() > v:
+            v = m.end()
+        elif t[v].isspace():
+            v += 1
+        else:
+            break
+    return v
+
+
 def _template_literals(body):
     """(start, end) of the literals to mask in a value made of {{ }} blocks, with spaces, a scheme word or other
     placeholders between them: every block's values ([] when no block holds a literal); None for any other value."""
@@ -500,7 +514,7 @@ def _edits(ln, kind, after_call=None):
                 return
         edits.append((s, e))
 
-    eqs, digested = [], {False: (n, n), True: (n, n)}
+    eqs, digested, defaults = [], {False: (n, n), True: (n, n)}, [0]
 
     def scheme(s, end, authz=False):
         """Mask the credential after a capitalised auth scheme word at s, before end (Digest: its credential
@@ -520,9 +534,19 @@ def _edits(ln, kind, after_call=None):
                 value(d.start(g), d.end(g), evidence=False)
             digested[authz] = (a, max(b, end)) if a <= v < b else (v, end)
             return True
-        ref = _TEMPLATE_AT.match(t, v, end)
-        if ref and not re.search(r"[\"']", ref.group()):  # ${{ secrets.X }} is a reference
-            return "ref"
+        ref = _REFERENCE.match(t, v, end) or _TEMPLATE.match(t, v, end)
+        if ref:  # a reference is kept only as the whole rest of the value, a template's literals going; else it goes
+            r = end
+            while r > v and t[r - 1] in " \t\"',;":
+                r -= 1
+            if _template_run(t, v, r) == r:  # ${{ secrets.X }}, {{ a }} {{ pw | default('x') }}
+                edits.extend((v + a, v + b) for a, b in _template_literals(t[v:r]) or () if t[v + a:v + b] != MARK)
+                return "ref"
+            e = ref.end()
+            while e < end and not t[e].isspace():
+                e += 1
+            value(v, e, evidence=False)  # ${{ secrets.X }}x, ${TOKEN} x: the reference and what is glued to it
+            return True
         e = v
         while e < end and not t[e].isspace():
             e += 1
@@ -665,14 +689,24 @@ def _edits(ln, kind, after_call=None):
         return sp[3]
 
     def joined(j, authz):
-        """Mask the literals joined to a credential literal ending at j: "a""b", "a" "b", "a" + "b"."""
+        """Mask the literals joined to a credential literal ending at j: "a""b", "a" "b", "a" + "b", and a lookup
+        call's defaults after a +: "Bearer " + os.getenv("T", "x")."""
         while j < n:
             g = _JOIN.match(t, j)
             if g.end() in ln.at and not ln.at[g.end()][4]:
                 lit(ln.at[g.end()], authz=authz)
                 j = ln.at[g.end()][3]
-            else:
-                return
+                continue
+            call = _LEAD_CALL.match(t, g.end()) if "+" in t[j:g.end()] else None
+            if call and _LOOKUP.search(call.group(1) + "("):
+                close = ln.close_of(call.end() - 1)
+                k = bisect.bisect_left(ln.top_starts, call.end()) + 1  # its first literal is the name looked up
+                k = max(k, defaults[0])  # literals an earlier call's walk passed are masked already
+                while k < len(ln.tops) and ln.tops[k][3] <= close:
+                    lit(ln.tops[k])
+                    k += 1
+                defaults[0] = k
+            return
 
     # rule 4: a credential shape; a literal holding one loses its whole contents
     for m in list(_TOKEN_SHAPE.finditer(t)) + list(_PEM_IN.finditer(t)):
