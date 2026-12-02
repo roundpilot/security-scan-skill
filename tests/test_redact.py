@@ -2178,7 +2178,7 @@ def _frozen_rows():
 
 PROBES = _frozen_rows()
 # rows a round has yet to fix, each failing until its fix lands (task-R-batch.md: each form's masked rows)
-PROBE_XFAIL = [(p, t) for f in ("F4", "F5") for p, t, s in _BATCH[f] if s]
+PROBE_XFAIL = [(p, t) for f in ("F5",) for p, t, s in _BATCH[f] if s]
 # accepted: forms deferred in task-R-fix2.md (positional credentials, initialisers, split JSON pairs, whitespace
 # .properties, list items, JS regex literals)
 PROBE_DEFERRED = [
@@ -2449,6 +2449,10 @@ class FrozenProbes(unittest.TestCase):
             _R("main.tf", 'variable "db_password" { default = "x" }\n'), _R("main.tf", 'variable "db_password" {\n'),  # F3
             _R("main.tf", '  default = "x"\n', 'variable "db_password" {\n', "}\n"),
             ("main.tf", lambda n: _rep('variable "db_password" {\n', n // 2) + _rep("}\n", n // 2)),
+            _R("cli.py", 'parser.add_argument("--password", default="x"); '), _R("cli.py", '"--token", default="x", ',  # F4
+                                                                                 "typer.Option(", ")"),
+            _R("cli.py", '    default="x",\n', 'parser.add_argument(\n    "--password",\n', ")\n"),
+            ("cli.py", lambda n: _rep('parser.add_argument(\n    "--password",\n', n // 2) + _rep(")\n", n // 2)),
         ])
 
     def test_context_line_keeps_each_rows_verdict(self):
