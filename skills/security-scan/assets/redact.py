@@ -57,7 +57,8 @@ _LOGGY = re.compile(r"(?:^|\.)(?:log\w*|\w*print\w*|echo|puts|warn\w*|info|debug
                     r"|exception|option|add_argument|argument)$", re.I)
 _KEYWORDS = {"if", "elif", "while", "for", "return", "and", "or", "not", "in", "switch", "case", "catch", "with"}
 _ARG_LINE = re.compile(r"\s*([\"'])([\w.$-]+)\1\s*,")
-_DSN = re.compile(r"[\w.%+-]+:([^\s@/:\"'`\\]+)@(?:\w*\(|/)")  # root:password@tcp(db:3306)/app, not mailto:u@host
+# root:password@tcp(db:3306)/app, user:pw@proxy:3128, admin:pw@cluster0.mongodb.net/app; not mailto:user@example.com
+_DSN = re.compile(r"[\w.%+-]+:([^\s@/:\"'`\\]+)@(?:\w*\(|/|[\w.-]+(?::\d+|/))")
 _TOKEN_SHAPE = re.compile(
     r"gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|[sr]k_(?:live|test)_[A-Za-z0-9]{8,}"
     r"|sk-(?=[A-Za-z0-9_-]{0,200}\d)[A-Za-z0-9_-]{20,}|A[KS]IA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}"
@@ -477,7 +478,9 @@ def _edits(ln, kind, after_call=None):
     line_kind = kind if kind != "dockerfile" else "config" if _DOCKER_ENV.match(t) else "code"
     # what follows a value's closing quote: in code, markup and prose only an adjacent literal; in a shell or make value
     # every word character up to an operator; in a config value all of it to the value's end
-    glue = "line" if line_kind in _CONFIG_KINDS else "shell" if line_kind in ("shell", "make") else None
+    recipe = line_kind == "make" and t.startswith("\t")  # a make recipe line is shell; an assignment takes the line
+    glue = "line" if line_kind in _CONFIG_KINDS or line_kind == "make" and not recipe else \
+        "shell" if line_kind in ("shell", "make") else None
 
     def value(s, e, sql=False, check=True, evidence=True):
         body = t[s:e]
@@ -640,6 +643,27 @@ def _edits(ln, kind, after_call=None):
             k -= 1
         return "" if t[k:j] in _KEYWORDS else t[k:j]
 
+    def interpolated(sp):
+        """End of the string a value literal sp starts. When an inner quote cut an interpolation its contents open
+        ("#{ENV.fetch(" of "#{ENV.fetch("PW", "x")}"), the string runs on past the inner literals to its own closing
+        quote, all of it masked."""
+        d = sum(t.count(c, sp[1], sp[2]) for c in "([{") - sum(t.count(c, sp[1], sp[2]) for c in ")]}")
+        j, q, lim = sp[2], t[sp[2]:sp[2] + 1], min(n, sp[2] + 400)  # shortcut: 400 characters, which keeps it linear
+        while d > 0 and q in ("'", '"', "`") and j < lim:
+            c = t[j]
+            if c in "\"'`":  # an inner literal
+                j = t.find(c, j + 1, lim) + 1 or lim
+                continue
+            d, j = d + (c in "([{") - (c in ")]}"), j + 1
+            if d == 0:  # the string's text after the interpolation: its closing quote, or another interpolation
+                while j < lim and t[j] not in (q, "{"):
+                    j += 1
+                if j < lim and t[j] == q:
+                    edits.append((sp[1], j))
+                    return j + 1
+                d, j = 1, j + 1
+        return sp[3]
+
     def joined(j, authz):
         """Mask the literals joined to a credential literal ending at j: "a""b", "a" "b", "a" + "b"."""
         while j < n:
@@ -756,7 +780,7 @@ def _edits(ln, kind, after_call=None):
             authz = _authz(m.group())
             if v in ln.at:
                 lit(ln.at[v], authz=authz)
-                joined(ln.at[v][3], authz)
+                joined(interpolated(ln.at[v]), authz)
             elif o in ("=", ":", ":=") and v < n and t[v] in "([" and v >= bracketed:
                 bracketed = ln.close_of(v)  # each bracket's literals once: a nested name's lie within
                 for sp in ln.tops[bisect.bisect_right(ln.top_starts, v):]:
@@ -876,7 +900,7 @@ def _edits(ln, kind, after_call=None):
                     k = bisect.bisect_right(ln.starts, m.end()) - 1
                     for a, b in [(m.end(), ln.ws[k][1])] + ln.ws[k + 1:bisect.bisect_left(ln.starts, e)]:
                         tok(a, min(b, e), check=False)
-    if line_kind == "make":
+    if line_kind == "make" and not recipe:
         m = _MAKE.match(t)
         if m and _sensitive(m.group(1)):
             value_at(m.end(), single=False, authz=_authz(m.group(1)))

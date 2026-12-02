@@ -564,6 +564,14 @@ CORPUS = [
     ("app/x.py", 'r.headers.set("X-Auth-User", "admin")', None, None),
     ("app/x.py", 'KEY = b"%s"' % S2, 'KEY = b"[REDACTED]"', S2),
     ("app/x.py", 'KEYS = ["%s"]' % S2, 'KEYS = ["[REDACTED]"]', S2),
+    # breaker B3: an interpolation cut by inner quotes is one value; a make assignment takes its line, a recipe line
+    # stays shell; a DSN needs no scheme
+    ("config/x.rb", 'password = "#{ENV.fetch("DB_PASSWORD", "%s")}"' % S2, 'password = "[REDACTED]"', S2),
+    ("src/a.php", '$password = "{$cfg["pw"]}%s";' % S2, '$password = "[REDACTED]";', S2),
+    ("Makefile", "DB_PASSWORD := ab;%s # c" % S2, "DB_PASSWORD := [REDACTED] # c", S2),
+    ("Makefile", "\tDB_PASSWORD=%s; ./run" % S2, "\tDB_PASSWORD=[REDACTED]; ./run", S2),
+    ("app/x.py", 'PROXY = "user:%s@proxy.corp:3128"' % S2, 'PROXY = "user:[REDACTED]@proxy.corp:3128"', S2),
+    ("app/x.py", 'xmpp = "xmpp:user@example.com"', None, None),
 ]
 
 # (file, text, expected masked text, credential values): values that span lines
@@ -2067,7 +2075,7 @@ def _frozen_rows():
 
 PROBES = _frozen_rows()
 # rows a round has yet to fix, each failing until its fix lands: the breaker rulings not yet landed
-PROBE_XFAIL = [(p, t) for k in ("B3", "B4", "B5") for p, t, _ in _BREAKER[k]]
+PROBE_XFAIL = [(p, t) for k in ("B4", "B5") for p, t, _ in _BREAKER[k]]
 # accepted: forms deferred in task-R-fix2.md (positional credentials, initialisers, Terraform defaults, split
 # JSON pairs, whitespace .properties, list items, JS regex literals)
 PROBE_DEFERRED = [
@@ -2324,7 +2332,8 @@ class FrozenProbes(unittest.TestCase):
             _R("app/x.py", "TOKEN = \\\n"), ("src/a.js", lambda n: _rep("const TOKEN =\n  f([\n", n // 2) + _rep("]);\n", n // 2)),
             _R("app/x.py", "{{", 'password = "\'" + "', '"'), _R("app/x.py", "{{", "password = '"),
             _R("config/a.yml", "{{ a ", 'password: "', "'x'\""), _R("app/x.py", "{{ a ", 'password = "', "'x'\""),
-            _R("README.md", "**password**=a "), _R("README.md", "password = a ")])
+            _R("README.md", "**password**=a "), _R("README.md", "password = a "),
+            _R("app/x.py", 'password = "{" '), _R("app/x.py", 'password = "#{a("')])  # B3.1 interpolations
 
     def test_context_line_keeps_each_rows_verdict(self):
         # task-R-fix5.md N1.5: a line before a row never changes it (a secret stays masked, other rows unchanged)
