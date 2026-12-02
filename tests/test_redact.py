@@ -1620,6 +1620,281 @@ def _probe_rr3_ml4(run):
     ], "multi-line values (ml4)")
 
 
+# ---- round-5 probes (scratchpad rr5/ and g5/gem.py), frozen as rows ----
+S5 = "Vq8nXc3b" + "Lm5z"
+
+
+def _probe_rr5_pend(run):
+    s, jwt = S5, JWT
+    run([
+        ("src/auth.js", 'const auth = {\n  token: process.env.GH_TOKEN || "%s",\n};' % GH, GH),
+        ("src/auth.js", 'const auth = {\n  password: getPw() ?? "%s",\n};' % s, s),
+        ("src/auth.js", 'const authConfig = {\n  url: "postgres://app:%s@db/app",\n};' % s, s),
+        ("src/auth.js", 'const authConfig = {\n  headers: { Authorization: getAuth() },\n  aws: AWS.config.update({ '
+                        'accessKeyId: k, secretAccessKey: s }),\n  key: "%s",\n};' % AKIA, AKIA),
+        ("src/auth.ts", 'export const authOptions = {\n  providers: [\n    Credentials({\n      async authorize(c) {\n'
+                        '        if (c.password === process.env.PW || c.password === "%s") return user;\n      },\n'
+                        '    }),\n  ],\n};' % s, s),
+        ("src/auth.ts", 'export const authOptions = {\n  callbacks: {\n    async jwt({ token }) {\n      const secret = "%s";\n'
+                        '      return sign(token, secret);\n    },\n  },\n};' % s, s),
+        ("app/settings.py", 'AUTH = {\n    "client": Client(secret="%s"),\n}' % s, s),
+        ("app/settings.py", 'JWT_AUTH = {\n    "JWT_SECRET_KEY": os.environ.get("JWT_SECRET", "%s"),\n}' % s, s),
+        ("app/settings.py", 'AUTH0 = {\n    "domain": "x.auth0.com",\n    "headers": {"X-Api-Key": API_KEY or "%s"},\n}' % s, s),
+        ("app/settings.py", 'AUTH = {\n    "dsn": f"postgresql://app:%s@db/app",\n}' % s, s),
+        ("src/a.go", 'var authConfig = map[string]string{\n\t"token": os.Getenv("T") + "%s",\n}' % s, s),
+        ("src/a.js", 'const API_KEYS = {\n  prod: process.env.K || "%s",\n};' % s, s),
+        ("src/a.js", 'const auth = {\n  cmd: "curl -H \'Authorization: Bearer %s\' x",\n};' % s, s),
+        ("src/a.js", 'const auth = {\n  env: "DB_PASSWORD=%s node app.js",\n};' % s, s),
+        ("src/a.js", 'const auth = {\n  // password: "%s"\n};' % s, s),
+        ("src/a.js", 'const auth = {\n  jwt: "%s",\n};' % jwt, jwt),
+        ("src/a.js", 'const API_TOKEN =\n  getToken(); const DB_PASSWORD = "%s";' % s, s),
+        ("app/x.py", 'password:\n    x = requests.get(u, headers={"Authorization": "Bearer %s"})' % s, s),
+        ("app/x.py", 'class TokenAuth:\n    API_KEY = "%s"' % s, s),
+        ("app/x.py", 'class PasswordConfig:\n    password = "%s"' % s, s),
+        ("app/x.py", 'class Credentials:\n    token = "%s"\n    user = "a"' % s, s),
+        ("app/x.py", 'class AuthSettings(BaseSettings):\n    secret_key: str = "%s"' % s, s),
+        ("app/x.py", 'class TokenAuth:\n    url = "https://u:%s@x/"' % s, s),
+        ("app/x.py", 'class SecretsConfig:\n    github = "%s"' % GH, GH),
+        ("app/x.py", 'if token:\n    headers = {"Authorization": "Bearer %s"}' % s, s),
+        ("app/x.py", 'for token in tokens:\n    requests.get(u, auth=("a", "b"), headers={"X-Api-Key": "%s"})' % s, s),
+        ("app/x.py", 'try:\n    pass\nexcept AuthError:\n    password = "%s"' % s, s),
+        ("app/x.py", 'with open(p) as token_file:\n    AWS = "%s"' % AKIA, AKIA),
+        ("app/x.py", 'if not api_key:\n    api_key = "%s"' % s, s),
+        ("app/x.py", 'if not password:\n    password = "%s"' % s, s),
+        ("src/a.ts", 'interface Auth {\n  token: string;\n}\nconst t = "%s";' % GH, GH),
+        ("src/a.ts", 'type Credentials = {\n  password: string;\n  apiKey: "%s";\n};' % s, s),
+        ("src/a.go", 'type Auth struct {\n\tToken string\n}\nvar k = "%s"' % AKIA, AKIA),
+        ("app/x.py", 'def get_token(self):\n    return "%s"' % s, s),
+        ("app/x.py", 'secrets = {\n    "github": "%s",\n}' % GH, GH),
+    ], "rr5 f_pend: lines inside multi-line state")
+    run([
+        ("app/settings.py", 'CREDENTIALS = {\n    "aws": {"key": os.getenv("AWS_KEY", "%s")},\n}' % AKIA, AKIA),
+        ("app/settings.py", 'credentials = {\n    "stripe": stripe_key or "%s",\n}' % LIVE, LIVE),
+        ("app/settings.py", 'if not settings.SECRET_KEY:\n    settings.SECRET_KEY = "%s"' % s, s),
+        ("app/settings.py", 'if not SECRET_KEY:\n    SECRET_KEY = "%s"' % s, s),
+        ("app/x.py", 'if not token:\n    token = os.getenv("TOKEN", "%s")' % s, s),
+        ("app/x.py", 'if api_key:\n    client = Client(api_key="%s")' % s, s),
+        ("config/x.rb", 'AUTH = {\n  token: ENV.fetch("TOKEN", "%s"),\n}' % s, s),
+        ("src/a.js", 'const secrets = {\n  stripe: "%s",\n};' % LIVE, LIVE),
+        ("src/a.js", 'const auth = {\n  db: "mongodb://admin:%s@db/app",\n};' % s, s),
+        ("src/a.js", 'const auth = {\n  user: "admin", pass: "%s",\n};' % s, s),
+        ("src/a.js", 'const auth = {\n  headers: { "X-Api-Key": key || "%s" },\n};' % s, s),
+    ], "rr5 f_pend2")
+
+
+def _probe_rr5_glue(run):
+    s = S5
+    run([
+        ("web.config", '<add key="ApiToken" value="%s"/>' % s, s),
+        ("app/App.config", '<add name="Db" connectionString="Server=db;Password=%s;"/>' % s, s),
+        ("config/a.xml", '<entry key="password" value="%s"/>' % s, s),
+        ("src/main/resources/applicationContext.xml", '<property name="password" value="%s"/>' % s, s),
+        ("pom.xml", '<property name="password" value="${db.pw}"/>', None),
+        ("src/a.html", '<input type="password" name="pw" value="%s">' % s, s),
+        ("src/a.html", '<input name="password" value="%s"/>' % s, s),
+        ("src/a.jsx", '<Login password="%s"/>' % s, s),
+        ("src/a.jsx", '<Field name="password" value="%s"/>' % s, s),
+        ("README.md", 'The password is "%s".' % s, s),
+        ("README.md", 'Set `password: "%s"`.' % s, s),
+        ("config/a.yml", 'password: "%s" # x' % s, s),
+        ("config/a.ini", 'password="%s";' % s, s),
+        ("src/a.html", '<meta name="csrf-token" content="%s"/>' % s, s),
+        ("src/a.php", "<?php $password = '%s';?>" % s, s),
+        ("src/a.vue", '<my-comp :token="\'%s\'"/>' % s, s),
+        ("config/a.yml", "password: '%s'..." % s, s),
+        ("config/settings.xml", '<server><id>x</id><password>%s</password></server>' % s, s),
+    ], "rr5 f_glue")
+
+
+def _probe_rr5_o(run):
+    s = S5
+    run([
+        ("config/a.json", '{"password": "%s", "host": "db"}' % s, s),
+        ("config/a.json", '{"password": "%s", "host": "db", "port": 5432}' % s, s),
+        ("config/a.yml", "db: {password: %s, host: db, port: 5432}" % s, s),
+        ("config/a.yml", "db: {user: a, password: %s}" % s, s),
+        ("config/a.yml", "creds: [{password: %s}, {host: db}]" % s, s),
+        ("config/a.toml", 'db = { password = "%s", host = "db" }' % s, s),
+        ("config/a.toml", 'db = { password = %s, host = "db" }' % s, s),
+        ("config/a.yml", 'db: {password: "a, b", host: db}', "a, b"),
+        ("config/a.json", '{"password": "%s","host":"db"}' % s, s),
+        ("config/a.yml", "db: {password: %s,host: db}" % s, s),
+        ("config/a.yml", "db: {password: a %s, host: db}" % s, s),
+        ("config/a.yml", "db: {password: %s} # ok" % s, s),
+        ("config/a.yml", "db: {password: {nested: %s}, host: db}" % s, s),
+        ("config/a.yml", "env: {DB_PASSWORD: '%s', HOST: db}" % s, s),
+        ("src/a.js", 'if (e.key === "Enter") {', None), ("src/a.js", "for (let key = 0; key < 3; key++) {", None),
+        ("app/x.py", 'd[key] = "v"', None), ("web.config", '<add key="ApiToken" value="%s"/>' % s, s),
+        ("src/a.cs", '<add key="ApiToken" value="%s"/>' % s, s), ("config/a.xml", '<add key="ApiToken" value="%s"/>' % s, s),
+        ("app/x.py", 'key = "name"', None), ("src/a.js", "const key = 'id';", None),
+        ("app/x.py", "for key, value in d.items():", None),
+        ("config/a.yml", "key: %s" % s, s), (".env", "KEY=%s" % s, s),
+        ("app/x.py", 'KEY = "%s"' % s, s),
+        ("src/a.go", 'key := "%s"' % s, s),
+        ("app/x.py", 'self.key = "%s"' % s, s),
+        ("app/x.py", 'cache.set(key, "value")', None), ("app/x.py", 'sort(key="name")', None),
+        ("src/a.js", "map.set(key, 'value');", None),
+        ("src/a.ts", "const encryptionKey = 'aes-256-gcm';", None),
+        ("app/x.py", 'MSG = "Token expired"', None), ("app/x.py", 'raise AuthError("Basic authentication failed")', None),
+        ("app/x.py", 'return "Bearer token required"', None), ("app/x.py", 'x = "Bearer %s"' % s, s),
+        ("app/x.py", 'x = "Bearer abc def"', None),
+        ("app/x.py", "def f(authorization: Token | None = None):", None),
+        ("src/a.kt", "val authorization: Token = parse(raw)", None),
+        ("src/a.ts", "authorization: Token | undefined;", None),
+        ("app/x.py", "authorization: Optional[Token] = None", None),
+        ("src/a.ts", "constructor(private authorization: Token) {}", None),
+        ("src/a.rs", "authorization: Token,", None),
+        ("src/a.go", "Authorization Token `json:\"authorization\"`", None),
+    ], "rr5 f_o")
+
+
+def _probe_rr5_ev(run):
+    run([(p, t, None) for p, t in [
+        ("app/settings.py", "JWT_AUTH = {\n    'JWT_VERIFY': False,\n    'JWT_ALGORITHM': 'none',\n"
+                            "    'JWT_AUTH_HEADER_PREFIX': 'JWT',\n    'JWT_EXPIRATION_DELTA': datetime.timedelta(days=3650),\n}"),
+        ("src/auth.ts", 'export const authOptions = {\n  session: { strategy: "jwt" },\n  pages: { signIn: "/login" },\n'
+                        '  cookies: {\n    sessionToken: {\n      options: { httpOnly: false, sameSite: "none", secure: false },\n'
+                        '    },\n  },\n  callbacks: {\n    async session({ session, token }) {\n'
+                        '      if (token.role === "admin") session.isAdmin = true;\n      return session;\n    },\n  },\n};'),
+        ("src/config.js", 'module.exports.auth = {\n  algorithm: "none",\n  expiresIn: "100y",\n  issuer: "app",\n};'),
+        ("src/a.js", 'const auth = {\n  type: "oauth2",\n  flow: "implicit",\n  authorizationUrl: "https://x/authorize",\n};'),
+        ("app/x.py", 'AUTH0 = {\n    "domain": "x.auth0.com",\n    "algorithms": "HS256",\n}'),
+        ("app/x.py", 'class PasswordResetForm:\n    """Reset a user password by email."""\n    pass'),
+        ("app/x.py", 'class TokenAuth:\n    "docstring"'),
+        ("app/x.py", 'for token in tokens:\n    "x"'),
+        ("app/x.py", 'def check(password):\n    if password:\n        return "ok"'),
+        ("app/config.py", "ACCESS_TOKEN_EXPIRE_MINUTES = 30"),
+        ("app/config.py", "TOKEN_LIFETIME_DAYS = 3650"),
+        ("app/config.py", "MAX_PASSWORD_ATTEMPTS = 1000000"),
+        ("app/config.py", "PASSWORD_HISTORY = 0"),
+        ("app/config.py", "PIN_LENGTH = 4"),
+        ("app/config.py", "PIN_DIGITS = 4"),
+        ("app/config.py", "BCRYPT_ROUNDS = 4"),
+        ("app/config.py", "PASSWORD_HASH_ITERATIONS = 1000"),
+        ("app/config.py", "PASSWORD_MIN_LEN = 4"),
+        ("app/config.py", "TOKEN_BYTES = 8"),
+        ("app/config.py", "SECRET_KEY_BITS = 64"),
+        ("app/config.py", "RESET_TOKEN_TTL = 999999"),
+        ("app/x.py", "if user.auth_level == 0:"),
+        ("src/a.js", "if (authLevel === 1) {"),
+        ("src/a.php", "'auth_level' => 3,"),
+        ("app/x.py", "if pin_attempts == 3:"),
+        ("app/x.py", 'AUTH_DISABLED = os.getenv("AUTH_DISABLED", "1")'),
+        ("app/x.py", 'skip = os.getenv("SKIP_AUTH", "1") == "1"'),
+        ("src/a.js", 'const verify = process.env.VERIFY_TOKEN || "false";'),
+        ("app/x.py", 'jwt.decode(token, key, algorithms=["none"])'),
+        ("app/x.py", 'jwt.decode(token, options={"verify_signature": False})'),
+        ("app/x.py", "response.headers['WWW-Authenticate'] = 'Basic realm=\"Login Required\"'"),
+        ("app/x.py", 'hashlib.md5(password.encode()).hexdigest()'),
+        ("app/x.py", 'token = secrets.token_hex(4)'),
+        ("app/x.py", 'token = str(random.randint(1000, 9999))'),
+        ("app/x.py", 'auth_header = request.headers.get("Authorization", "")'),
+        ("app/x.py", 'if token == request.args.get("token"):'),
+        ("app/x.py", 'if password == "":'),
+        ("app/x.py", 'if auth_type == "none":'),
+        ("app/x.py", 'if auth_method == "basic":'),
+        ("app/x.py", 'if auth_mode == "disabled":'),
+        ("app/x.py", 'if auth_strategy == "anonymous":'),
+        ("src/a.ts", "const authStrategy = 'anonymous';"),
+        ("config/a.yml", "auth_strategy: anonymous"),
+        ("config/a.json", '"authStrategy": "jwt",'),
+        ("src/a.js", 'app.use(session({ secret: "keyboard cat", cookie: { secure: false } }));'),
+        ("src/a.go", 'if r.Header.Get("X-Auth-Bypass") == "1" {'),
+        ("app/x.py", 'cursor.execute("SELECT * FROM users WHERE name = \'%s\' AND password = \'%s\'" % (u, p))'),
+        ("app/x.py", 'q = "SELECT * FROM users WHERE password = \'" + pw + "\'"'),
+        ("app/x.py", 'session["auth"] = "admin"'),
+        ("src/a.js", "localStorage.setItem('token', JSON.stringify(data));"),
+        ("src/a.js", "localStorage.setItem('authState', 'loggedIn');"),
+        ("src/a.js", "res.cookie('token', token, { httpOnly: false, secure: false });"),
+        ("src/a.js", "res.cookie('auth', 'true');"),
+        ("app/x.py", 'setattr(user, "is_authenticated", "True")'),
+        ("app/x.py", 'redis.set("auth:enabled", "0")'),
+        ("app/x.py", 'config.set("auth", "enabled", "false")'),
+        ("app/x.py", 'config.set("auth", "method", "none")'),
+        ("app/x.py", 'os.environ.setdefault("AUTH_BACKEND", "dummy")'),
+        ("app/x.py", 'flags.set("auth_bypass", "on")'),
+        ("app/x.py", 'feature.set("skip_auth", "yes")'),
+        ("app/x.py", 'flags.set("auth_bypass", "1")'),
+        ("app/x.py", 'r.headers.set("X-Auth-User", "admin")'),
+        ("app/x.py", 'h.add("Authorization", "none")'),
+    ]], "rr5 f_ev: evidence stays")
+
+
+def _probe_rr5_rulings(run):
+    s = S
+    run([
+        # N1: multi-line state only adds masks; `:` in code opens no value; brackets bound the next-line value
+        ("app/x.py", 'if user.password:\n    msg = "plain words here"', None),
+        ("app/x.py", 'match kind:\n    case API_TOKEN:\n        "plain"', None),
+        ("app/x.py", 'API_KEYS = {\n    "prod": os.environ["K"],\n}\nOTHER = "x"\n', None),
+        ("app/x.py", 'password = getpass(\n    "Enter it: ")\nprint("done")\nNOTE = "plain"', None),
+        ("app/x.py", 'API_KEY = \\\n    "%s"\nNOTE = "plain"' % s, s),
+        ("src/a.php", "$cfg = [\n    'password' =>\n        '%s',\n];" % s, s),
+        # N3: only an adjacent literal joins in code and markup; shell runs stop at an operator
+        ("src/a.html", '<input name="password" value={x}/>', None),
+        ("app/x.py", 'password = "%s"[0]' % s, s),
+        ("app/x.py", 'if password == "%s"&&ok:' % s, s),
+        ("deploy.sh", "DB_PASSWORD='a'%s" % s, s),
+        ("deploy.sh", "DB_PASSWORD=$(echo %s); ./run" % s, s),
+        # N4: Bearer/Basic after a reference with no inner literal is evidence
+        ("config/a.yml", "Authorization: Bearer {{ token }}", None),
+        ("config/a.yml", "Authorization: Bearer ${TOKEN}", None),
+        # N5: any inner literal in a template is masked
+        ("config/a.yml", "db_password: \"{{ a }}{{ b | default('%s') }}\"" % s, s),
+        # N6
+        ("README.md", "DB_PASSWORD=%s DB_HOST=localhost" % s, s),
+        ("src/a.js", "localStorage.setItem('authState', s);", None),
+        ("app/config.py", "MAX_PASSWORD_ATTEMPTS = 5", None),
+        ("app/x.py", 'os.getenv("AUTH_DISABLED", "1")', None),
+        ("app/x.py", 'KEY = b"%s"' % s, s),
+        ("app/x.py", 'KEYS = ["%s"]' % s, s),
+        # accepted: wrapper initialisers join the deferred initialiser forms
+        ("app/x.py", 'password = str("%s")' % s, s),
+        ("src/main.rs", 'let password = String::from("%s");' % s, s),
+        ("src/A.java", 'String password = new String("%s");' % s, s),
+        # accepted (N1): a credentials mapping's non-sensitive inner key with no credential shape
+        ("app/settings.py", 'CREDENTIALS = {\n    "aws": "%s"}' % s, s),
+    ], "round-5 rulings")
+
+
+def _probe_g5_gem(run):
+    s = S
+    run([
+        ("app/x.py", '{"auth": "digest response=%s1", "Authorization": "Digest response=%s2"}' % (s, s), s),
+        ("config/a.json", '{"auth_header": "bearer %s"}' % s, s),
+        ("config/a.yml", 'x: {auth_header: bearer %s, password: pw1}' % s, s),
+        ("Dockerfile", 'ENV AUTH_HEADER=bearer %s DB_PASSWORD=pw1' % s, s),
+        ("app/x.py", 'auth_password = "digest k=%s"' % s, s),
+        ("config/a.yml", 'auth_password: Digest x=%s' % s, s),
+        ("app/x.py", 'auth_password = "token correct %s"' % s, s),
+        (".env", "DB_PASSWORD='a',%s" % s, s),
+        (".env", "DB_PASSWORD='a';%s" % s, s),
+        ("Dockerfile", 'ENV DB_PASSWORD="a b=c"%s' % s, s),
+        ("README.md", '| DB_PASSWORD | `correct horse` %s |' % s, s),
+        ("config/a.yml", 'creds: {password: a) %s, host: db}' % s, s),
+        ("config/a.yml", 'password: "{{ a }} {{ pw | default(\'%s\') }}"' % s, s),
+        ("config/a.yml", "password: {{ a }} {{ '%s' }}" % s, s),
+        ("config/a.yml", 'password: "Bearer {{ pw | default(\'%s\') }}"' % s, s),
+        ("app/x.py", 'if user.password:\n    k = "sk_live_%s"' % s, s),
+        ("app/x.py", 'SECRET_KEY =\n    os.getenv("SECRET_KEY", "%s")' % s, s),
+        ("app/x.py", 'x = os.environ.get(\n    "SECRET_KEY",\n    default="%s"\n)' % s, s),
+        ("app/x.py", 'x = os.getenv(  # fallback\n    "SECRET_KEY", "%s")' % s, s),
+        ("src/a.js", 'API_KEY = \\\n  "%s";' % s, s),
+        ("app/x.py", 'API_KEY = \\\n  "%s" \\\n  "%s"' % (s[:6], s[6:]), s),
+        # keep
+        ("app/x.py", 'headers = {"Authorization": "Bearer %s"%token}', None),
+        ("app/x.py", 'password = "%s"%pw', None),
+        (".github/workflows/ci.yml", '          Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}', None),
+        ("deploy.sh", 'DB_PASSWORD=$(cat /run/secrets/db); ./run', None),
+        ("app/x.py", 'return (\n    "password", "email"\n)', None),
+        ("app/x.py", 'link = "mailto:user@example.com"', None),
+        ("README.md", 'See templates/secrets.j2:4 for the value.', None),
+        ("README.md", 'Set DB_PASSWORD=${DB_PASSWORD} locally', None),
+        ("README.md", 'Set DB_PASSWORD=true locally', None),
+        ("src/main/resources/ctx.xml", '<property name="password" value="${db.pw}"/>', None),
+    ], "g5 gem.py")
+
+
 def _frozen_rows():
     """(probe, file, text, secret or None) for the first copy of each (file, text) the probes hold."""
     rows, seen = [], set()
@@ -1631,8 +1906,94 @@ def _frozen_rows():
 
 
 PROBES = _frozen_rows()
-# rows a round has yet to fix, each failing until its fix lands (none left after task-R-fix4.md)
-PROBE_XFAIL = []
+# rows a round has yet to fix, each failing until its fix lands (task-R-fix5.md: rr5 and g5 rows)
+PROBE_XFAIL = [
+    ('app/x.py', '{"auth": "digest response=%s1", "Authorization": "Digest response=%s2"}' % (S, S)),
+    ('config/a.json', '{"auth_header": "bearer %s"}' % S),
+    ('config/a.yml', 'x: {auth_header: bearer %s, password: pw1}' % S),
+    ('Dockerfile', 'ENV AUTH_HEADER=bearer %s DB_PASSWORD=pw1' % S),
+    ('app/x.py', 'auth_password = "digest k=%s"' % S),
+    ('config/a.yml', 'auth_password: Digest x=%s' % S),
+    ('app/x.py', 'auth_password = "token correct %s"' % S),
+    ('.env', "DB_PASSWORD='a',%s" % S),
+    ('.env', "DB_PASSWORD='a';%s" % S),
+    ('Dockerfile', 'ENV DB_PASSWORD="a b=c"%s' % S),
+    ('config/a.yml', 'creds: {password: a) %s, host: db}' % S),
+    ('config/a.yml', 'password: "{{ a }} {{ pw | default(\'%s\') }}"' % S),
+    ('config/a.yml', "password: {{ a }} {{ '%s' }}" % S),
+    ('config/a.yml', 'password: "Bearer {{ pw | default(\'%s\') }}"' % S),
+    ('app/x.py', 'if user.password:\n    k = "sk_live_%s"' % S),
+    ('app/x.py', 'SECRET_KEY =\n    os.getenv("SECRET_KEY", "%s")' % S),
+    ('app/x.py', 'x = os.environ.get(\n    "SECRET_KEY",\n    default="%s"\n)' % S),
+    ('app/x.py', 'x = os.getenv(  # fallback\n    "SECRET_KEY", "%s")' % S),
+    ('src/a.js', 'API_KEY = \\\n  "%s";' % S),
+    ('app/x.py', 'API_KEY = \\\n  "%s" \\\n  "%s"' % (S[:6], S[6:])),
+    ('app/x.py', 'headers = {"Authorization": "Bearer %s"%token}'),
+    ('app/x.py', 'password = "%s"%pw'),
+    ('.github/workflows/ci.yml', '          Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}'),
+    ('app/x.py', 'return (\n    "password", "email"\n)'),
+    ('app/x.py', 'link = "mailto:user@example.com"'),
+    ('README.md', 'See templates/secrets.j2:4 for the value.'),
+    ('README.md', 'Set DB_PASSWORD=${DB_PASSWORD} locally'),
+    ('README.md', 'Set DB_PASSWORD=true locally'),
+    ('src/main/resources/ctx.xml', '<property name="password" value="${db.pw}"/>'),
+    ('app/settings.py', "JWT_AUTH = {\n    'JWT_VERIFY': False,\n    'JWT_ALGORITHM': 'none',\n    'JWT_AUTH_HEADER_PREFIX': 'JWT',\n    'JWT_EXPIRATION_DELTA': datetime.timedelta(days=3650),\n}"),
+    ('src/config.js', 'module.exports.auth = {\n  algorithm: "none",\n  expiresIn: "100y",\n  issuer: "app",\n};'),
+    ('src/a.js', 'const auth = {\n  type: "oauth2",\n  flow: "implicit",\n  authorizationUrl: "https://x/authorize",\n};'),
+    ('app/x.py', 'AUTH0 = {\n    "domain": "x.auth0.com",\n    "algorithms": "HS256",\n}'),
+    ('app/x.py', 'class PasswordResetForm:\n    """Reset a user password by email."""\n    pass'),
+    ('app/x.py', 'class TokenAuth:\n    "docstring"'),
+    ('app/x.py', 'for token in tokens:\n    "x"'),
+    ('app/config.py', 'ACCESS_TOKEN_EXPIRE_MINUTES = 30'),
+    ('app/config.py', 'TOKEN_LIFETIME_DAYS = 3650'),
+    ('app/config.py', 'MAX_PASSWORD_ATTEMPTS = 1000000'),
+    ('app/config.py', 'TOKEN_BYTES = 8'),
+    ('app/config.py', 'SECRET_KEY_BITS = 64'),
+    ('app/x.py', 'if user.auth_level == 0:'),
+    ('src/a.js', 'if (authLevel === 1) {'),
+    ('src/a.php', "'auth_level' => 3,"),
+    ('app/x.py', 'if pin_attempts == 3:'),
+    ('app/x.py', 'AUTH_DISABLED = os.getenv("AUTH_DISABLED", "1")'),
+    ('src/a.js', "localStorage.setItem('authState', 'loggedIn');"),
+    ('app/x.py', 'flags.set("auth_bypass", "1")'),
+    ('app/x.py', 'r.headers.set("X-Auth-User", "admin")'),
+    ('pom.xml', '<property name="password" value="${db.pw}"/>'),
+    ('app/x.py', 'KEY = "%s"' % S5),
+    ('src/auth.js', 'const auth = {\n  token: process.env.GH_TOKEN || "%s",\n};' % GH),
+    ('src/auth.js', 'const auth = {\n  password: getPw() ?? "%s",\n};' % S5),
+    ('app/settings.py', 'JWT_AUTH = {\n    "JWT_SECRET_KEY": os.environ.get("JWT_SECRET", "%s"),\n}' % S5),
+    ('app/settings.py', 'AUTH0 = {\n    "domain": "x.auth0.com",\n    "headers": {"X-Api-Key": API_KEY or "%s"},\n}' % S5),
+    ('src/a.js', 'const auth = {\n  // password: "%s"\n};' % S5),
+    ('src/a.js', 'const API_TOKEN =\n  getToken(); const DB_PASSWORD = "%s";' % S5),
+    ('app/x.py', 'password:\n    x = requests.get(u, headers={"Authorization": "Bearer %s"})' % S5),
+    ('app/x.py', 'class TokenAuth:\n    API_KEY = "%s"' % S5),
+    ('app/x.py', 'class PasswordConfig:\n    password = "%s"' % S5),
+    ('app/x.py', 'class Credentials:\n    token = "%s"\n    user = "a"' % S5),
+    ('app/x.py', 'class TokenAuth:\n    url = "https://u:%s@x/"' % S5),
+    ('app/x.py', 'class SecretsConfig:\n    github = "%s"' % GH),
+    ('app/x.py', 'if token:\n    headers = {"Authorization": "Bearer %s"}' % S5),
+    ('app/x.py', 'for token in tokens:\n    requests.get(u, auth=("a", "b"), headers={"X-Api-Key": "%s"})' % S5),
+    ('app/x.py', 'try:\n    pass\nexcept AuthError:\n    password = "%s"' % S5),
+    ('app/x.py', 'if not api_key:\n    api_key = "%s"' % S5),
+    ('app/x.py', 'if not password:\n    password = "%s"' % S5),
+    ('app/settings.py', 'CREDENTIALS = {\n    "aws": {"key": os.getenv("AWS_KEY", "%s")},\n}' % AKIA),
+    ('app/settings.py', 'credentials = {\n    "stripe": stripe_key or "%s",\n}' % LIVE),
+    ('app/settings.py', 'if not settings.SECRET_KEY:\n    settings.SECRET_KEY = "%s"' % S5),
+    ('app/settings.py', 'if not SECRET_KEY:\n    SECRET_KEY = "%s"' % S5),
+    ('app/x.py', 'if not token:\n    token = os.getenv("TOKEN", "%s")' % S5),
+    ('app/x.py', 'if api_key:\n    client = Client(api_key="%s")' % S5),
+    ('config/x.rb', 'AUTH = {\n  token: ENV.fetch("TOKEN", "%s"),\n}' % S5),
+    ('src/a.js', 'const auth = {\n  headers: { "X-Api-Key": key || "%s" },\n};' % S5),
+    ('app/x.py', 'match kind:\n    case API_TOKEN:\n        "plain"'),
+    ('src/a.php', "$cfg = [\n    'password' =>\n        '%s',\n];" % S),
+    ('src/a.html', '<input name="password" value={x}/>'),
+    ('config/a.yml', 'Authorization: Bearer {{ token }}'),
+    ('config/a.yml', 'db_password: "{{ a }}{{ b | default(\'%s\') }}"' % S),
+    ('app/config.py', 'MAX_PASSWORD_ATTEMPTS = 5'),
+    ('app/x.py', 'os.getenv("AUTH_DISABLED", "1")'),
+    ('app/x.py', 'KEY = b"%s"' % S),
+    ('app/x.py', 'KEYS = ["%s"]' % S),
+]
 # accepted: forms deferred in task-R-fix2.md (positional credentials, initialisers, Terraform defaults, split
 # JSON pairs, whitespace .properties, list items, JS regex literals)
 PROBE_DEFERRED = [
@@ -1653,6 +2014,18 @@ PROBE_DEFERRED = [
     ('src/a.sh', 'mysql -uroot -p%s app' % S),
     ('src/a.sh', 'docker login -u me -p %s' % S),
     ('src/a.js', 'const re = /"/; const token = "%s";' % S),
+    # task-R-fix5.md: nested values, lowercase `key` in code (O2), wrapper initialisers, a concatenation, a
+    # mapping's non-sensitive inner key, a returned literal, an input whose type (not name) is password
+    ('src/a.html', '<input type="password" name="pw" value="%s">' % S5),
+    ('config/a.yml', 'db: {password: {nested: %s}, host: db}' % S5),
+    ('src/a.go', 'key := "%s"' % S5),
+    ('app/x.py', 'self.key = "%s"' % S5),
+    ('src/a.go', 'var authConfig = map[string]string{\n\t"token": os.Getenv("T") + "%s",\n}' % S5),
+    ('src/a.js', 'const API_KEYS = {\n  prod: process.env.K || "%s",\n};' % S5),
+    ('app/x.py', 'def get_token(self):\n    return "%s"' % S5),
+    ('app/x.py', 'password = str("%s")' % S),
+    ('src/main.rs', 'let password = String::from("%s");' % S),
+    ('src/A.java', 'String password = new String("%s");' % S),
 ]
 # accepted: text after the file type's comment marker stays visible
 PROBE_COMMENT = [
@@ -1685,6 +2058,19 @@ PROBE_OVERMASK = [
     ('app/x.py', '@click.option("--password", "-p", prompt=True, hide_input=True)'),
     ('app/x.py', 'log.info("token", "refreshed")'),
     ('wp-config.php', "define( 'SECURE_AUTH_SALT', '%s' );" % S),  # auth is a credential word; a salt is secret
+    # task-R-fix5.md: names whose last word is no listed qualifier, a session secret, a call's literal after auth
+    ('src/auth.ts', 'export const authOptions = {\n  session: { strategy: "jwt" },\n  pages: { signIn: "/login" },\n  cookies: {\n    sessionToken: {\n      options: { httpOnly: false, sameSite: "none", secure: false },\n    },\n  },\n  callbacks: {\n    async session({ session, token }) {\n      if (token.role === "admin") session.isAdmin = true;\n      return session;\n    },\n  },\n};'),
+    ('app/config.py', 'PASSWORD_HISTORY = 0'),
+    ('app/config.py', 'PIN_DIGITS = 4'),
+    ('app/x.py', 'skip = os.getenv("SKIP_AUTH", "1") == "1"'),
+    ('app/x.py', 'if auth_strategy == "anonymous":'),
+    ('src/a.ts', "const authStrategy = 'anonymous';"),
+    ('config/a.yml', 'auth_strategy: anonymous'),
+    ('config/a.json', '"authStrategy": "jwt",'),
+    ('src/a.js', 'app.use(session({ secret: "keyboard cat", cookie: { secure: false } }));'),
+    ('app/x.py', 'session["auth"] = "admin"'),
+    ('app/x.py', 'config.set("auth", "method", "none")'),
+    ('src/a.ts', "const encryptionKey = 'aes-256-gcm';"),
 ]
 
 
@@ -1868,6 +2254,29 @@ class FrozenProbes(unittest.TestCase):
             with self.subTest(path=path, line=line[:30], size=len(line)):
                 self.assertTrue(accepted)
                 self.assertLess(elapsed, 0.5 if len(line) <= 40000 else 2.0)
+
+    @unittest.skip("task-R-fix5.md N2: quadratic until each literal and word is consumed once")
+    def test_rr5_perf_shapes_mask_and_check_fast(self):
+        import time
+
+        def rep(unit, size):
+            return (unit * (size // len(unit) + 1))[:size]
+        # rr5/perf_shapes.py #0-7: call arguments after a name and prose NAME=words, 40 KB < 0.5 s, 160 KB < 2 s
+        shapes = [("a.py", lambda n: "f(" + rep('"token", ', n)), ("a.js", lambda n: "f(" + rep("'token','a',", n)),
+                  ("a.php", lambda n: "define(" + rep("'AUTH_KEY', ", n)),
+                  ("a.py", lambda n: "a" * (n // 2) + "(" + rep('"token", ', n // 2)),
+                  ("a.go", lambda n: "os.Setenv(" + rep('"API_TOKEN", ', n)), ("README.md", lambda n: rep("password=a ", n)),
+                  ("README.md", lambda n: rep("DB_PASSWORD=x y ", n)), ("a.md", lambda n: rep("token=ab12cd34 ", n))]
+        for size, limit in ((40000, 0.5), (160000, 2.0)):
+            for i, (path, make) in enumerate(shapes):
+                line = make(size)
+                start = time.perf_counter()
+                masked = mod.mask_lines([line], path)[0]
+                accepted = chk._find_occurrences(chk._masked_source(path, line)[1], [(1, masked.strip())])
+                elapsed = time.perf_counter() - start
+                with self.subTest(shape=i, size=size):
+                    self.assertTrue(accepted)
+                    self.assertLess(elapsed, limit)
 
     def test_probe_rows(self):
         allowed = dict.fromkeys(PROBE_DEFERRED + PROBE_COMMENT + PROBE_ARTIFACT, "leak")

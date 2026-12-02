@@ -446,6 +446,44 @@ class CaptureTests(unittest.TestCase):
         with mock.patch.object(chk, "_read_source", side_effect=AssertionError("read a file over the cap")):
             self.assertIsNone(mod._source_reader(self.work)("app.yml"))
 
+    @unittest.expectedFailure  # task-R-fix5.md N7.1
+    def test_non_string_commit_read_as_no_commit(self):
+        s = self.S
+        self._probe_target({"config/app.yml": "db:\n  password: |\n    %s\n" % s})
+        read = mod._source_reader(self.work)
+        for commit in (["x"], {"a": 1}):
+            cand = {"file": "config/app.yml", "commit": commit, "line_start": 3, "line_end": 3, "code_snippet": "    " + s}
+            out = mod.parse("security-scan:s4", "```json\n" + json.dumps({"candidates": [cand]}) + "\n```", {}, read)
+            with self.subTest(commit=commit):
+                self.assertEqual(out["status"], "ok")
+                self.assertFalse(self.leaks(json.dumps(out)))
+
+    @unittest.expectedFailure  # task-R-fix5.md N7.2
+    def test_nested_snippet_strings_masked(self):
+        s = self.S
+        self._probe_target({"config/app.yml": "db:\n  password: |\n    %s\n" % s})
+        rec = {"file": "config/app.yml", "line_start": 3, "line_end": 3,
+               "code_snippet": [["    " + s], {"a": "    " + s, "b": [{"c": "    " + s}]}, 5]}
+        self.assertEqual(mod._mask_snippets(rec, mod._source_reader(self.work)), 1)
+        self.assertEqual(rec["code_snippet"], [["    [REDACTED]"], {"a": "    [REDACTED]", "b": [{"c": "    [REDACTED]"}]}, 5])
+
+    @unittest.expectedFailure  # task-R-fix5.md N1 (reviewer probe rr5/f_e2e.py)
+    def test_probe_value_under_an_if_colon_masked(self):
+        s = self.S
+        target = self._probe_target({"app/settings.py": 'import os\n\nif not settings.SECRET_KEY:\n    settings.SECRET_KEY = "%s"\n' % s})
+        import check_snippets_match_source as chk
+        for snip, lo, hi in (('if not settings.SECRET_KEY:\n    settings.SECRET_KEY = "%s"' % s, 3, 4),
+                             ('settings.SECRET_KEY = "%s"' % s, 4, 4)):
+            f = {"id": "F1", "file": "app/settings.py", "line_start": lo, "line_end": hi, "code_snippet": snip,
+                 "source_ref": "app/settings.py:4", "sink_ref": "app/settings.py:4", "title": "t", "description": "d"}
+            problems = []
+            chk.check_finding(f, target, problems)
+            out = mod.parse("security-scan:s4", "```json\n" + json.dumps({"candidates": [f]}) + "\n```", {},
+                            mod._source_reader(self.work))
+            with self.subTest(lines=(lo, hi)):
+                self.assertEqual(len(problems), 1)  # the raw snippet holds an unredacted credential
+                self.assertFalse(self.leaks(json.dumps(out)))
+
     def test_hook_command_falls_back_to_python3(self):
         with open(os.path.join(os.path.dirname(HERE), "hooks", "hooks.json"), encoding="utf-8") as f:
             hooks = json.load(f)["hooks"]
