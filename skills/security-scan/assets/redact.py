@@ -36,6 +36,14 @@ _FALLBACKS = re.compile(r"(?:\bor\b|\|\||\?\?|\?:|\bdefault[ \t]*=)[ \t]*")
 _LOOKUP = re.compile(r"(?:\b(?:getenv|getEnv|get_env|env|config|fetch|getOrDefault|getProperty)|\benviron\.get"
                      r"|\benviron\.setdefault|\benv\.\w+)\(\s*$")
 _CALL_ARG = re.compile(r"[ \t]*,[ \t]*(?:default[ \t]*=[ \t]*)?")
+_CALL_END = re.compile(r"([\w$.]+)[ \t]*\([ \t]*$")
+_ARG_SEP = re.compile(r"[ \t]*,[ \t]*")
+_JOIN = re.compile(r"[ \t]*(?:\+[ \t]*)?")
+# a log, print or option call may take a name and then prose: log.info("token", "was refreshed")
+_LOGGY = re.compile(r"(?:^|\.)(?:log\w*|\w*print\w*|echo|puts|warn\w*|info|debug|error|fatal|trace|notice|critical"
+                    r"|exception|option|add_argument|argument)$", re.I)
+_KEYWORDS = {"if", "elif", "while", "for", "return", "and", "or", "not", "in", "switch", "case", "catch", "with"}
+_DSN = re.compile(r"[\w.%+-]+:([^\s@/:\"'`\\]+)@[\w(\[]")  # root:password@tcp(db:3306)/app
 _TOKEN_SHAPE = re.compile(
     r"gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|[sr]k_(?:live|test)_[A-Za-z0-9]{8,}"
     r"|sk-(?=[A-Za-z0-9_-]{0,200}\d)[A-Za-z0-9_-]{20,}|A[KS]IA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}"
@@ -68,7 +76,7 @@ _SQL_PLACEHOLDER = re.compile(r"(?:%s|\?|:[A-Za-z_]\w*|\$\d+|@[A-Za-z_]\w*)+" % 
 # evidence a reader needs and no secret: enums, references, paths, versions, dotted identifiers
 _ENUMS = {"true", "false", "yes", "no", "on", "off", "enabled", "disabled", "none", "null", "nil", "inherit",
           "read", "write", "required", "optional"}
-_REFERENCE = re.compile(r"\$(?:[A-Z_][A-Z0-9_]*|[a-z_][a-z0-9_]*)|\$\{[A-Za-z_]\w*(?::?[-=?+])?\}"
+_REFERENCE = re.compile(r"\$(?:[A-Z_][A-Z0-9_]*|[a-z_][a-z0-9_]*|\d)|\$\{[A-Za-z_]\w*(?::?[-=?+])?\}"
                         r"|\$?\{\{[^{}'\"]*\}\}")
 _DEFAULTED = re.compile(r"\$\{[A-Za-z_]\w*:?[-=?+](?P<d>[^{}]+)\}")
 _TEMPLATE = re.compile(r"\s*\$?\{\{.*\}\}\s*", re.S)
@@ -332,12 +340,12 @@ class _Line:
             e += 2 if self.text[e] == "\\" else 1
         return min(e, sp[2])
 
-    def close_of(self, i):
-        """Index just past the bracket closing the one at i, or the line's end."""
+    def _brackets(self):
         if self._closes is None:
-            self._closes, stack, j, t = {}, [], 0, self.text
+            self._closes, self._encl, stack, j, t = {}, {}, [], 0, self.text
             while j < len(t):
                 if j in self.at and not self.at[j][4]:
+                    self._encl[j] = stack[-1] if stack else None
                     j = self.at[j][3]
                     continue
                 if t[j] in "([{":
@@ -345,7 +353,16 @@ class _Line:
                 elif t[j] in ")]}" and stack:
                     self._closes[stack.pop()] = j + 1
                 j += 1
+
+    def close_of(self, i):
+        """Index just past the bracket closing the one at i, or the line's end."""
+        self._brackets()
         return self._closes.get(i, len(self.text))
+
+    def enclosing(self, i):
+        """The innermost bracket open around the literal starting at i, or None."""
+        self._brackets()
+        return self._encl.get(i)
 
 
 def _placeholder(text, sql=False):
@@ -382,9 +399,9 @@ def _keys(ln, op_re):
             yield m, op, sp
 
 
-def _edits(ln, kind, after_call=False):
-    """(start, end) spans of the line to replace with the mark; after_call: the line before ended in a lookup call's
-    `(`."""
+def _edits(ln, kind, after_call=None):
+    """(start, end) spans of the line to replace with the mark; after_call: the name of the call whose `(` ended the
+    line before."""
     if kind == "strict":
         return _edits(ln, "config") + _edits(ln, "prose") + _edits(ln, "netrc")
     t, n, edits = ln.text, len(ln.text), []
@@ -508,6 +525,30 @@ def _edits(ln, kind, after_call=False):
                 tok(*w, check=False)
         return ln.comment
 
+    def callee(o):
+        """The name called by the `(` at o, or ''."""
+        j = o
+        while j > 0 and t[j - 1] in " 	":
+            j -= 1
+        k = j
+        while k > 0 and (t[k - 1].isalnum() or t[k - 1] in "_$."):
+            k -= 1
+        return "" if t[k:j] in _KEYWORDS else t[k:j]
+
+    def joined(j, authz):
+        """Mask the literals and words joined to a credential literal ending at j: "a" "b", "a" + "b", 'a'b."""
+        while j < n:
+            g = _JOIN.match(t, j)
+            if g.end() in ln.at and not ln.at[g.end()][4]:
+                lit(ln.at[g.end()], authz=authz)
+                j = ln.at[g.end()][3]
+            elif g.end() == j and ln.run[j] is not None and t[j] not in ",;:)]}.=":
+                e = ln.run_end(j)
+                tok(j, e, check=False)
+                j = e
+            else:
+                return
+
     # rule 4: a credential shape; a literal holding one loses its whole contents
     for m in list(_TOKEN_SHAPE.finditer(t)) + list(_PEM_IN.finditer(t)):
         sp = ln.inner(m.start())
@@ -520,6 +561,10 @@ def _edits(ln, kind, after_call=False):
         tok(min(cuts) + 1 if cuts else a, b, check=False)
     for m in _URL_PW.finditer(t) if "://" in t else ():
         tok(*m.span(1))
+    for sp in ln.tops if "@" in t else ():  # "root:password@tcp(db:3306)/app"
+        m = _DSN.match(t, sp[1], sp[2])
+        if m:
+            tok(*m.span(1))
     # auth schemes only where an authorization is written: an Authorization header, a literal that starts with one
     for m in _AUTH_HEADER.finditer(t) if "uthorization" in t or "UTHORIZATION" in t else ():
         sp = ln.inner(m.end())
@@ -593,18 +638,35 @@ def _edits(ln, kind, after_call=False):
             authz = _authz(m.group())
             if v in ln.at:
                 lit(ln.at[v], authz=authz)
+                joined(ln.at[v][3], authz)
             elif o in ("=", ":", ":=") and v < n and t[v] in "([":
                 close = ln.close_of(v)
                 for sp in ln.tops:
                     if v < sp[0] and sp[3] <= close:
                         lit(sp, authz=authz)
-            elif o in ("=", ":", ":=") and _NUMBER.match(t, v):  # PIN = 1234
+            elif _NUMBER.match(t, v):  # PIN = 1234, if pin == 1234:, 'pin' => 1234
                 tok(v, _NUMBER.match(t, v).end())
             if o in ("=", ":", ":=") and v not in ln.at:  # NAME = lookup or "default"
                 f = bisect.bisect_left(fallbacks, v)
                 stop = bisect.bisect_left(stops, v)
                 if f < len(fallbacks) and (stop == len(stops) or fallbacks[f] < stops[stop]):
                     lit(ln.at[fallbacks[f]])
+        lead = n - len(t.lstrip())
+        for m in ln.names:  # props.put("password", "x"), define('DB_PASSWORD', 'x'): the literal arguments after it
+            sp = ln.inner(m.start())
+            if sp is None or sp[4] or (m.start(), m.end()) != (sp[1], sp[2]):
+                continue
+            o = ln.enclosing(sp[0])
+            call = callee(o) if o is not None and t[o] == "(" else (after_call if o is None and sp[0] == lead else "")
+            j = sp[3]
+            while call:
+                arg = _ARG_SEP.match(t, j)
+                nx = ln.at.get(arg.end()) if arg else None
+                body = t[nx[1]:nx[2]] if nx else ""
+                if not nx or _LOGGY.search(call) and " " in body:
+                    break
+                lit(nx, authz=_authz(m.group()))
+                j = nx[3]
         for m in ln.authz:  # auth_header = 'bearer x': a name about authorization holding a scheme
             sp = ln.inner(m.start())
             op = _OP_CODE.match(t, sp[3] if sp else m.end()) if sp is None or (m.start(), m.end()) == sp[1:3] else None
@@ -619,7 +681,7 @@ def _edits(ln, kind, after_call=False):
                     lit(ln.at[fb.end()])
                 # a lookup call's default: getenv("API_KEY", "x"), config("API_KEY", cast=str, default="x")
                 if sp is not None and (_LOOKUP.search(t, max(0, sp[0] - 80), sp[0])
-                                       or after_call and not t[:sp[0]].strip()):
+                                       or after_call and sp[0] == lead and _LOOKUP.search(after_call + "(")):
                     arg = _CALL_ARG.match(t, end)
                     paren = t.rfind("(", 0, sp[0])
                     close = ln.close_of(paren) if paren >= 0 else n
@@ -814,13 +876,14 @@ def _mask_lines(lines, kind, comment=None):
         if i in pending:
             edits = _value_edits(ln, pending[i])
         else:
-            edits = _edits(ln, kind, call)
+            edits = _edits(ln, kind, call and call.group(1))
             opened = value_lines(lines, i, kind, ln, comment)
             if opened:
                 pending.update((j, opened[0]) for j in opened[1])
         out[i], n = _apply(line, edits)
         count += n
-        call = bool(_LOOKUP.search(line))  # a lookup call's arguments may start on the next line
+        # a call's arguments may start on the next line
+        call = _CALL_END.search(line, max(0, len(line) - 200)) if line.rstrip().endswith("(") else None
         i += 1
     return out, count
 

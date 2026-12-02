@@ -385,8 +385,9 @@ CORPUS = [
      "    password: \"{{ '[REDACTED]' | password_hash('sha512') }}\"", S2),
     ("config/app.yml", 'password: {{ "%s" }}' % S2, 'password: {{ "[REDACTED]" }}', S2),
     # round 3: lookups only in lookup calls; defaults among keyword arguments
-    ("app/x.py", '@click.option("--password", "-p", prompt=True, hide_input=True)', None, None),
-    ("app/x.py", 'log.info("token", "refreshed")', None, None),
+    ("app/x.py", '@click.option("--password", "-p", prompt=True, hide_input=True)',
+     '@click.option("--password", "[REDACTED]", prompt=True, hide_input=True)', "-p"),  # round 4 L2: no prose
+    ("app/x.py", 'log.info("token", "refreshed")', 'log.info("token", "[REDACTED]")', "refreshed"),
     ("app/x.py", 'k = config("SECRET_KEY", cast=str, default="%s")' % S2,
      'k = config("SECRET_KEY", cast=str, default="[REDACTED]")', S2),
     ("app/x.rb", 'k = ENV.fetch("SECRET_KEY_BASE", "%s")' % S2, 'k = ENV.fetch("SECRET_KEY_BASE", "[REDACTED]")', S2),
@@ -447,6 +448,26 @@ CORPUS = [
     ("deploy.sh", 'curl -H "Authorization: Bearer $token" https://x', None, None),
     (".github/workflows/ci.yml", '        run: curl -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" https://x', None,
      None),
+    # round 4 L2: a sensitive name as a call's literal argument loses the literal arguments after it
+    ("src/A.java", 'props.put("password", "correct horse battery");', 'props.put("password", "[REDACTED]");',
+     "correct horse battery"),
+    ("app/x.py", 'app.config.get("SECRET_KEY", "dev-secret")', 'app.config.get("SECRET_KEY", "[REDACTED]")', "dev-secret"),
+    ("app/x.py", 'settings.get("API_KEY", "abcd1234efgh")', 'settings.get("API_KEY", "[REDACTED]")', "abcd1234efgh"),
+    ("app/x.py", 'conf.set("db", "password", "abcd1234efgh", "x9y8z7w6")', 'conf.set("db", "password", "[REDACTED]", "[REDACTED]")',
+     "x9y8z7w6"),
+    ("app/x.py", 'log.info("token", "was refreshed")', None, None),
+    ("app/x.py", 'print("password", "is too short")', None, None),
+    ("src/a.js", "localStorage.setItem('token', token);", None, None),
+    ("app/x.py", 'fields = ("username", "password", "email")', None, None),
+    # round 4 L11: a number under a credential name in a comparison or an arrow
+    ("app/x.py", "if pin == 98765432:", "if pin == [REDACTED]:", "98765432"),
+    ("src/a.php", "    'pin' => 98765432,", "    'pin' => [REDACTED],", "98765432"),
+    # round 4: literals joined to a credential literal, and a DSN's password
+    ("app/x.py", 'TOKEN = "abcd" + "%s" + suffix' % S2, 'TOKEN = "[REDACTED]" + "[REDACTED]" + suffix', S2),
+    ("deploy.sh", "PASSWORD='a'%s ./run" % S2, "PASSWORD='[REDACTED]'[REDACTED] ./run", S2),
+    ("src/a.go", 'sql.Open("mysql", "root:%s@tcp(db:3306)/app")' % S2, 'sql.Open("mysql", "root:[REDACTED]@tcp(db:3306)/app")',
+     S2),
+    ("deploy.sh", 'export API_TOKEN="$1"', None, None),
     # round 4 O4: a file name with any known extension names no credential
     (PROSE, "see src/auth.cpp:18 and db/auth.sql:10", None, None),
     ("app/x.py", 'REF = "infra/secrets.tf:4"', None, None),
@@ -1555,15 +1576,7 @@ def _frozen_rows():
 PROBES = _frozen_rows()
 # fixed this round (task-R-fix4.md); each fails until its fix lands
 PROBE_XFAIL = [
-    ('src/a.sh', 'export API_TOKEN="$1"'),
     ('config/app.yml', '  **password**: %s' % S),
-    ('app/settings.py', 'PASSWORD = "abc" "%s"' % S),
-    ('app/settings.py', 'PASSWORD = "abc" + "%s"' % S),
-    ('src/A.java', 'props.put("password", "%s");' % S),
-    ('src/A.java', 'props.setProperty("mail.smtp.password", "%s");' % S),
-    ('src/a.go', 'db, _ := sql.Open("mysql", "root:%s@tcp(db:3306)/app")' % S),
-    ('src/a.go', 'os.Setenv("API_TOKEN", "%s")' % S),
-    ('src/a.php', "define('DB_PASSWORD', '%s');" % S),
     ('app/x.py', 'SECRET_KEY = os.environ.get(\n    "DJANGO_SECRET_KEY",\n    "django-insecure-%s",\n)\n' % S),
     ('app/x.py', 'API_KEY = \\\n    "%s"\n' % S),
     ('app/x.py', 'API_KEYS = {\n    "prod": "%s",\n}\n' % S),
@@ -1575,15 +1588,6 @@ PROBE_XFAIL = [
     (PROSE, 'the token %s is committed' % S),
     (PROSE, 'sets `password` to `%s`' % S),
     (PROSE, 'sets password to "%s"' % S),
-    ('wp-config.php', "define('DB_PASSWORD', '%s');" % S),
-    ('wp-config.php', "define( 'AUTH_KEY',         '%s' );" % S),
-    ('src/a.php', "define('API_TOKEN', '%s');" % S),
-    ('src/A.java', 'System.setProperty("javax.net.ssl.trustStorePassword", "%s");' % S),
-    ('src/a.go', 'r.Header.Set("X-Api-Key", "%s")' % S),
-    ('app/x.py', 'conf.set("database", "password", "%s")' % S),
-    ('src/a.js', "localStorage.setItem('token', '%s');" % S),
-    ('src/a.js', "headers.set('X-Auth-Token', '%s');" % S),
-    ('src/a.js', "const t = config.get('api.token', '%s');" % S),
     ('Dockerfile', 'ENV DB_PASSWORD=abc ;%s' % S),
     ('config/app.yml', 'password: "{{ db_password | default(\'%s\') }}"' % S),
     ('config/app.yml', 'password: "{{ lookup(\'env\', \'DB_PASS\') | default(\'%s\', true) }}"' % S),
@@ -1591,11 +1595,10 @@ PROBE_XFAIL = [
     ('config/app.yml', 'password: | // note\n  %s\n' % S),
     ('app/x.py', 'k = os.getenv(\n    "API_TOKEN",\n    "%s",\n)\n' % S),
     ('src/a.js', "const secret =\n  process.env.S || '%s';\n" % S),
-    ('app/x.py', 'k = settings.get(\n    "API_TOKEN", "%s")\n' % S),
     ('src/a.php', "define(\n    'DB_PASSWORD',\n    '%s'\n);\n" % S),
 ]
 # accepted: forms deferred in task-R-fix2.md (positional credentials, initialisers, Terraform defaults, split
-# JSON pairs, whitespace .properties, list items, JS regex literals, SQL '' escapes, the shell '"'"' idiom)
+# JSON pairs, whitespace .properties, list items, JS regex literals)
 PROBE_DEFERRED = [
     ('ecs/task.json', '        {\n          "name": "API_TOKEN",\n          "value": "%s"\n        },\n' % S),
     ('src/a.tf', 'variable "db_password" {\n  default = "%s"\n}\n' % S),
@@ -1614,8 +1617,6 @@ PROBE_DEFERRED = [
     ('src/a.sh', 'mysql -uroot -p%s app' % S),
     ('src/a.sh', 'docker login -u me -p %s' % S),
     ('src/a.js', 'const re = /"/; const token = "%s";' % S),
-    ('src/a.sql', "UPDATE users SET password = 'it''s%s' WHERE id = 1;" % S),
-    ('src/a.sh', 'PASSWORD=\'a\'"\'"\'%s\' ./run' % S),
 ]
 # accepted: text after the file type's comment marker stays visible
 PROBE_COMMENT = [
@@ -1644,6 +1645,10 @@ PROBE_OVERMASK = [
     ('app/x.py', 'pass_rate = 0.95'),
     ('app/x.py', 'raise AuthError("Token expired")'),
     ('config/app.yml', 'password: $(cat secrets/db_password.txt)'),
+    # task-R-fix4.md L2: a call's literal after a sensitive name is masked unless a log or option call's prose
+    ('app/x.py', '@click.option("--password", "-p", prompt=True, hide_input=True)'),
+    ('app/x.py', 'log.info("token", "refreshed")'),
+    ('wp-config.php', "define( 'SECURE_AUTH_SALT', '%s' );" % S),  # auth is a credential word; a salt is secret
 ]
 
 
