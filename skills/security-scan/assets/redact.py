@@ -45,8 +45,11 @@ _LOOKUP = re.compile(r"(?:\b(?:getenv|getEnv|get_env|env|config|fetch|getOrDefau
                      r"|\benviron\.setdefault|\benv\.\w+)\(\s*$")
 _CALL_ARG = re.compile(r"[ \t]*,[ \t]*(?:default[ \t]*=[ \t]*)?")
 _CALL_END = re.compile(r"([\w$.]+)[ \t]*\([ \t]*$")
-# a code line that leaves a sensitive name's value to the next line: `NAME =`, `NAME :=`, `'NAME' =>`, `NAME = \`
+# a code line that leaves a sensitive name's value to the next line: `NAME =`, `NAME :=`, `'NAME' =>`, `NAME = \`,
+# or only `NAME:`; the next line may start with a lookup call
 _NEXT_OPEN = re.compile(r"([\w.$-]+)[\"'`]?\]?[ \t]*(?:(?<![=!<>])(?::=|=>|=)[ \t]*\\?|\\)$")
+_KEY_COLON = re.compile(r"\s*[\"'`]?([\w$-]+)[\"'`]?[ \t]*:")
+_LEAD_CALL = re.compile(r"\s*([\w$.]+)[ \t]*\(")
 _ARG_SEP = re.compile(r"[ \t]*,[ \t]*")
 _JOIN = re.compile(r"[ \t]*(?:\+[ \t]*)?")
 # a log, print or option call may take a name and then prose: log.info("token", "was refreshed")
@@ -903,12 +906,14 @@ def _indent(line):
     return len(line) - len(line.lstrip())
 
 
-def _literal_only(line, comment=None):
+def _literal_only(line, comment=None, brackets=False):
     """True when line holds only quoted literals joined by commas or +, maybe the brackets that close the value and a
-    trailing comment (whose own quotes do not count)."""
+    trailing comment (whose own quotes do not count); brackets: any round or square brackets, and maybe no literal."""
     ln = _Line(line, comment)
     tops = [sp for sp in ln.tops if sp[0] < ln.comment]
     gaps = [line[a[3]:b[0]] for a, b in zip([(0, 0, 0, 0)] + tops, tops + [(ln.comment,) * 4])]
+    if brackets:
+        return not "".join(gaps).strip(" \t,+;()[]")
     return bool(tops) and not "".join(gaps[:-1]).strip(" \t,+") and not gaps[-1].strip(" \t,+;)]}")
 
 
@@ -940,9 +945,9 @@ def _depths(text, comment):
     return d, low
 
 
-def _close_line(lines, j, comment, closes):
-    """Index of the line that closes the brackets line j opens (j when it opens none, the last line when none does);
-    closes caches the whole file's answers, found in one pass on first use."""
+def _close_line(lines, j, comment, closes, last=False):
+    """Index of the line that closes the brackets line j opens (last: only the last one it opens); j when it opens none
+    or they never close. closes caches the whole file's answers, found in one pass on first use."""
     if not closes:
         closes[None], stack, d = None, [], 0
         for k, text in enumerate(lines):
@@ -951,21 +956,67 @@ def _close_line(lines, j, comment, closes):
                 closes[stack.pop()[0]] = k
             if net > 0:
                 stack.append((k, d))
+                if net > 1:
+                    stack.append(((k,), d + net - 1))
             d += net
-    return closes.get(j, len(lines) - 1) if _depths(lines[j].rstrip("\r\n"), comment)[0] > 0 else j
+    if _depths(lines[j].rstrip("\r\n"), comment)[0] <= 0:
+        return j
+    return closes.get((j,), closes.get(j, j)) if last else closes.get(j, j)
 
 
 def _code_end(ln):
     return ln.text[:ln.comment].rstrip()
 
 
+def _opens(code):
+    """True when a code line leaves a sensitive name's value to the next line: it ends in `NAME =`, `:=`, `=>` or a
+    backslash, or holds only a key and a colon (`password:`, `"password":`; not `if user.password:`)."""
+    tail = code[-200:]
+    m = _NEXT_OPEN.search(tail) if tail.endswith(("=", "=>", "\\")) else \
+        _KEY_COLON.fullmatch(code) if tail.endswith(":") else None
+    return bool(m) and _sensitive(m.group(1), True)
+
+
+def _next_value(lines, j, comment, closes):
+    """(how, lines) of the value an opening line leaves to line j: a leading literal (and the literal lines a backslash
+    joins to it), a bracket of literals through its close, or a lookup call through its close (its name stays). Any
+    other expression is no value: its line keeps its own rules only."""
+    if j is None:
+        return None
+    text = lines[j].rstrip("\r\n")
+    lead = len(text) - len(text.lstrip())
+    call = _LEAD_CALL.match(text)
+    if text[lead:lead + 1] in ("(", "["):
+        held = list(range(j, _close_line(lines, j, comment, closes) + 1))
+        return (("strings", None), held) if all(_literal_only(lines[x], comment, True) for x in held) else None
+    if call and _LOOKUP.search(call.group(1) + "("):
+        held = list(range(j, _close_line(lines, j, comment, closes) + 1))
+        name = next(((x, sp[0]) for x in held for sp in literal_spans(lines[x].rstrip("\r\n"))
+                     if not sp[4] and (x > j or sp[0] >= call.end())), None)
+        return ("lookup", name), held
+    held = []
+    while j is not None:
+        spans = literal_spans(text)
+        if not spans or spans[0][0] != lead:
+            break
+        held.append(j)
+        code = _code_end(_Line(text, comment))
+        if not code.endswith("\\") or _opens(code):  # a line that opens its own value ends this one
+            break
+        j = _next_line(lines, range(j + 1, len(lines)))
+        text = lines[j].rstrip("\r\n") if j is not None else ""
+        lead = len(text) - len(text.lstrip())
+    return (("next", None), held) if held else None
+
+
 def value_lines(lines, i, kind, ln=None, comment=None, closes=None):
     """(how, 0-based indices) of the lines after line i holding the multi-line value it opens under a sensitive
     name, or None: a YAML block scalar, a YAML plain scalar or sequence (config files), the string-literal lines
     of a `(` or `[` through its close, the lines of a triple-quoted or backtick string, or the `value:` line after
-    `- name: NAME`. In code also the value after a line ending in `NAME =`, `:=`, `=>` or a backslash (the next line,
-    through the bracket it opens and the lines a backslash joins), and the arguments after a call's name argument on
-    its own line (a lookup call's through its close). A mapping is no value: its lines are judged by their own keys."""
+    `- name: NAME`. In code also the value a line ending in `NAME =`, `:=`, `=>` or a backslash, or holding only
+    `NAME:`, leaves to the next line (_next_value), and the arguments after a call's name argument on its own line (a
+    lookup call's through its close). A bracket that never closes holds no lines. A mapping is no value: its lines are
+    judged by their own keys."""
     ln = ln or _Line(lines[i].rstrip("\r\n"), comment, _code(kind, lines[i]))
     line, after, closes = ln.text, range(i + 1, len(lines)), {} if closes is None else closes
     pair = _PAIR_NAME.match(line)
@@ -982,19 +1033,10 @@ def value_lines(lines, i, kind, ln=None, comment=None, closes=None):
         if not call or call.group(1) in _KEYWORDS or j is None:
             return None
         if _LOOKUP.search(call.group(1) + "("):  # every literal through the call's close
-            return ("lookup", None), list(range(i + 1, _close_line(lines, b, comment, closes) + 1))
+            return ("lookup", None), list(range(i + 1, _close_line(lines, b, comment, closes, last=True) + 1))
         return ("arg", call.group(1)), [j]
-    tail = _code_end(ln)[-200:]
-    opener = _NEXT_OPEN.search(tail) if code and tail.endswith(("=", "=>", "\\")) else None
-    if opener and _sensitive(opener.group(1), True):  # const API_TOKEN =\n "x";  API_KEY = \\n "a" \\n "b"
-        held, j = [], _next_line(lines, after)
-        while j is not None:
-            k = _close_line(lines, j, comment, closes)
-            held += range(j, k + 1)
-            if not lines[k].rstrip().endswith("\\"):
-                break
-            j = _next_line(lines, range(k + 1, len(lines)))
-        return ("next", None), held
+    if code and _opens(_code_end(ln)):  # const API_TOKEN =\n "x";  API_KEY = \\n "a" \\n "b";  password:\n "x"
+        return _next_value(lines, _next_line(lines, after), comment, closes)
     last = None
     for last in _keys(ln, _OP_PLAIN):
         pass
@@ -1035,8 +1077,15 @@ def value_lines(lines, i, kind, ln=None, comment=None, closes=None):
     return None
 
 
-def _value_edits(ln, how):
-    """Edits that mask a multi-line value's line: its literals' contents and its other runs."""
+@functools.lru_cache(maxsize=4096)
+def _kept(body):
+    """True for literal contents a multi-line value keeps, as a one-line value does: none, the mark, a placeholder or
+    evidence (django.contrib.auth.Validator, read)."""
+    return not body or body == MARK or _placeholder(body) or _evidence(body)
+
+
+def _value_edits(ln, how, i):
+    """Edits that mask line i of a multi-line value: its literals' contents (not evidence) and its other runs."""
     t = ln.text
     if how[0] == "pair":
         v = _PAIR_VALUE.match(t).end()
@@ -1049,22 +1098,21 @@ def _value_edits(ln, how):
         if not words or first == MARK or len(words) == 1 and _evidence(first) or first.startswith("$"):
             return []
         return words
-    tops = [sp for sp in ln.tops if sp[0] < ln.comment and sp[2] > sp[1] and t[sp[1]:sp[2]] != MARK]
+    tops = [sp for sp in ln.tops if sp[0] < ln.comment and not _kept(t[sp[1]:sp[2]])]
     lead = len(t) - len(t.lstrip())
     if how[0] == "strings":
         return [(sp[1], sp[2]) for sp in tops]
     if how[0] == "arg":  # the default after a name argument, unless a log or option call's prose
         sp = ln.at.get(lead)
         return [(sp[1], sp[2])] if sp in tops and not (_LOGGY.search(how[1]) and " " in t[sp[1]:sp[2]]) else []
-    if how[0] == "lookup":  # a lookup call's literal arguments after its name argument
-        return [(sp[1], sp[2]) for sp in tops]
-    if how[0] == "next":  # a literal leading the line and those joined to it, else the one after a fallback
+    if how[0] == "lookup":  # a lookup call's literal arguments but its name
+        return [(sp[1], sp[2]) for sp in tops if (i, sp[0]) != how[1]]
+    if how[0] == "next":  # a literal leading the line and those joined to it
         out, j = [], lead
-        while j in ln.at and ln.at[j] in tops:
-            out.append(ln.at[j][1:3])
+        while j in ln.at and not ln.at[j][4] and j < ln.comment:
+            out += [ln.at[j][1:3]] if ln.at[j] in tops else []
             j = _JOIN.match(t, ln.at[j][3]).end()
-        fb = None if out else _FALLBACKS.search(t, lead, ln.comment)
-        return out or ([ln.at[fb.end()][1:3]] if fb and ln.at.get(fb.end()) in tops else [])
+        return out
     limit = t.find(how[1]) if how[0] == "triple" and how[1] in t else len(t)
     edits = [(sp[1], sp[2]) for sp in ln.tops if sp[0] < limit and sp[2] > sp[1] and t[sp[1]:sp[2]] != MARK]
     runs = [r for r in ln.runs() if r[0] < limit and t[r[0]:r[1]] != MARK]
@@ -1113,10 +1161,10 @@ def _mask_lines(lines, kind, comment=None):
         ln = _Line(line, comment, _code(kind, line))
         edits = _edits(ln, kind, call)
         for how in pending.get(i, ()):  # a multi-line value only adds masks to the line's own
-            edits += _value_edits(ln, how)
+            edits += _value_edits(ln, how, i)
         opened = value_lines(lines, i, kind, ln, comment, closes)
         for j in opened[1] if opened else ():
-            pending.setdefault(j, []).append(opened[0])
+            pending.setdefault(j, set()).add(opened[0])  # nested values of one kind mask a line once
         out[i], n = _apply(line, edits)
         count += n
         # a call's arguments may start on the next line; a keyword opens no call

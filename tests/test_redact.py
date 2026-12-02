@@ -2067,7 +2067,7 @@ def _frozen_rows():
 
 PROBES = _frozen_rows()
 # rows a round has yet to fix, each failing until its fix lands: the breaker rulings not yet landed
-PROBE_XFAIL = [(p, t) for k in ("B2", "B3", "B4", "B5") for p, t, _ in _BREAKER[k]]
+PROBE_XFAIL = [(p, t) for k in ("B3", "B4", "B5") for p, t, _ in _BREAKER[k]]
 # accepted: forms deferred in task-R-fix2.md (positional credentials, initialisers, Terraform defaults, split
 # JSON pairs, whitespace .properties, list items, JS regex literals)
 PROBE_DEFERRED = [
@@ -2103,6 +2103,8 @@ PROBE_DEFERRED = [
     ('app/x.py', 'password = str("%s")' % S),
     ('src/main.rs', 'let password = String::from("%s");' % S),
     ('src/A.java', 'String password = new String("%s");' % S),
+    # breaker B2.2: a next line that starts with a member chain adds nothing; its fallback literal has no name
+    ('src/a.js', "const secret =\n  process.env.S || '%s';\n" % S),
 ]
 # accepted: text after the file type's comment marker stays visible
 PROBE_COMMENT = [
@@ -2397,8 +2399,8 @@ class FrozenProbes(unittest.TestCase):
                     self.assertTrue(accepted)
                     self.assertLess(elapsed, limit)
 
-    @unittest.expectedFailure  # breaker B2.1: a lookup's value ends at its own call's close, not an outer bracket's
     def test_lookup_value_ends_at_its_call(self):
+        # breaker B2.1: a lookup's value ends at its own call's close, not an outer bracket's
         path, text = _EV12
         self.assertEqual(_mask(path, text)[0], text.replace('"dev"', '"[REDACTED]"'))
 
