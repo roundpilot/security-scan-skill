@@ -352,7 +352,7 @@ CORPUS = [
     ("config/app.ini", "authorization = Token q8w7e6r5t4", "authorization = Token [REDACTED]", "q8w7e6r5t4"),
     ("config/app.yml", "Authorization: Bearer SECRETVALUEHERE", "Authorization: Bearer [REDACTED]", "SECRETVALUEHERE"),
     ("config/app.yml", 'auth: Digest username="admin", response="6629fae49393a05397450978507c4ef1"',
-     'auth: Digest username="admin", response="[REDACTED]"', "6629fae49393a05397450978507c4ef1"),
+     'auth: Digest username="[REDACTED]", response="[REDACTED]"', "6629fae49393a05397450978507c4ef1"),
     ("app/x.py", "h = {'Authorization': 'Token abcd1234efgh'}", "h = {'Authorization': 'Token [REDACTED]'}", "abcd1234efgh"),
     ("app/x.js", "fetch(u, {headers: {Authorization: `Bearer abcd1234efgh`}})",
      "fetch(u, {headers: {Authorization: `Bearer [REDACTED]`}})", "abcd1234efgh"),
@@ -409,7 +409,7 @@ CORPUS = [
     ("config/app.yml", "token: 3.1-alpha", None, None),
     ("security-scan/findings.json", '      "source_ref": "app/auth.py:18",', None, None),
     ("config/app.yml", "  secrets.yml: 4", None, None),
-    ("config/app.yml", "password: Bearer abc %s" % S2, "password: Bearer [REDACTED] [REDACTED]", S2),
+    ("config/app.yml", "password: Bearer abc %s" % S2, "password: [REDACTED] [REDACTED] [REDACTED]", S2),
     # round 4 L1: a word that ends in a credential word is sensitive; O2: a bare `key` only in config files
     (".env", "AUTHKEY=abcd1234efgh", "AUTHKEY=[REDACTED]", "abcd1234efgh"),
     ("config/app.yml", "APIKEYS: abcd1234efgh", "APIKEYS: [REDACTED]", "abcd1234efgh"),
@@ -419,6 +419,34 @@ CORPUS = [
     ("src/a.js", "const key = 'Enter';", None, None),
     ("config/app.yml", "key: abcd1234efgh", "key: [REDACTED]", "abcd1234efgh"),
     (".env", "export KEY=abcd1234efgh", "export KEY=[REDACTED]", "abcd1234efgh"),
+    # round 4 L3: a scheme after a sensitive name inside a literal; L4: under a credential name the value goes whole
+    ("deploy.sh", 'curl -H "X-Auth-Token: Bearer %s" https://x' % S2, 'curl -H "X-Auth-Token: Bearer [REDACTED]" https://x',
+     S2),
+    ("app/x.py", 'cmd = "API_TOKEN=Bearer %s node app.js"' % S2, 'cmd = "API_TOKEN=Bearer [REDACTED] node app.js"', S2),
+    ("app/x.py", "auth_header = 'bearer %s'" % S2, "auth_header = 'bearer [REDACTED]'", S2),
+    (".env", 'AUTH_HEADER="bearer %s"' % S2, 'AUTH_HEADER="bearer [REDACTED]"', S2),
+    ("app/x.py", 'password = "token correct horse"', 'password = "[REDACTED]"', "correct horse"),
+    ("app/x.py", 'password = "basic realm=mysecret"', 'password = "[REDACTED]"', "mysecret"),
+    ("app/x.py", 'password = "digest k=mysecret"', 'password = "[REDACTED]"', "mysecret"),
+    ("config/app.yml", "password: Digest x=secret123", "password: [REDACTED] [REDACTED]", "secret123"),
+    ("config/app.yml", "password: Digest one %s" % S2, "password: [REDACTED] [REDACTED] [REDACTED]", S2),
+    # round 4 L5: Digest with escaped quotes keeps its escapes
+    ("config/app.json", '{"Authorization": "Digest username=\\"admin\\", response=\\"6629fae49393a053\\""}',
+     '{"Authorization": "Digest username=\\"[REDACTED]\\", response=\\"[REDACTED]\\""}', "6629fae49393a053"),
+    ("app/x.py", 'h = "Authorization: Digest username=\\"admin\\", response=\\"6629fae49393a053\\""',
+     'h = "Authorization: Digest username=\\"[REDACTED]\\", response=\\"[REDACTED]\\""', "6629fae49393a053"),
+    # round 4 O3: a scheme word and one token is a credential; and three or more words are prose
+    ("src/a.js", 'throw new Error("Bearer token required");', None, None),
+    ("app/x.py", 'raise AuthError("Basic authentication failed")', None, None),
+    ("app/x.py", 'MSG = "Token expired"', 'MSG = "Token [REDACTED]"', "expired"),
+    ("app/x.py", 'h = "Bearer %s"' % S2, 'h = "Bearer [REDACTED]"', S2),
+    # round 4 O5: a type after `authorization` in code is no credential
+    ("app/api.py", "def handler(authorization: Token | None = None):", None, None),
+    ("src/a.kt", "    val authorization: Token = parse(raw)", None, None),
+    # round 4: a reference after a scheme is evidence
+    ("deploy.sh", 'curl -H "Authorization: Bearer $token" https://x', None, None),
+    (".github/workflows/ci.yml", '        run: curl -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" https://x', None,
+     None),
     # round 4 O4: a file name with any known extension names no credential
     (PROSE, "see src/auth.cpp:18 and db/auth.sql:10", None, None),
     ("app/x.py", 'REF = "infra/secrets.tf:4"', None, None),
@@ -1547,16 +1575,6 @@ PROBE_XFAIL = [
     (PROSE, 'the token %s is committed' % S),
     (PROSE, 'sets `password` to `%s`' % S),
     (PROSE, 'sets password to "%s"' % S),
-    ('deploy.sh', 'curl -H "X-Auth: Bearer %s" https://x' % S),
-    ('config/app.yml', 'password: Digest one %s' % S),
-    ('src/a.kt', '    val authorization: Token = parse(raw)'),
-    ('app/x.py', '"""Bearer tokens expire after an hour."""'),
-    ('deploy.sh', 'curl -H "X-Auth-Token: Bearer %s" https://x' % S),
-    ('app/x.py', 'h = "token: Bearer %s"' % S),
-    ('app/x.py', 'cmd = "API_TOKEN=Bearer %s node app.js"' % S),
-    ('app/x.py', 'h = ["Auth: Basic %s"]' % S),
-    ('config/app.yml', 'args: ["--header", "X-Api-Key: Token %s"]' % S),
-    ('app/x.py', "auth_header = 'bearer %s'" % S),
     ('wp-config.php', "define('DB_PASSWORD', '%s');" % S),
     ('wp-config.php', "define( 'AUTH_KEY',         '%s' );" % S),
     ('src/a.php', "define('API_TOKEN', '%s');" % S),
@@ -1567,10 +1585,6 @@ PROBE_XFAIL = [
     ('src/a.js', "headers.set('X-Auth-Token', '%s');" % S),
     ('src/a.js', "const t = config.get('api.token', '%s');" % S),
     ('Dockerfile', 'ENV DB_PASSWORD=abc ;%s' % S),
-    ('app/x.py', 'log.warning("Basic auth disabled for %s", host)'),
-    ('app/api.py', 'def handler(authorization: Token | None = None):'),
-    ('deploy.sh', 'curl -H "Authorization: Bearer $token" https://x'),
-    ('.github/workflows/ci.yml', '        run: curl -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" https://x'),
     ('config/app.yml', 'password: "{{ db_password | default(\'%s\') }}"' % S),
     ('config/app.yml', 'password: "{{ lookup(\'env\', \'DB_PASS\') | default(\'%s\', true) }}"' % S),
     ('config/app.yml', 'password: "{{ lookup(\'env\', \'DB_PASSWORD\') }}"'),
@@ -1802,18 +1816,17 @@ class FrozenProbes(unittest.TestCase):
                   ("a.md", "| password | " + rep("a | ")), ("a.md", rep("| password | x y | a ")),
                   ("a.py", rep("x = Token a; ")), ("a.js", rep("a // b ")), ("a.py", rep("PIN = 1; ")),
                   ("a.py", rep("authorization: Token a ")), ("a.py", rep('"X-Auth: Bearer a", '))]
-        xfail = {rep("Authorization: Digest password=a "), rep("password: Digest a=b ")}  # P1, fixed this round
-        for path, line in shapes:
+        # P1: Digest lines scan each part once, so four times the line takes about four times as long
+        digest = [("a.yml", rep("Authorization: Digest password=a ", 160000)), ("a.md", rep("password: Digest a=b ", 160000)),
+                  ("a.py", rep('"Authorization: Digest response=\\"a\\" ', 160000))]
+        for path, line in shapes + digest:
             start = time.perf_counter()
             masked = mod.mask_lines([line], path)[0]
             accepted = chk._find_occurrences(chk._masked_source(path, line)[1], [(1, masked.strip())])
             elapsed = time.perf_counter() - start
-            with self.subTest(path=path, line=line[:30]):
+            with self.subTest(path=path, line=line[:30], size=len(line)):
                 self.assertTrue(accepted)
-                if line in xfail:
-                    self.assertGreater(elapsed, 0.5, "fixed: drop it from xfail")
-                else:
-                    self.assertLess(elapsed, 0.5)
+                self.assertLess(elapsed, 0.5 if len(line) <= 40000 else 2.0)
 
     def test_probe_rows(self):
         allowed = dict.fromkeys(PROBE_DEFERRED + PROBE_COMMENT + PROBE_ARTIFACT, "leak")

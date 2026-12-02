@@ -48,7 +48,10 @@ _SCHEME_ANY = re.compile(r"(?i:(Basic|Bearer|Token|Digest))[ \t]+")
 _SCHEME = re.compile(r"Bearer|Basic|Token|Digest", re.I)
 _AUTH_HEADER = re.compile(r"\bAuthorization[\"'`]?[ \t]*[:=][ \t]*[\"'`]?(?=(?i:Basic|Bearer|Token|Digest)[ \t])", re.I)
 _AUTH_PARAMS = {"realm", "charset", "error", "scope", "error_description", "error_uri"}
-_DIGEST = re.compile(r"\b(?:response|password)[ \t]*=[ \t]*(?:\"([^\"]*)\"|([^\s,\"]+))", re.I)
+_DIGEST_VALUE = r'[ \t]*=[ \t]*(?:(\\?")((?:[^"\\]|\\[^"]){0,1000})\1|([^\s,"\\]+))'  # "x", \"x\" (escaped JSON), x
+_DIGEST = re.compile(r"\b(?:response|password)" + _DIGEST_VALUE, re.I)
+_DIGEST_AUTHZ = re.compile(r"\b(?:response|password|username)" + _DIGEST_VALUE, re.I)
+_TEMPLATE_AT = re.compile(r"\$?\{\{[^{}\n]{0,200}\}\}")
 _PEM_BEGIN = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")
 _PEM_LINE = re.compile(r"[A-Za-z0-9+/=]*|[A-Za-z][A-Za-z0-9-]*:(?:\s.*)?")
 _PEM_BODY = re.compile(r"[A-Za-z0-9+/=]+")
@@ -406,33 +409,49 @@ def _edits(ln, kind, after_call=False):
                 return
         edits.append((s, e))
 
-    def scheme(s, end, any_case=False):
-        """Mask the credential after an auth scheme word at s, before end; False when s holds no scheme."""
-        m = (_SCHEME_ANY if any_case else _SCHEME_WORD).match(t, s, end)
+    eqs, digested = [], {False: 0, True: 0}
+
+    def scheme(s, end, authz=False):
+        """Mask the credential after a capitalised auth scheme word at s, before end (Digest: its credential
+        parameters); authz: an authorization is written there, so any case, realm= and any token count. False when s
+        holds no scheme."""
+        m = (_SCHEME_ANY if authz else _SCHEME_WORD).match(t, s, end)
         if not m:
             return False
-        if m.group(1).lower() == "digest" and "=" in t[m.end():end]:
-            for d in _DIGEST.finditer(t, m.end(), end):
-                g = 1 if d.group(1) is not None else 2
+        v = m.end()
+        if not eqs:
+            eqs.extend([i for i, c in enumerate(t) if c == "="] + [n])
+        if m.group(1).lower() == "digest" and eqs[bisect.bisect_left(eqs, v)] < end:
+            for d in (_DIGEST_AUTHZ if authz else _DIGEST).finditer(t, max(v, digested[authz]), end):
+                g = 2 if d.group(2) is not None else 3
                 value(d.start(g), d.end(g), evidence=False)
+            digested[authz] = max(digested[authz], end)  # each part of the line is scanned once
             return True
-        v = e = m.end()
+        ref = _TEMPLATE_AT.match(t, v, end)
+        if ref and not re.search(r"[\"']", ref.group()):  # ${{ secrets.X }} is a reference
+            return True
+        e = v
         while e < end and not t[e].isspace():
             e += 1
+        if v == e or t[v] in "|=<>?,;)]}&":  # authorization: Token | None is a type, no credential
+            return True
         param = re.match(r"(\w+)=(?!=|$)", t[v:e])  # name=value, not base64 padding
-        if param:  # Token token=x masks x; realm=, charset=, error=, scope= are no credential
-            if param.group(1).lower() in _AUTH_PARAMS:
+        if param:  # Token token=x masks x; realm=, charset=, error=, scope= are no credential outside authz
+            if param.group(1).lower() in _AUTH_PARAMS and not authz:
                 return True
             v += param.end()
         while v < e and t[v] in "\"'":
             v += 1
         while e > v and t[e - 1] in "\"',;":
             e -= 1
-        value(v, e, evidence=False)
+        if not _REFERENCE.fullmatch(t[v:e]):
+            value(v, e, evidence=False)
         return True
 
-    def lit(sp, sql=False, check=True):
-        if check and _SCHEME_ANY.match(t, sp[1], sp[2]) and scheme(sp[1], sp[2], any_case=True):
+    def lit(sp, sql=False, check=True, authz=False):
+        """Mask a literal under a credential name: its whole contents, or under a name about authorization the
+        credential its auth scheme leads."""
+        if check and authz and scheme(sp[1], sp[2], authz=True):
             return
         value(sp[1], sp[2], sql, check)
 
@@ -444,15 +463,16 @@ def _edits(ln, kind, after_call=False):
             e -= 1
         value(s, e, check=check)
 
-    def value_at(v, single=True):
+    def value_at(v, single=True, authz=False):
         """Mask the value at v: a literal's contents; else its first word (single) or every word up to a comment.
-        After an auth scheme the credential follows. Returns where the value ends."""
+        Under a name about authorization (authz) an auth scheme stays and its credential goes; under any other name
+        the scheme word is part of the value. Returns where the value ends."""
         if v >= n or t[v].isspace():
             return v
         stop = bisect.bisect_left(ln.starts, ln.comment)
         if v in ln.at:
             sp = ln.at[v]
-            lit(sp)
+            lit(sp, authz=authz)
             k = bisect.bisect_left(ln.starts, sp[3])
             if not single and k < stop and ln.starts[k] > sp[3] and t[ln.starts[k]] not in ",;})]":
                 for w in ln.ws[k:stop]:  # 'a' and more words: all of it is the value
@@ -466,10 +486,15 @@ def _edits(ln, kind, after_call=False):
         k = bisect.bisect_right(ln.starts, v) - 1
         first = t[v:ln.ws[k][1]]
         if _SCHEME.fullmatch(first) and k + 1 < stop:
-            scheme(v, ln.comment, any_case=True)
-            for w in ln.ws[k + 2:stop] if not single and first.lower() != "digest" else ():
-                tok(*w, check=False)  # the rest of a value of several words
-            return ln.comment
+            if authz:
+                scheme(v, ln.comment, authz=True)
+                for w in ln.ws[k + 2:stop] if not single and first.lower() != "digest" else ():
+                    tok(*w, check=False)  # the rest of a value of several words
+                return ln.comment
+            if single:  # password: Bearer x in a pair line or prose: the scheme word and its token
+                tok(v, ln.ws[k][1], check=False)
+                tok(*ln.ws[k + 1])
+                return ln.ws[k + 1][1]
         if single or k + 1 >= stop:
             if first not in ("(", "[", "{") and not _BLOCK.fullmatch(first):
                 tok(v, ln.ws[k][1])
@@ -498,9 +523,10 @@ def _edits(ln, kind, after_call=False):
     # auth schemes only where an authorization is written: an Authorization header, a literal that starts with one
     for m in _AUTH_HEADER.finditer(t) if "uthorization" in t or "UTHORIZATION" in t else ():
         sp = ln.inner(m.end())
-        scheme(m.end(), sp[2] if sp is not None else ln.comment, any_case=True)
-    for sp in ln.spans:
-        if _SCHEME_WORD.match(t, sp[1], sp[2]):
+        scheme(m.end(), sp[2] if sp is not None else ln.comment, authz=True)
+    for sp in ln.spans:  # "Bearer x" is a credential; "Bearer token required" (three words or more) is prose
+        words = t[sp[1]:sp[2]].split(None, 2) if _SCHEME_WORD.match(t, sp[1], sp[2]) else ()
+        if words and (len(words) < 3 or "=" in words[1]):
             scheme(sp[1], sp[2])
     # rule 3: NAME=token or NAME: token inside a literal
     for m in ln.names:
@@ -508,35 +534,36 @@ def _edits(ln, kind, after_call=False):
         op = _INNER_OP.match(t, m.end(), sp[2]) if sp is not None and m.end() <= sp[2] else None
         if not op:
             continue
-        p = op.end()
+        p, authz = op.end(), _authz(m.group())
         if p in ln.at and ln.at[p][4]:
-            lit(ln.at[p], sql=True)
+            lit(ln.at[p], sql=True, authz=authz)
             continue
         if p < sp[2] and t[p] in "\"'":  # the other quote kind: a literal of its own
             close = _close(t, p + 1, t[p], end=sp[2])
             if close > p + 1:
-                lit((p, p + 1, close, close + 1), sql=True)
+                lit((p, p + 1, close, close + 1), sql=True, authz=authz)
             continue
         e = ln.token_end(p)
         word = t[p:e]
-        if word and not _SCHEME.fullmatch(word) and not _placeholder(word.split("&")[0], sql=True) \
-                and word.strip("\"'`(){}[],;+") not in ("", MARK):
+        if _SCHEME.fullmatch(word):  # "X-Auth: Bearer x", "API_TOKEN=Bearer x": the credential after the scheme
+            scheme(p, sp[2], authz=True)
+        elif word and not _placeholder(word.split("&")[0], sql=True) and word.strip("\"'`(){}[],;+") not in ("", MARK):
             tok(p, e)
     # name/value pairs, XML elements, #define, command-line flags: every file type
     for m in _PAIR.finditer(t) if "value" in t.lower() else ():
         if _sensitive(m.group(2), ln.code):
-            value_at(m.end())
+            value_at(m.end(), authz=_authz(m.group(2)))
     for m in _XML.finditer(t) if "</" in t else ():
         v = m.group("v").strip()
         if _sensitive(m.group("tag"), ln.code) and v and v != MARK and not _evidence(v):
             edits.append(m.span("v"))
     for m in _DEFINE.finditer(t) if "define" in t else ():
         if _sensitive(m.group(1), ln.code) and m.end() in ln.at:
-            lit(ln.at[m.end()])
+            lit(ln.at[m.end()], authz=_authz(m.group(1)))
     for m in _names(ln):  # --password=x, --token x
         sep = _FLAG_SEP.match(t, m.end()) if m.group().startswith("-") else None
         if sep and sep.end() < n and t[sep.end()] != "-":
-            value_at(sep.end())
+            value_at(sep.end(), authz=_authz(m.group()))
     for m in _FLAG_USER.finditer(t) if "-u" in t else ():
         tok(m.end(), ln.token_end(m.end()))
     line_kind = kind
@@ -544,7 +571,7 @@ def _edits(ln, kind, after_call=False):
         line_kind = "config" if _DOCKER_ENV.match(t) else "code"
         legacy = _LEGACY_ENV.match(t)
         if legacy and _sensitive(legacy.group(1)) and "=" not in legacy.group(1):
-            value_at(legacy.end(), single=False)
+            value_at(legacy.end(), single=False, authz=_authz(legacy.group(1)))
     # rules 1 and 2: a sensitive key or name and its value
     if line_kind in _CONFIG_KINDS:
         # a value runs to the line's end, except in name=value pair lines (ENV, Environment=, INI inventories)
@@ -552,23 +579,25 @@ def _edits(ln, kind, after_call=False):
         covered = -1
         for m, op, key in _keys(ln, _OP_PLAIN):
             if m.start() >= covered and op.group("op") in ("=", ":", ":="):
-                covered = value_at(op.end(), single=pairs)
+                covered = value_at(op.end(), single=pairs, authz=_authz(m.group()))
         for m in ln.authz:  # AUTH_HEADER=Basic x: a name about authorization holding a scheme
             op = _OP_PLAIN.match(t, m.end()) if m.start() >= covered else None
-            if op and _SCHEME_ANY.match(t, op.end()):
-                scheme(op.end(), ln.comment, any_case=True)
+            sp = ln.at.get(op.end()) if op else None
+            if op:
+                scheme(sp[1], sp[2], authz=True) if sp else scheme(op.end(), ln.comment, authz=True)
     else:
         fallbacks = [m.end() for m in _FALLBACKS.finditer(t) if m.end() in ln.at]
         stops = [i for i, c in enumerate(t) if c == ";" and ln.owner[i] is None] if ";" in t else []
         for m, op, key in _keys(ln, _OP_CODE):
             v, o = op.end(), op.group("op")
+            authz = _authz(m.group())
             if v in ln.at:
-                lit(ln.at[v])
+                lit(ln.at[v], authz=authz)
             elif o in ("=", ":", ":=") and v < n and t[v] in "([":
                 close = ln.close_of(v)
                 for sp in ln.tops:
                     if v < sp[0] and sp[3] <= close:
-                        lit(sp)
+                        lit(sp, authz=authz)
             elif o in ("=", ":", ":=") and _NUMBER.match(t, v):  # PIN = 1234
                 tok(v, _NUMBER.match(t, v).end())
             if o in ("=", ":", ":=") and v not in ln.at:  # NAME = lookup or "default"
@@ -576,6 +605,11 @@ def _edits(ln, kind, after_call=False):
                 stop = bisect.bisect_left(stops, v)
                 if f < len(fallbacks) and (stop == len(stops) or fallbacks[f] < stops[stop]):
                     lit(ln.at[fallbacks[f]])
+        for m in ln.authz:  # auth_header = 'bearer x': a name about authorization holding a scheme
+            sp = ln.inner(m.start())
+            op = _OP_CODE.match(t, sp[3] if sp else m.end()) if sp is None or (m.start(), m.end()) == sp[1:3] else None
+            if op and op.end() in ln.at:
+                scheme(ln.at[op.end()][1], ln.at[op.end()][2], authz=True)
         for m in _names(ln):
             sp = ln.inner(m.start())
             if sp is None or (m.start(), m.end()) == (sp[1], sp[2]):
@@ -600,7 +634,7 @@ def _edits(ln, kind, after_call=False):
                 k = bisect.bisect_right(ln.starts, v) - 1
                 if k >= 0 and v < ln.ws[k][1] and re.fullmatch(r"[*_~|]+", t[v:ln.ws[k][1]]):
                     v = ln.starts[k + 1] if k + 1 < len(ln.starts) else n  # emphasis before the value
-                value_at(v)
+                value_at(v, authz=_authz(m.group()))
             if t.lstrip().startswith("|"):  # a table row: | NAME | description | value |
                 bars = [i for i, c in enumerate(t) if c == "|" and ln.owner[i] is None]
                 cells = list(zip(bars, bars[1:]))
@@ -625,7 +659,7 @@ def _edits(ln, kind, after_call=False):
     if line_kind == "make":
         m = _MAKE.match(t)
         if m and _sensitive(m.group(1)):
-            value_at(m.end(), single=False)
+            value_at(m.end(), single=False, authz=_authz(m.group(1)))
     if line_kind == "netrc":
         for m in _NETRC.finditer(t):
             tok(m.end(), ln.run_end(m.end()), check=False)
