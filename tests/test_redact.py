@@ -421,9 +421,11 @@ CORPUS = [
     ("config/app.yml", "key: abcd1234efgh", "key: [REDACTED]", "abcd1234efgh"),
     (".env", "export KEY=abcd1234efgh", "export KEY=[REDACTED]", "abcd1234efgh"),
     # round 4 L3: a scheme after a sensitive name inside a literal; L4: under a credential name the value goes whole
-    ("deploy.sh", 'curl -H "X-Auth-Token: Bearer %s" https://x' % S2, 'curl -H "X-Auth-Token: Bearer [REDACTED]" https://x',
+    # (round 5 N4.1: a name ending in a credential word loses the scheme word too; one ending in auth keeps it)
+    ("deploy.sh", 'curl -H "X-Auth-Token: Bearer %s" https://x' % S2, 'curl -H "X-Auth-Token: [REDACTED] [REDACTED]" https://x',
      S2),
-    ("app/x.py", 'cmd = "API_TOKEN=Bearer %s node app.js"' % S2, 'cmd = "API_TOKEN=Bearer [REDACTED] node app.js"', S2),
+    ("deploy.sh", 'curl -H "X-Auth: Bearer %s" https://x' % S2, 'curl -H "X-Auth: Bearer [REDACTED]" https://x', S2),
+    ("app/x.py", 'cmd = "API_TOKEN=Bearer %s node app.js"' % S2, 'cmd = "API_TOKEN=[REDACTED] [REDACTED] node app.js"', S2),
     ("app/x.py", "auth_header = 'bearer %s'" % S2, "auth_header = 'bearer [REDACTED]'", S2),
     (".env", 'AUTH_HEADER="bearer %s"' % S2, 'AUTH_HEADER="bearer [REDACTED]"', S2),
     ("app/x.py", 'password = "token correct horse"', 'password = "[REDACTED]"', "correct horse"),
@@ -529,6 +531,17 @@ CORPUS = [
     (".env", "DB_PASSWORD='a',%s" % S2, "DB_PASSWORD='[REDACTED]'[REDACTED]", S2),
     ("Dockerfile", 'ENV DB_PASSWORD="a b=c"%s' % S2, 'ENV DB_PASSWORD="[REDACTED]"[REDACTED]', S2),
     ("config/app.json", '  "password": "%s",' % S2, '  "password": "[REDACTED]",', S2),
+    # round 5 N4: the scheme rule only under a name ending in auth, authorization or header(s); Digest spans on their own
+    ("app/x.py", 'auth_password = "digest k=%s"' % S2, 'auth_password = "[REDACTED]"', S2),
+    ("config/app.yml", "auth_password: Digest x=%s" % S2, "auth_password: [REDACTED] [REDACTED]", S2),
+    ("config/app.json", '{"auth_header": "bearer %s"}' % S2, '{"auth_header": "bearer [REDACTED]"}', S2),
+    ("config/app.yml", "x: {auth_header: bearer %s, password: pw1}" % S2,
+     "x: {auth_header: bearer [REDACTED], password: [REDACTED]}", S2),
+    ("Dockerfile", "ENV AUTH_HEADER=bearer %s DB_PASSWORD=pw1" % S2, "ENV AUTH_HEADER=bearer [REDACTED] DB_PASSWORD=[REDACTED]", S2),
+    ("app/x.py", '{"auth": "digest response=%s", "Authorization": "Digest response=%s"}' % (S2, S2),
+     '{"auth": "digest response=[REDACTED]", "Authorization": "Digest response=[REDACTED]"}', S2),
+    (".github/workflows/ci.yml", "          Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}", None, None),
+    ("config/app.yml", "Authorization: Bearer {{ token }}", None, None),
 ]
 
 # (file, text, expected masked text, credential values): values that span lines
@@ -1924,18 +1937,10 @@ def _frozen_rows():
 PROBES = _frozen_rows()
 # rows a round has yet to fix, each failing until its fix lands (task-R-fix5.md: rr5 and g5 rows)
 PROBE_XFAIL = [
-    ('app/x.py', '{"auth": "digest response=%s1", "Authorization": "Digest response=%s2"}' % (S, S)),
-    ('config/a.json', '{"auth_header": "bearer %s"}' % S),
-    ('config/a.yml', 'x: {auth_header: bearer %s, password: pw1}' % S),
-    ('Dockerfile', 'ENV AUTH_HEADER=bearer %s DB_PASSWORD=pw1' % S),
-    ('app/x.py', 'auth_password = "digest k=%s"' % S),
-    ('config/a.yml', 'auth_password: Digest x=%s' % S),
-    ('app/x.py', 'auth_password = "token correct %s"' % S),
     ('config/a.yml', 'creds: {password: a) %s, host: db}' % S),
     ('config/a.yml', 'password: "{{ a }} {{ pw | default(\'%s\') }}"' % S),
     ('config/a.yml', "password: {{ a }} {{ '%s' }}" % S),
     ('config/a.yml', 'password: "Bearer {{ pw | default(\'%s\') }}"' % S),
-    ('.github/workflows/ci.yml', '          Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}'),
     ('app/x.py', 'link = "mailto:user@example.com"'),
     ('README.md', 'See templates/secrets.j2:4 for the value.'),
     ('app/config.py', 'ACCESS_TOKEN_EXPIRE_MINUTES = 30'),
@@ -1952,7 +1957,6 @@ PROBE_XFAIL = [
     ('app/x.py', 'flags.set("auth_bypass", "1")'),
     ('app/x.py', 'r.headers.set("X-Auth-User", "admin")'),
     ('app/x.py', 'KEY = "%s"' % S5),
-    ('config/a.yml', 'Authorization: Bearer {{ token }}'),
     ('config/a.yml', 'db_password: "{{ a }}{{ b | default(\'%s\') }}"' % S),
     ('app/config.py', 'MAX_PASSWORD_ATTEMPTS = 5'),
     ('app/x.py', 'os.getenv("AUTH_DISABLED", "1")'),
