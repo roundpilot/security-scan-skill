@@ -492,6 +492,32 @@ class TestRedactedCredential(unittest.TestCase):
             with self.subTest(path=path, source=source, snippet=snippet):
                 self.assertIs(mod._line_matches(mod.mask_lines([source], path)[0], snippet), expected)
 
+    def test_fabricated_markers_rejected_for_every_file_type(self):
+        # reviewer probe chk_head.py: a marker the masker never puts there fails whatever rules the file takes
+        cases = [("subprocess.run(args, shell=False)", "subprocess.run(args, shell=[REDACTED]"),
+                 ("yaml.load(f, Loader=yaml.SafeLoader)", "yaml.load(f, Loader=[REDACTED]"),
+                 ("return render_template_string(escape(name))", "return [REDACTED]"),
+                 ("cur.execute(query, (uid,))", "cur.execute(query, [REDACTED]"),
+                 ("if not is_safe_url(next): abort(400)", "if not [REDACTED] abort(400)"),
+                 ("path = os.path.basename(user_input)", "path = [REDACTED]"),
+                 ("x=sanitize(x)", "[REDACTED]"),
+                 ("cmd = shlex.quote(cmd)", "[REDACTED] = [REDACTED]"),
+                 ("requests.get(url, verify=True)", "requests.get(url, verify=[REDACTED]"),
+                 ('h = hashlib.new("sha256")', 'h = hashlib.new("[REDACTED]")'),
+                 ('jwt.decode(t, k, algorithms=["HS256"])', 'jwt.decode(t, k, algorithms=["[REDACTED]"])'),
+                 ('cur.execute("SELECT * FROM t WHERE id = %s", (uid,))', 'cur.execute("[REDACTED]", (uid,))'),
+                 ("app.run(debug=False)", "app.run(debug=[REDACTED]"),
+                 ("    return escape(value)", "    return [REDACTED]"),
+                 ("const html = DOMPurify.sanitize(input);", "const html = [REDACTED]"),
+                 ("el.textContent = userInput;", "el.textContent = [REDACTED]"),
+                 ("autoescape=True,", "autoescape=[REDACTED]"),
+                 ("@login_required", "[REDACTED]"),
+                 ("csrf.protect(app)", "[REDACTED]")]
+        for source, snippet in cases:
+            for path in ("app/x.py", "a.js", ".env", "a.yml", "README.md", "a.sh", "Dockerfile", "noext"):
+                with self.subTest(source=source, path=path):
+                    self.assertFalse(mod._line_matches(mod.mask_lines([source], path)[0].strip(), snippet))
+
     def test_masked_by_the_whole_file(self):
         with tempfile.TemporaryDirectory() as d:
             _write(d, "app.yml", b"db:\n  password: |\n    s3cretValue99\n  user: app\n")

@@ -301,6 +301,137 @@ class CaptureTests(unittest.TestCase):
                         mod._source_reader(self.work))
         self.assertEqual(out["result"]["candidates"][0]["code_snippet"], "  " + pw)
 
+    # reviewer probes hook_head.py, hookp.py and hook3.py, frozen; S is a made-up value
+    S = "Qz7mWp4k" + "Rt9x"
+
+    def leaks(self, data):
+        return any(self.S[i:i + 4] in data for i in range(len(self.S) - 3))
+
+    def test_probe_replies_masked_by_their_bundle_file(self):
+        s, env, py, yml, cred, mk = self.S, "a" * 16, "b" * 16, "c" * 16, "d" * 16, "e" * 16
+        os.makedirs(os.path.join(self.work, "s10"))
+        os.makedirs(os.path.join(self.work, "s6"))
+        with open(os.path.join(self.work, "s10", "group-1.json"), "w", encoding="utf-8") as f:
+            json.dump({"findings": [{"id": env, "file": ".env"}, {"id": py, "file": "app/v.py"},
+                                    {"id": cred, "file": ".aws/credentials"}], "precheck": [], "ranges": []}, f)
+        with open(os.path.join(self.work, "s6", "group-1.json"), "w", encoding="utf-8") as f:
+            json.dump([{"id": yml, "file": "config/app.yml"}, {"id": mk, "file": "Makefile"}], f)
+        files = mod._bundle_files(self.work)
+        replies = [("s10", 'ID: %s\nCORRECTED: code_snippet: x -> "DB_PASSWORD=%s"\n' % (env, s)),
+                   ("s10", 'ID: %s\nCORRECTED: code_snippet: x -> "DB_PASSWORD=correct horse %s"\n' % (env, s)),
+                   ("s10", 'ID: %s\nCORRECTED: code_snippet: x -> "password: %s"\n' % (yml, s)),
+                   ("s10", 'ID: %s\nCORRECTED: code_snippet: x -> "aws_secret_access_key = %s"\n' % (cred, s)),
+                   ("s10", 'ID: %s\nCORRECTED: code_snippet: x -> "DB_PASSWORD ?= %s"\n' % (mk, s)),
+                   ("s10", 'ID: %s\nCORRECTED: code_snippet: x -> "password: %s"\n' % ("f" * 16, s)),
+                   ("s10", 'CORRECTED: code_snippet: x -> "password %s"\n' % s),
+                   ("s10", 'ID: `%s`\nCORRECTED: code_snippet: x -> "DB_PASSWORD=%s"\n' % (env, s)),
+                   ("s10", '### ID: %s\nCORRECTED: code_snippet: x -> "DB_PASSWORD=%s"\n' % (env, s)),
+                   ("s10", 'ID: %s\nVERIFIED\n**ID:** %s\nCORRECTED: code_snippet: x -> "DB_PASSWORD=%s"\n' % (py, env, s)),
+                   ("s10", 'ID: %s\nVERIFIED\n- ID: %s\nCORRECTED: code_snippet: x -> "DB_PASSWORD=%s"\n' % (py, env, s)),
+                   ("s10", 'ID: %s\nCORRECTED: description: x -> "the .env sets DB_PASSWORD=%s"\n' % (py, s)),
+                   ("s10", 'ID: %s\nCORRECTED: code_snippet: x -> "API_KEY=%s"\n' % (py, s)),
+                   ("s10", 'ID: %s\nCORRECTED: code_snippet: x -> "password: %s %s"\n' % ("f" * 16, s, s)),
+                   ("s6", 'ID: %s\nVERDICT: TRUE_POSITIVE (confidence: 9/10) - DB_PASSWORD=%s\n' % (env, s))]
+        xfail = {9, 10}  # **ID:** and - ID: headers, fixed this round
+        accepted = {12}  # a .py finding's unquoted value is code (an expression) and no target file is readable
+        for i, (agent, text) in enumerate(replies):
+            leaked = self.leaks(json.dumps(mod.parse("security-scan:" + agent, text, files)))
+            with self.subTest(reply=i):
+                if i in xfail:
+                    self.assertTrue(leaked, "fixed: drop it from xfail")
+                elif i not in accepted:
+                    self.assertFalse(leaked)
+
+    def _probe_target(self, files):
+        target = os.path.join(self.tmp.name, "target")
+        for rel, text in files.items():
+            os.makedirs(os.path.dirname(os.path.join(target, rel)), exist_ok=True)
+            with open(os.path.join(target, rel), "w", encoding="utf-8", newline="\n") as f:
+                f.write(text)
+        with open(os.path.join(self.work, "scan-prep.json"), "w", encoding="utf-8") as f:
+            json.dump({"target_path": target}, f)
+        return target
+
+    def test_probe_snippets_masked_against_the_target(self):
+        import subprocess
+        s = self.S
+        target = self._probe_target({
+            "config/app.yml": "db:\n  password: |\n    %s\n  user: app\n  token:\n    %s\n" % (s, s),
+            "app/settings.py": 'API_TOKEN = (\n    "%s"\n)\nSECRET_KEY = os.getenv(\n    "SECRET_KEY", "%s")\n' % (s, s),
+            "config/old.yml": "db:\n  password: >-\n    two words %s\n" % s,
+            "README.md": "| Name | Value |\n|---|---|\n| DB_PASSWORD | %s |\n" % s})
+
+        def git(*args):
+            return subprocess.run(["git", "-C", target, "-c", "user.name=t", "-c", "user.email=t@t"] + list(args),
+                                  capture_output=True, text=True, check=True).stdout.strip()
+        git("init", "-q")
+        git("add", ".")
+        git("commit", "-q", "-m", "c1")
+        commit = git("rev-parse", "HEAD")
+        os.remove(os.path.join(target, "config", "old.yml"))
+        read = mod._source_reader(self.work)
+        cands = [{"file": "config/app.yml", "line_start": 2, "line_end": 3, "code_snippet": "  password: |\n    " + s},
+                 {"file": "config/app.yml", "line_start": 5, "line_end": 6, "code_snippet": "  token:\n    " + s},
+                 {"file": "app/settings.py", "line_start": 1, "line_end": 3, "code_snippet": 'API_TOKEN = (\n    "%s"\n)' % s},
+                 {"file": "app/settings.py", "line_start": 4, "line_end": 5,
+                  "code_snippet": 'SECRET_KEY = os.getenv(\n    "SECRET_KEY", "%s")' % s},
+                 {"file": "config/old.yml", "commit": commit, "line_start": 2, "line_end": 3,
+                  "code_snippet": "  password: >-\n    two words " + s},
+                 {"file": "README.md", "line_start": 3, "line_end": 3, "code_snippet": "| DB_PASSWORD | %s |" % s},
+                 {"file": "config/app.yml", "line_start": 1, "line_end": 3, "code_snippet": "    " + s},
+                 {"file": "config/app.yml", "line_start": 99, "line_end": 120, "code_snippet": "    " + s},
+                 {"file": "../work/scan-prep.json", "line_start": 1, "line_end": 1, "code_snippet": "    " + s},
+                 {"file": "config/app.yml", "line_start": 3, "line_end": 3, "code_snippet": "  " + s + "  "}]
+        out = mod.parse("security-scan:s4", "```json\n" + json.dumps({"candidates": cands, "held_back": ""}) + "\n```",
+                        {}, read)
+        for i, c in enumerate(out["result"]["candidates"]):
+            with self.subTest(candidate=i):
+                # 8: a file outside the target cannot be read, and a bare value line has no key to mask by
+                self.assertEqual(self.leaks(c["code_snippet"]), i == 8)
+        fc = {"checks": [{"id": "x", "status": "still-present", "record": dict(cands[0])}]}
+        out = mod.parse("security-scan:fix-check", "```json\n" + json.dumps(fc) + "\n```", {}, read)
+        self.assertFalse(self.leaks(json.dumps(out)))
+        os.makedirs(os.path.join(self.work, "s10"))
+        with open(os.path.join(self.work, "s10", "group-1.json"), "w", encoding="utf-8") as f:
+            json.dump({"findings": [dict(cands[1], id="a" * 16), dict(cands[4], id="b" * 16)], "precheck": [],
+                       "ranges": []}, f)
+        files = mod._bundle_files(self.work)
+        for fid, snip in (("a" * 16, s), ("b" * 16, "    two words " + s)):
+            out = mod.parse("security-scan:s10", "ID: %s\nCORRECTED: code_snippet: x -> %s\n" % (fid, json.dumps(snip)),
+                            files, read)
+            self.assertFalse(self.leaks(json.dumps(out)))
+
+    def test_probe_malformed_shapes_keep_file_masking(self):
+        s = self.S
+        self._probe_target({"config/app.yml": "db:\n  password: |\n    %s\n" % s})
+        read = mod._source_reader(self.work)
+        good = {"file": "config/app.yml", "line_start": 3, "line_end": 3, "code_snippet": "    " + s}
+        shapes = [{"candidates": None}, {"candidates": [good], "positive_controls": None},
+                  {"candidates": [good], "checks": {"x": 1}}, {"candidates": [good, 1, "x", None, [good]]},
+                  {"checks": [{"record": [good]}, {"record": None}, 7, {"record": good}]},
+                  {"candidates": [{"file": 5, "code_snippet": "    " + s}]},
+                  {"candidates": [{"file": "config/app.yml", "code_snippet": ["    " + s]}]},
+                  {"candidates": [{"file": "config/app.yml", "commit": 5, "line_start": "3", "line_end": True,
+                                   "code_snippet": "    " + s}]},
+                  {"candidates": [good], "positive_controls": [1, None, {"code_snippet": "password: " + s, "file": "a.yml"}]},
+                  [good], "str", 5, {"candidates": [{"file": "../../etc/passwd", "code_snippet": "x"}]},
+                  {"candidates": [{"file": "config/app.yml", "code_snippet": "    " + s + "\n" * 5000}]}]
+        xfail = {1, 2, 3, 4, 6, 9}  # every dict with a snippet gets file masking, fixed this round
+        accepted = {5}  # a `file` that is no path cannot be read, and a bare value line has no key to mask by
+        for i, bad in enumerate(shapes):
+            for agent in ("security-scan:s4", "security-scan:fix-check"):
+                leaked = self.leaks(json.dumps(mod.parse(agent, "```json\n" + json.dumps(bad) + "\n```", {}, read)))
+                with self.subTest(shape=i, agent=agent):
+                    if i in xfail:
+                        self.assertTrue(leaked, "fixed: drop it from xfail")
+                    elif i not in accepted:
+                        self.assertFalse(leaked)
+
+    def test_probe_deep_nesting(self):
+        raw = "```json\n" + "[" * 5000 + "]" * 5000 + "\n```"
+        with self.assertRaises(RecursionError):  # fixed this round
+            mod.parse("security-scan:s4", raw, {}, None)
+
     def test_hook_command_falls_back_to_python3(self):
         with open(os.path.join(os.path.dirname(HERE), "hooks", "hooks.json"), encoding="utf-8") as f:
             hooks = json.load(f)["hooks"]

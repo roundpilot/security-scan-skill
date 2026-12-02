@@ -379,6 +379,31 @@ class ScanPrepTests(unittest.TestCase):
                     self.assertFalse(value in dumped)  # not assertNotIn, whose message would print it
                 self.assertIn("[REDACTED]", dumped)
 
+    def test_history_probe_contexts_hold_no_value(self):
+        # reviewer probe hist_head.py: each lead's context, cut from the blob masked once, keeps no piece of the value
+        s = "Qz7mWp4k" + "Rt9x"
+        cases = [("config/app.yml", "db:\n  host: x\n  password: correct horse %s\n  user: a\n" % s),
+                 ("config.py", 'A = 1\nSECRET_KEY = os.getenv("SECRET_KEY") or "%s"\nB = 2\n' % s),
+                 (".gitconfig", "[github]\n\tuser = me\n\ttoken = %s\n" % s),
+                 ("config.yml.example", "db:\n  password: %s\n" % s),
+                 ("settings.json.dist", '{\n  "password": "%s"\n}\n' % s),
+                 ("config/app.yml", "creds: {user: a, password: %s}\n" % s),
+                 ("config/app.yml", "token:\n  # rotated\n  %s\n" % s),
+                 ("config/app.yml", "password: |\n  %s\n" % s),
+                 ("app/settings.py", 'API_KEY = (\n    "%s"\n)\n' % s),
+                 ("config/app.yml", "password:\n  - %s\n" % s),
+                 ("config/app.yml", "password: [%s, other]\n" % s),
+                 ("app/config.js", "module.exports = {\n  secret: process.env.S || '%s',\n};\n" % s)]
+        for path, text in cases:
+            found = list(mod._match_values(text, path))
+            masked = mod._masked(text, path)
+            with self.subTest(path=path, text=text[:12]):
+                self.assertTrue(found)
+                for line, _, _, _ in found:
+                    at = masked[1][line - 1] - 1
+                    dumped = json.dumps(masked[0][max(0, at - 2):at + 3])
+                    self.assertFalse(any(s[i:i + 4] in dumped for i in range(len(s) - 3)))
+
     def test_deleted_private_key_is_a_lead(self):
         rows = [base64.b64encode(os.urandom(48)).decode() for _ in range(3)]
         pem = "-----BEGIN OPENSSH PRIVATE KEY-----\n%s\n-----END OPENSSH PRIVATE KEY-----\n" % "\n".join(rows)
