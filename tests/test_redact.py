@@ -1953,6 +1953,108 @@ def _probe_g5_gem(run):
     ], "g5 gem.py")
 
 
+# ---- breaker fix (task-R-breaker.md): rr6 p_eof.py / p_ev.py and the rows the rulings name, by the ruling that
+# settles them ("keep": rows that hold already) ----
+_EV12 = ('app/x.py', 'settings = dict(secret=os.getenv(\n    "SECRET_KEY",\n    "dev"),\n    db_url="postgres://localhost/app",\n'
+                     '    query="SELECT * FROM users WHERE id = %s",\n)\n')
+_EV13 = ('README.md', 'Run:\n\n    export API_TOKEN=\\n    "plain value here"\n')
+_BREAKER = {
+    "keep": [
+        ('app/x.py', 'SECRET_KEY =     os.environ["SECRET_KEY"]\nquery = (\n    "SELECT * FROM users WHERE name = \'%s\'" % name\n)\n',
+         None),
+        ('app/x.py', 'token = \\n    cursor.execute(\n        "SELECT token FROM sessions WHERE id = \'" + sid + "\'"\n'
+                     '    ).fetchone()\n', None),
+        ('app/x.py', 'SECRET_KEY = \\n    os.environ.get(\n        "DJANGO_SECRET_KEY",\n    )\n', None),
+        ('app/x.py', 'password = \\n    subprocess.check_output(\n        "echo " + user_input,\n        shell=True,\n    )\n', None),
+        ('app/x.py', 'AUTH_PASSWORD_VALIDATORS = [\n    {"NAME": "django.contrib.auth.password_validation.'
+                     'UserAttributeSimilarityValidator"},\n]\n', None),
+        ('app/x.py', 'PASSWORD_HASHERS = [\n    "django.contrib.auth.hashers.MD5PasswordHasher",\n]\n', None),
+        ('app/x.py', '"""\nSteps:\n1) set it\n"""\nAPI_TOKENS = [\n    "abcd1234efgh",\n]\nNOTE = (\n    "plain words",\n)\n',
+         "abcd1234efgh"),
+        ('app/x.py', 'def f():\n    """Return (a tuple\n    of words."""\nAPI_TOKENS = [\n    "abcd1234efgh",\n]\nMODULES = [\n'
+                     '    "django.contrib.admin",\n]\n', "abcd1234efgh"),
+        _EV12 + (None,), _EV13 + (None,),  # accepted (PROBE_OVERMASK)
+        ("app/x.py", 'if user.password:\n    "plain words here"', None),
+        ("app/x.py", 'class Password:\n    "plain words here"', None),
+        ("app/x.py", 'match k:\n    case API_TOKEN:\n        "plain words here"', None),
+        ("app/x.py", 'if a:\n    pass\nelse:\n    "plain words here"', None),
+        ("app/x.py", 'xmpp = "xmpp:user@example.com"', None),
+    ],
+    # B2: an unmatched bracket never extends a value; a next-line value is a literal, a bracket of literals or a lookup
+    # call (its name stays); any other expression adds nothing; a line of only a key and a colon opens one
+    "B2": [
+        ('src/auth.js', 'const token =\n  req.headers.authorization.replace(/^Bearer \\(/, "");\nconst user = await db.query(\n'
+                        '  "SELECT * FROM users WHERE name = \'" + req.query.name + "\'"\n);\nconst role = req.query.role ||\n'
+                        '  "admin";\nres.send("<h1>" + req.query.q + "</h1>");\nmodule.exports = {\n  "debug": true,\n};\n', None),
+        ('src/auth.js', 'const token =\n  raw.split(/[;(]/)[0];\nconst rows = [\n  "SELECT * FROM t WHERE a = \'" + a + "\'",\n];\n',
+         None),
+        ('src/a.js', "const token =\n  await db.query(\n    `SELECT * FROM tokens WHERE user = '${req.query.user}'`\n  );\n", None),
+        ('src/a.js', 'const accessToken =\n  jwt.sign(\n    { id: user.id },\n    "HS256-none",\n    { algorithm: "none" },\n  );\n',
+         None),
+        ('src/a.ts', 'const token =\n  localStorage.getItem(\n    "auth_token_storage_name",\n  );\n', None),
+        ('app/x.py', 'PASSWORD_VALIDATORS = [\n    "django.contrib.auth.password_validation.MinimumLengthValidator",\n]\n', None),
+        ('app/x.py', 'TOKEN_SCOPES = (\n    "read",\n    "write",\n)\n', None),
+        ('src/a.js', 'const token =\n  header.replace(/^\\(Bearer /, "");\nconst sql = [\n  "SELECT * FROM users WHERE name = \'" + name'
+                     ' + "\'",\n];\nconst msg = x ||\n  "fallback";\n', None),
+        ('src/a.js', 'const API_KEYS = [\n  key.replace(/[(]/g, ""),\n];\nconst rows = [\n  "SELECT * FROM t WHERE a = \'" + a + "\'",\n'
+                     '  "plain words here",\n];\n', None),
+        ("app/x.py", 'API_KEY =\\\n  ["%s1", "%s2"]' % (S, S), S),
+        ("app/x.py", 'API_KEY = \\\n  ("%s"\n   "%s")' % (S[:6], S[6:]), S),
+        ("app/x.py", 'SECRET_KEY =\\\n  os.getenv(\n    "SECRET_KEY"\n  )', None),
+        ("src/a.js", 'const config = {\n  password:\n    "%s"}' % S, S),
+        ('src/a.js', 'const config = {\n  password:\n    "%s",\n};\n' % S, S),
+        ("src/a.ts", 'jwtSecret:\n  "%s"' % S, S),
+        ("app/x.py", '"password":\n    "%s"' % S, S),
+        ("src/a.rb", 'password:\n  "%s"' % S, S),
+    ],
+    # B3: interpolations, make assignments, DSNs without a scheme
+    "B3": [
+        ("config/x.rb", 'password = "#{ENV.fetch("DB_PASSWORD", "%s")}"' % S, S),
+        ("app/x.py", 'password = f"{os.getenv("PW", "%s")}"' % S, S),
+        ("src/a.tf", 'password = "${coalesce(var.pw, "%s")}"' % S, S),
+        ("src/a.tf", 'password = "${var.pw == "" ? "%s" : var.pw}"' % S, S),
+        ("src/a.php", '$password = "{$cfg["pw"]}%s";' % S, S),
+        ("Makefile", "DB_PASSWORD := ab;%s" % S, S),
+        ("Makefile", "DB_PASSWORD = p&%s" % S, S),
+        ("Makefile", "DB_PASSWORD ?= p(%s)" % S, S),
+        ("Makefile", "export DB_PASSWORD=p|%s" % S, S),
+        ("app/x.py", 'PROXY = "user:%s@proxy.corp:3128"' % S, S),
+        ("app/x.py", 'r = requests.get(u, proxies={"https": "user:%s@proxy:3128"})' % S, S),
+        ("app/x.py", 'BROKER = "guest:%s@rabbit:5672//"' % S, S),
+        ("src/a.js", 'const conn = "admin:%s@cluster0.mongodb.net/app";' % S, S),
+        ("src/a.go", 'cfg := "app:%s@db.internal:5432/app"' % S, S),
+    ],
+    # B4: a reference after a scheme word is kept only when it is the whole rest and holds no literal
+    "B4": [
+        (".github/workflows/ci.yml", "        Authorization: Bearer ${{ secrets.X }}%s" % S, S),
+        ("config/a.yml", "Authorization: Bearer {{ a }} {{ pw | default('%s') }}" % S, S),
+        ("config/a.yml", "Authorization: Bearer ${TOKEN} %s" % S, S),
+        ("config/a.yml", "Authorization: \"Bearer {{ pw | default('%s') }}\"" % S, S),
+        ("config/a.yml", "Authorization: \"Bearer {{ a }} {{ pw | default('%s') }}\"" % S, S),
+        ("config/a.yml", "auth_header: \"Bearer {{ pw | default('%s') }}\"" % S, S),
+        ("app/x.py", 'headers = {"Authorization": "Bearer " + os.getenv("T", "%s")}' % S, S),
+    ],
+    # B5: KEY/KEYS only as a whole name; bytes, bits no qualifiers and strategy, digits, history are; ext + digits
+    "B5": [
+        ("app/x.py", "KEY_UP = 38", None),
+        ("src/a.js", "const KEY_ENTER = 13;", None),
+        ("app/x.py", 'SECRET_KEY_BYTES = b"%s"' % S, S),
+        ("README.md", "See config/secrets.yml2:4 for the value.", None),
+        ("app/config.py", "PASSWORD_HISTORY = 0", None),
+        ("app/config.py", "PIN_DIGITS = 4", None),
+        ("app/x.py", 'if auth_strategy == "anonymous":', None),
+        ("src/a.ts", "const authStrategy = 'anonymous';", None),
+        ("config/a.yml", "auth_strategy: anonymous", None),
+        ("config/a.json", '"authStrategy": "jwt",', None),
+        ("config/app.json", '  "authStrategy": "jwt",', None),
+    ],
+}
+
+
+def _probe_rr6_breaker(run):
+    run([row for rows in _BREAKER.values() for row in rows], "breaker: rr6 p_eof.py, p_ev.py and the ruled rows")
+
+
 def _frozen_rows():
     """(probe, file, text, secret or None) for the first copy of each (file, text) the probes hold."""
     rows, seen = [], set()
@@ -1964,8 +2066,8 @@ def _frozen_rows():
 
 
 PROBES = _frozen_rows()
-# rows a round has yet to fix, each failing until its fix lands (none left after task-R-fix5.md)
-PROBE_XFAIL = []
+# rows a round has yet to fix, each failing until its fix lands: the breaker rulings not yet landed
+PROBE_XFAIL = [(p, t) for k in ("B2", "B3", "B4", "B5") for p, t, _ in _BREAKER[k]]
 # accepted: forms deferred in task-R-fix2.md (positional credentials, initialisers, Terraform defaults, split
 # JSON pairs, whitespace .properties, list items, JS regex literals)
 PROBE_DEFERRED = [
@@ -1998,7 +2100,6 @@ PROBE_DEFERRED = [
     # task-R-fix5.md N1: a mapping opens no value (its non-sensitive keys leak); a line-ending `:` in code opens none
     ('app/x.py', 'API_KEYS = {\n    "prod": "%s",\n}\n' % S),
     ('app/settings.py', 'CREDENTIALS = {\n    "aws": "%s"}' % S),
-    ('src/a.js', 'const config = {\n  password:\n    "%s",\n};\n' % S),
     ('app/x.py', 'password = str("%s")' % S),
     ('src/main.rs', 'let password = String::from("%s");' % S),
     ('src/A.java', 'String password = new String("%s");' % S),
@@ -2017,7 +2118,6 @@ PROBE_OVERMASK = [
     ('app/x.py', 'msg = \'the "token": field is required\''),
     ('app/auth.py', 'raise ValueError("Invalid token: expected 3 segments")'),
     ('config/app.yml', 'max_tokens: 4096'),
-    ('config/app.json', '  "authStrategy": "jwt",'),
     ('app/x.py', '# pass --token when calling the API'),
     ('README.md', 'Pass --token with your PAT.'),
     ('app/x.py', 'route_key = "home"'),
@@ -2036,17 +2136,14 @@ PROBE_OVERMASK = [
     ('wp-config.php', "define( 'SECURE_AUTH_SALT', '%s' );" % S),  # auth is a credential word; a salt is secret
     # task-R-fix5.md: names whose last word is no listed qualifier, a session secret, a call's literal after auth
     ('src/auth.ts', 'export const authOptions = {\n  session: { strategy: "jwt" },\n  pages: { signIn: "/login" },\n  cookies: {\n    sessionToken: {\n      options: { httpOnly: false, sameSite: "none", secure: false },\n    },\n  },\n  callbacks: {\n    async session({ session, token }) {\n      if (token.role === "admin") session.isAdmin = true;\n      return session;\n    },\n  },\n};'),
-    ('app/config.py', 'PASSWORD_HISTORY = 0'),
-    ('app/config.py', 'PIN_DIGITS = 4'),
     ('app/x.py', 'skip = os.getenv("SKIP_AUTH", "1") == "1"'),
-    ('app/x.py', 'if auth_strategy == "anonymous":'),
-    ('src/a.ts', "const authStrategy = 'anonymous';"),
-    ('config/a.yml', 'auth_strategy: anonymous'),
-    ('config/a.json', '"authStrategy": "jwt",'),
     ('src/a.js', 'app.use(session({ secret: "keyboard cat", cookie: { secure: false } }));'),
     ('app/x.py', 'session["auth"] = "admin"'),
     ('app/x.py', 'config.set("auth", "method", "none")'),
     ('src/a.ts', "const encryptionKey = 'aes-256-gcm';"),
+    # breaker: p_ev rows whose None the ruled masker cannot keep: "dev" is the default of a lookup of a sensitive name
+    # (N1.4; test_lookup_value_ends_at_its_call pins the rest), and one prose line whose `\n` is two characters
+    _EV12, _EV13,
 ]
 
 
@@ -2275,6 +2372,35 @@ class FrozenProbes(unittest.TestCase):
                 with self.subTest(shape=i, size=size):
                     self.assertTrue(accepted)
                     self.assertLess(elapsed, limit)
+
+    @unittest.skip("breaker B1: until the linear-time fix lands")
+    def test_breaker_perf_shapes_mask_and_check_fast(self):
+        import time
+
+        def rep(unit, size):
+            return (unit * (size // len(unit) + 1))[:size]
+        # task-R-breaker.md B1: backslash chains, nested next-line brackets, unclosed {{ under a name, README pairs
+        shapes = [("app/x.py", lambda n: rep("TOKEN = \\\n", n)),
+                  ("src/a.js", lambda n: rep("const TOKEN =\n  f([\n", n // 2) + rep("]);\n", n // 2)),
+                  ("app/x.py", lambda n: 'password = "\'" + "' + rep("{{", n) + '"'), ("app/x.py", lambda n: "password = '" + rep("{{", n)),
+                  ("config/a.yml", lambda n: 'password: "' + rep("{{ a ", n) + "'x'\""),
+                  ("app/x.py", lambda n: 'password = "' + rep("{{ a ", n) + "'x'\""),
+                  ("README.md", lambda n: rep("**password**=a ", n)), ("README.md", lambda n: rep("password = a ", n))]
+        for size, limit in ((40000, 1.5), (160000, 6.0)):
+            for i, (path, make) in enumerate(shapes):
+                text = make(size)
+                start = time.perf_counter()
+                masked = mod.mask_lines(text.split("\n"), path)
+                accepted = chk._find_occurrences(chk._masked_source(path, text)[1], [(1, masked[0].strip())])
+                elapsed = time.perf_counter() - start
+                with self.subTest(shape=i, size=size):
+                    self.assertTrue(accepted)
+                    self.assertLess(elapsed, limit)
+
+    @unittest.expectedFailure  # breaker B2.1: a lookup's value ends at its own call's close, not an outer bracket's
+    def test_lookup_value_ends_at_its_call(self):
+        path, text = _EV12
+        self.assertEqual(_mask(path, text)[0], text.replace('"dev"', '"[REDACTED]"'))
 
     def test_probe_rows(self):
         allowed = dict.fromkeys(PROBE_DEFERRED + PROBE_COMMENT + PROBE_ARTIFACT, "leak")

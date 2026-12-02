@@ -385,6 +385,18 @@ class ScanPrepTests(unittest.TestCase):
         found = list(mod._match_values(text, "app/settings.py"))
         self.assertEqual([(line, val, held) for line, _, val, held in found], [(1, "abcd1234efgh", [1])])
 
+    @unittest.skip("breaker B1: until _later_value reuses one bracket map per blob")
+    def test_lead_values_of_a_large_blob_found_fast(self):
+        # task-R-breaker.md B1: a 146 KB blob of bracket values takes one bracket pass, not one per value
+        import time
+        text = "".join('X_PASSWORD_%d = (\n    "abcd%dxyz"\n)\n' % (i, i) for i in range(3710))
+        start = time.perf_counter()
+        found = list(mod._match_values(text, "app/settings.py"))
+        elapsed = time.perf_counter() - start
+        self.assertGreaterEqual(len(text), 146000)
+        self.assertEqual([(line, val) for line, _, val, _ in found][:2], [(1, "abcd0xyz"), (4, "abcd1xyz")])
+        self.assertLess(elapsed, 3.0)
+
     def test_lead_value_never_a_mapping_key(self):
         # a `{` mapping opens no multi-line value, so its first key is never hashed as the value
         found = list(mod._match_values('API_KEYS = {\n    "prod": "abcd1234efgh",\n}\n', "app/settings.py"))
