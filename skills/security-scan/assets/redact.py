@@ -29,6 +29,10 @@ _OP_CODE = re.compile(r"(?:\[\w*\])?\]?(?:\s*:\s*[^=;,(){}\"`\n]{1,60}?(?=\s*=(?
                       r"[ \t]*(?P<op>:=|===|!==|==|!=|=>|=|:(?!:))[ \t]*")
 _OP_PLAIN = re.compile(r"\]?[*_~]*[ \t]*(?P<op>:=|=(?![=>])|:(?!:))[ \t]*")
 _PAIR_WORD = re.compile(r"[\w.$-]+=")
+_PROSE_NEXT = re.compile(r"[ \t]+(?:(?:is|was|to|as|be|=)[ \t]+)?", re.I)
+_PROSE_STOP = frozenset("in on at from to for of and or but which that with by as the a an if when so then it this its into "
+                        "via per after before until where while because has have had not is are was were be been can could "
+                        "will would should may must does do".split())
 _OP_PROSE = re.compile(r"[*_~]*[ \t]*(?P<op>:=|=(?![=>])|:(?!:))[ \t]*")
 _INNER_OP = re.compile(r"(?:\\?[\"'])?[ \t]*(?::=|=|:(?!:))[ \t]*")
 _FALLBACK = re.compile(r"[\])]*[ \t]*(?:or\b|\|\||\?\?|\?:)[ \t]*")
@@ -757,7 +761,25 @@ def _edits(ln, kind, after_call=None):
                 k = bisect.bisect_right(ln.starts, v) - 1
                 if k >= 0 and v < ln.ws[k][1] and re.fullmatch(r"[*_~|]+", t[v:ln.ws[k][1]]):
                     v = ln.starts[k + 1] if k + 1 < len(ln.starts) else n  # emphasis before the value
-                value_at(v, authz=_authz(m.group()))
+                e = value_at(v, authz=_authz(m.group()))
+                k = bisect.bisect_left(ln.starts, e)
+                # DB_PASSWORD=correct horse battery: the words after it, up to a clause's end or a stop word
+                while (op.group("op") == "=" and v not in ln.at and v < e and k < len(ln.ws) and ln.starts[k] < ln.comment
+                       and t[e - 1] not in ".,;:!?)" and t[ln.starts[k]:ln.ws[k][1]].lower() not in _PROSE_STOP):
+                    tok(*ln.ws[k])
+                    e, k = ln.ws[k][1], k + 1
+            for m in ln.names:  # the api_key ab12cd34 was rotated, password 'x' is hardcoded, sets `token` to `x`
+                sp = ln.inner(m.start())
+                if sp is not None and (sp[4] or (m.start(), m.end()) != (sp[1], sp[2])):
+                    continue
+                w = _PROSE_NEXT.match(t, sp[3] if sp is not None else m.end())
+                p = w.end() if w else n
+                if p in ln.at:
+                    lit(ln.at[p])
+                elif p < n and ln.run[p] is not None:
+                    word = t[p:ln.run_end(p)].rstrip(".,;:!?)")
+                    if len(word) >= 6 and re.search(r"\d", word) and re.search(r"[A-Za-z]", word) and not _evidence(word):
+                        tok(p, p + len(word), check=False)
             if t.lstrip().startswith("|"):  # a table row: | NAME | description | value |
                 bars = [i for i, c in enumerate(t) if c == "|" and ln.owner[i] is None]
                 cells = list(zip(bars, bars[1:]))

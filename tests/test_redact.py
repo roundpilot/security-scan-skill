@@ -501,6 +501,13 @@ CORPUS = [
      "password: \"{{ lookup('env', 'DB_PASSWORD') | default('[REDACTED]') }}\"", S2),
     ("config/app.yml", "password: {{ a }} %s {{ 'b' }}" % S2,
      "password: [REDACTED] [REDACTED] [REDACTED] [REDACTED] [REDACTED] [REDACTED] [REDACTED]", S2),
+    # round 4: prose names a value after a credential name: a literal, a word with letters and digits, NAME=words
+    (PROSE, "the api_key ab12cd34ef was rotated", "the api_key [REDACTED] was rotated", "ab12cd34ef"),
+    (PROSE, "sets `password` to `hunter22x`", "sets `password` to `[REDACTED]`", "hunter22x"),
+    (PROSE, "DB_PASSWORD=correct horse, which is weak", "DB_PASSWORD=[REDACTED] [REDACTED], which is weak", "correct horse"),
+    (PROSE, "The password is hashed with bcrypt.", None, None),
+    (PROSE, "the `password` field is required", None, None),
+    (PROSE, "The token expires after 3600 seconds.", None, None),
     # round 4 O4: a file name with any known extension names no credential
     (PROSE, "see src/auth.cpp:18 and db/auth.sql:10", None, None),
     ("app/x.py", 'REF = "infra/secrets.tf:4"', None, None),
@@ -1622,15 +1629,8 @@ def _frozen_rows():
 
 
 PROBES = _frozen_rows()
-# fixed this round (task-R-fix4.md); each fails until its fix lands
-PROBE_XFAIL = [
-    (PROSE, 'The password is %s.' % S),
-    (PROSE, "password '%s' is hardcoded" % S),
-    (PROSE, 'DB_PASSWORD=correct horse battery'),
-    (PROSE, 'the token %s is committed' % S),
-    (PROSE, 'sets `password` to `%s`' % S),
-    (PROSE, 'sets password to "%s"' % S),
-]
+# rows a round has yet to fix, each failing until its fix lands (none left after task-R-fix4.md)
+PROBE_XFAIL = []
 # accepted: forms deferred in task-R-fix2.md (positional credentials, initialisers, Terraform defaults, split
 # JSON pairs, whitespace .properties, list items, JS regex literals)
 PROBE_DEFERRED = [
@@ -1904,7 +1904,8 @@ class RedactTests(unittest.TestCase):
 
     def test_unquoted_value_tokens(self):
         self.assertEqual(mod.mask_credentials("token: " + GH), ("token: [REDACTED]", 1))
-        self.assertEqual(mod.mask_credentials("DB_PASSWORD=abcd efgh", kind="prose"), ("DB_PASSWORD=[REDACTED] efgh", 1))
+        self.assertEqual(mod.mask_credentials("DB_PASSWORD=abcd efgh", kind="prose"),
+                         ("DB_PASSWORD=[REDACTED] [REDACTED]", 2))  # prose NAME=words up to a clause or a stop word
         # a config value of several words loses every word
         self.assertEqual(mod.mask_credentials("DB_PASSWORD=abcd efgh", ".env"), ("DB_PASSWORD=[REDACTED] [REDACTED]", 2))
         self.assertEqual(mod.mask_credentials("TOKEN=x %s y" % GH, ".env"),
