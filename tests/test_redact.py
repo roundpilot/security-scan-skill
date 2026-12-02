@@ -1686,6 +1686,19 @@ def _probe_rr2_ml(run):
     ], "multi-line values (ml, ml2, ml3)")
 
 
+def _probe_rr5_lookups(run):
+    run([
+        ("src/a.js", "const secret =\n  process.env.S || '%s';\n" % S, S),
+        ("src/a.js", "const secret =\n  process.env.S ?? '%s';\n" % S, S),
+        ("src/a.js", "const secret =\n  process.env['S'] || '%s';\n" % S, S),
+        ("app/x.py", 'SECRET_KEY = \\\n    os.environ["S"] or "%s"\n' % S, S),
+        ("config/x.rb", 'secret =\n  ENV["S"] || "%s"\n' % S, S),
+        ("src/a.js", "const token =\n  process.env.TOKEN;\n", None),
+        ("src/a.js", "const host =\n  process.env.HOST || 'localhost';\n", None),
+        ("src/a.js", "const token =\n  process.env.SECRET_NAME_FIELD;\n", None),
+    ], "non-call lookups lead a next-line value")
+
+
 def _probe_rr3_ml4(run):
     run([
         ("app/api.py", 'r = requests.get(\n    url,\n    auth=(\n        "admin",\n        "%s",\n    ),\n)\n' % S, S),
@@ -2085,8 +2098,14 @@ def _frozen_rows():
 
 
 PROBES = _frozen_rows()
-# rows a round has yet to fix, each failing until its fix lands (none left after task-R-breaker.md)
-PROBE_XFAIL = []
+# rows a round has yet to fix, each failing until its fix lands (task-R-breaker-2.md)
+PROBE_XFAIL = [
+    ('src/a.js', "const secret =\n  process.env.S || '%s';\n" % S),
+    ('src/a.js', "const secret =\n  process.env.S ?? '%s';\n" % S),
+    ('src/a.js', "const secret =\n  process.env['S'] || '%s';\n" % S),
+    ('app/x.py', 'SECRET_KEY = \\\n    os.environ["S"] or "%s"\n' % S),
+    ('config/x.rb', 'secret =\n  ENV["S"] || "%s"\n' % S),
+]
 # accepted: forms deferred in task-R-fix2.md (positional credentials, initialisers, Terraform defaults, split
 # JSON pairs, whitespace .properties, list items, JS regex literals)
 PROBE_DEFERRED = [
@@ -2122,8 +2141,6 @@ PROBE_DEFERRED = [
     ('app/x.py', 'password = str("%s")' % S),
     ('src/main.rs', 'let password = String::from("%s");' % S),
     ('src/A.java', 'String password = new String("%s");' % S),
-    # breaker B2.2: a next line that starts with a member chain adds nothing; its fallback literal has no name
-    ('src/a.js', "const secret =\n  process.env.S || '%s';\n" % S),
 ]
 # accepted: text after the file type's comment marker stays visible
 PROBE_COMMENT = [
