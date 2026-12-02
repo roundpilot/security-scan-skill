@@ -223,7 +223,7 @@ CORPUS = [
     ("k8s/env.json", '{"name": "DB_PASSWORD", "value": "%s"}' % PW, '{"name": "DB_PASSWORD", "value": "[REDACTED]"}', PW),
     ("k8s/deploy.yaml", "env: [{name: API_TOKEN, value: abcd1234efgh}]", "env: [{name: API_TOKEN, value: [REDACTED]}]",
      "abcd1234efgh"),
-    ("app/Web.config", '  <add key="ApiToken" value="abcd1234efgh" />', '  <add key="[REDACTED]" value="[REDACTED]" />',
+    ("app/Web.config", '  <add key="ApiToken" value="abcd1234efgh" />', '  <add key="ApiToken" value="[REDACTED]" />',
      "abcd1234efgh"),
     # typed declarations, #define, XML elements
     ("src/main.rs", 'const API_KEY: &str = "abcd1234efgh";', 'const API_KEY: &str = "[REDACTED]";', "abcd1234efgh"),
@@ -410,6 +410,19 @@ CORPUS = [
     ("security-scan/findings.json", '      "source_ref": "app/auth.py:18",', None, None),
     ("config/app.yml", "  secrets.yml: 4", None, None),
     ("config/app.yml", "password: Bearer abc %s" % S2, "password: Bearer [REDACTED] [REDACTED]", S2),
+    # round 4 L1: a word that ends in a credential word is sensitive; O2: a bare `key` only in config files
+    (".env", "AUTHKEY=abcd1234efgh", "AUTHKEY=[REDACTED]", "abcd1234efgh"),
+    ("config/app.yml", "APIKEYS: abcd1234efgh", "APIKEYS: [REDACTED]", "abcd1234efgh"),
+    ("app/x.py", 'DBPASSWORDS = "abcd1234efgh"', 'DBPASSWORDS = "[REDACTED]"', "abcd1234efgh"),
+    ("app/x.py", 'primarykey = "id"', None, None),
+    ("src/a.js", "for (let key = 0; key < n; key++) {", None, None),
+    ("src/a.js", "const key = 'Enter';", None, None),
+    ("config/app.yml", "key: abcd1234efgh", "key: [REDACTED]", "abcd1234efgh"),
+    (".env", "export KEY=abcd1234efgh", "export KEY=[REDACTED]", "abcd1234efgh"),
+    # round 4 O4: a file name with any known extension names no credential
+    (PROSE, "see src/auth.cpp:18 and db/auth.sql:10", None, None),
+    ("app/x.py", 'REF = "infra/secrets.tf:4"', None, None),
+    ("README.md", "The token check lives in `src/token.hpp:40`.", None, None),
 ]
 
 # (file, text, expected masked text, credential values): values that span lines
@@ -1515,7 +1528,6 @@ PROBES = _frozen_rows()
 # fixed this round (task-R-fix4.md); each fails until its fix lands
 PROBE_XFAIL = [
     ('src/a.sh', 'export API_TOKEN="$1"'),
-    ('src/a.sh', 'sort --key 2 file'),
     ('config/app.yml', '  **password**: %s' % S),
     ('app/settings.py', 'PASSWORD = "abc" "%s"' % S),
     ('app/settings.py', 'PASSWORD = "abc" + "%s"' % S),
@@ -1555,20 +1567,6 @@ PROBE_XFAIL = [
     ('src/a.js', "headers.set('X-Auth-Token', '%s');" % S),
     ('src/a.js', "const t = config.get('api.token', '%s');" % S),
     ('Dockerfile', 'ENV DB_PASSWORD=abc ;%s' % S),
-    ('config/app.yml', 'secretkey: %s' % S),
-    ('.env', 'SECRETKEY=%s' % S),
-    ('config/app.yml', 'privatekey: %s' % S),
-    ('k8s/secret.yaml', '  ssh-privatekey: %s' % S),
-    ('config/app.yml', 'accesskey: %s' % S),
-    ('config/app.yml', 'masterkey: %s' % S),
-    ('config/app.yml', 'appkey: %s' % S),
-    ('app/x.py', 'sessionkey = "%s"' % S),
-    ('.env', 'encryptionkey=%s' % S),
-    ('.env', 'signingkey=%s' % S),
-    ('src/a.js', 'if (event.key === "Enter") submit();'),
-    ('src/a.ts', "if (e.key === 'Escape') close();"),
-    ('app/x.py', 'd[key] = "value"'),
-    ('app/x.py', 'key = "name"'),
     ('app/x.py', 'log.warning("Basic auth disabled for %s", host)'),
     ('app/api.py', 'def handler(authorization: Token | None = None):'),
     ('deploy.sh', 'curl -H "Authorization: Bearer $token" https://x'),

@@ -11,6 +11,7 @@ MARK = "[REDACTED]"
 # a name is sensitive when one of its words is a credential word and its last word is no qualifier
 _CRED_WORDS = {"password", "passwords", "passwd", "pwd", "pass", "passphrase", "secret", "secrets", "token", "tokens",
                "credential", "credentials", "pin", "apikey", "auth", "authorization"}
+_CRED_ENDS = ("password", "passwords", "passwd", "passphrase", "secret", "secrets", "token", "tokens", "apikey", "apikeys")
 _KEY_QUALIFIERS = {"primary", "sort", "foreign", "cache", "partition", "row", "unique", "composite", "lookup",
                    "idempotency", "map", "dict", "index", "group", "routing", "shard", "public", "publishable", "object",
                    "item", "entry", "column", "table", "bucket", "translation", "locale", "label", "order", "natural",
@@ -100,31 +101,42 @@ _DOC_EXT = {".md", ".rst", ".txt", ".adoc"}
 _SHELL_EXT = {".sh", ".bash", ".zsh", ".ksh"}
 _SHELL_NAMES = {".bashrc", ".bash_profile", ".bash_login", ".profile", ".zshrc", ".zprofile", ".zshenv", ".kshrc"}
 _CONFIG_KINDS = {"config", "inventory", "netrc", "htpasswd", "pgpass"}
-_FILE_EXT = {"py", "js", "ts", "jsx", "tsx", "go", "java", "rb", "php", "cs", "kt", "rs", "sh", "json", "yaml", "yml",
-             "toml", "ini", "cfg", "conf", "env", "md", "txt", "xml", "html", "htm", "pem", "crt", "cer", "csv", "log"}
 _C_FAMILY = {".js", ".ts", ".jsx", ".tsx", ".mjs", ".cjs", ".java", ".c", ".h", ".cc", ".cpp", ".hpp", ".cs", ".go",
              ".rs", ".kt", ".swift", ".scala", ".php"}
 _HASH_FAMILY = {".yaml", ".yml", ".toml", ".env", ".sh", ".bash", ".zsh", ".ksh", ".py", ".rb"}
+_FILE_EXT = {e.strip(".") for e in _CONFIG_EXT | _DOC_EXT | _SHELL_EXT | _C_FAMILY | _HASH_FAMILY | set(_SUFFIXES)} | {
+    "mk", "dockerfile", "xml", "html", "htm", "pem", "crt", "cer", "csv", "log", "sql", "tf"}
+_DOCKER_ENV = re.compile(r"\s*(?:ENV|ARG)\s", re.I)
 _CLOSERS = {}
 _QUOTE = re.compile(r"[\"'`\\]")
 _NUMBER = re.compile(r"-?\d+(?:\.\d+)?(?![\w.])")
 
 
 @functools.lru_cache(maxsize=8192)
-def _sensitive(name):
+def _sensitive(name, code=False):
     """True when a key or identifier names a credential: one of its words (split on _ - . $ and camelCase, a trailing
-    number dropped) is a credential word, or `key` not after a non-secret qualifier, and its last word is no
-    qualifier (token_ttl, auth_backend)."""
-    words = [w.lower().rstrip("0123456789") for part in re.split(r"[^A-Za-z0-9]+", name) for w in _WORDS.findall(part)]
-    words = [w for w in words if w]
+    number dropped) is or ends in a credential word, or is `key(s)` after a prefix that is no key qualifier (in code a
+    bare `key` or `e.key` names none), and its last word is no qualifier (token_ttl, auth_backend)."""
+    words, first = [], set()
+    for seg in re.split(r"[^A-Za-z0-9_-]+", name):
+        first.add(len(words))
+        words += [w for w in (x.lower().rstrip("0123456789") for x in _WORDS.findall(seg)) if w]
     if not words or words[-1] in _QUALIFIERS or "." in name and words[-1] in _FILE_EXT:  # auth.py names a file
         return False
     for i, w in enumerate(words):
-        if w in _CRED_WORDS or w.endswith(("password", "passwd", "passphrase", "secret", "token", "apikey")):
+        if w in _CRED_WORDS or w.endswith(_CRED_ENDS):
             return True
-        if w in ("key", "keys") and (i == 0 or words[i - 1] not in _KEY_QUALIFIERS):
-            return True
+        if w in ("key", "keys"):
+            if (i not in first or not code) and (i == 0 or words[i - 1] not in _KEY_QUALIFIERS):
+                return True
+        elif w.endswith(("key", "keys")) and w[:-4 if w.endswith("s") else -3] not in _KEY_QUALIFIERS:
+            return True  # secretkey, SIGNINGKEY, APIKEYS
     return False
+
+
+def _code(kind, line):
+    """True when a line takes code rules for names (a bare `key` names no credential): any but a config line."""
+    return not (kind in _CONFIG_KINDS or kind == "strict" or kind == "dockerfile" and _DOCKER_ENV.match(line))
 
 
 def _authz(name):
@@ -261,8 +273,8 @@ def literal_spans(line):
 class _Line:
     """One line with its literals, whitespace-free runs and brackets indexed by position, built once."""
 
-    def __init__(self, text, comment=None):
-        self.text, n = text, len(text)
+    def __init__(self, text, comment=None, code=False):
+        self.text, n, self.code = text, len(text), code
         self.spans = literal_spans(text)
         self.tops = [sp for sp in self.spans if not sp[4]]
         self.at = {sp[0]: sp for sp in self.spans}
@@ -289,7 +301,7 @@ class _Line:
                 self.run[pos:e] = [(pos, e)] * (e - pos)
         self._closes = None
         # a name in ${NAME:-x} is a reference, not a key
-        self.names = [m for m in _IDENT.finditer(text) if _sensitive(m.group())
+        self.names = [m for m in _IDENT.finditer(text) if _sensitive(m.group(), code)
                       and text[max(0, m.start() - 2):m.start()] != "${"]
         self.name_starts = [m.start() for m in self.names]
         self.comment = next((m.start() for m in comment.finditer(text) if self.owner[m.start()] is None), n) \
@@ -512,14 +524,14 @@ def _edits(ln, kind, after_call=False):
             tok(p, e)
     # name/value pairs, XML elements, #define, command-line flags: every file type
     for m in _PAIR.finditer(t) if "value" in t.lower() else ():
-        if _sensitive(m.group(2)):
+        if _sensitive(m.group(2), ln.code):
             value_at(m.end())
     for m in _XML.finditer(t) if "</" in t else ():
         v = m.group("v").strip()
-        if _sensitive(m.group("tag")) and v and v != MARK and not _evidence(v):
+        if _sensitive(m.group("tag"), ln.code) and v and v != MARK and not _evidence(v):
             edits.append(m.span("v"))
     for m in _DEFINE.finditer(t) if "define" in t else ():
-        if _sensitive(m.group(1)) and m.end() in ln.at:
+        if _sensitive(m.group(1), ln.code) and m.end() in ln.at:
             lit(ln.at[m.end()])
     for m in _names(ln):  # --password=x, --token x
         sep = _FLAG_SEP.match(t, m.end()) if m.group().startswith("-") else None
@@ -529,7 +541,7 @@ def _edits(ln, kind, after_call=False):
         tok(m.end(), ln.token_end(m.end()))
     line_kind = kind
     if kind == "dockerfile":
-        line_kind = "config" if re.match(r"\s*(?:ENV|ARG)\s", t, re.I) else "code"
+        line_kind = "config" if _DOCKER_ENV.match(t) else "code"
         legacy = _LEGACY_ENV.match(t)
         if legacy and _sensitive(legacy.group(1)) and "=" not in legacy.group(1):
             value_at(legacy.end(), single=False)
@@ -593,7 +605,7 @@ def _edits(ln, kind, after_call=False):
                 bars = [i for i, c in enumerate(t) if c == "|" and ln.owner[i] is None]
                 cells = list(zip(bars, bars[1:]))
                 first = next((i for i, (a, b) in enumerate(cells) if _IDENT.fullmatch(t[a + 1:b].strip().strip("*_`~ "))
-                              and _sensitive(t[a + 1:b].strip().strip("*_`~ "))), None)
+                              and _sensitive(t[a + 1:b].strip().strip("*_`~ "), ln.code)), None)
                 for a, b in cells[first + 1:] if first is not None else ():
                     words = [(a + 1 + w.start(), a + 1 + w.end()) for w in re.finditer(r"[^\s|]+", t[a + 1:b])]
                     if any(w[0] in ln.at for w in words):
@@ -656,10 +668,10 @@ def value_lines(lines, i, kind, ln=None, comment=None):
     name, or None: a YAML block scalar, a YAML plain scalar or sequence (config files), the string-literal lines
     of a `(` or `[`, the lines of a triple-quoted or backtick string, or the `value:` line after `- name: NAME`.
     A mapping is no value."""
-    ln = ln or _Line(lines[i].rstrip("\r\n"), comment)
+    ln = ln or _Line(lines[i].rstrip("\r\n"), comment, _code(kind, lines[i]))
     line, after = ln.text, range(i + 1, len(lines))
     pair = _PAIR_NAME.match(line)
-    if pair and _sensitive(pair.group(2)):
+    if pair and _sensitive(pair.group(2), ln.code):
         j = next((j for j in after if lines[j].strip()), None)
         return (("pair", None), [j]) if j is not None and _PAIR_VALUE.match(lines[j]) else None
     last = None
@@ -764,7 +776,7 @@ def _mask_lines(lines, kind, comment=None):
                 count += 1
                 i = j
             continue
-        ln = _Line(line, comment)
+        ln = _Line(line, comment, _code(kind, line))
         if i in pending:
             edits = _value_edits(ln, pending[i])
         else:
