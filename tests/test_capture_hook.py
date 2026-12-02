@@ -446,7 +446,6 @@ class CaptureTests(unittest.TestCase):
         with mock.patch.object(chk, "_read_source", side_effect=AssertionError("read a file over the cap")):
             self.assertIsNone(mod._source_reader(self.work)("app.yml"))
 
-    @unittest.expectedFailure  # task-R-fix5.md N7.1
     def test_non_string_commit_read_as_no_commit(self):
         s = self.S
         self._probe_target({"config/app.yml": "db:\n  password: |\n    %s\n" % s})
@@ -458,7 +457,6 @@ class CaptureTests(unittest.TestCase):
                 self.assertEqual(out["status"], "ok")
                 self.assertFalse(self.leaks(json.dumps(out)))
 
-    @unittest.expectedFailure  # task-R-fix5.md N7.2
     def test_nested_snippet_strings_masked(self):
         s = self.S
         self._probe_target({"config/app.yml": "db:\n  password: |\n    %s\n" % s})

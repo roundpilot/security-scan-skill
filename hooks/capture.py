@@ -120,10 +120,11 @@ def _source_reader(work_dir):
     cache = {}
 
     def read(rel, commit=None):
+        commit = commit if isinstance(commit, str) and commit else None  # a list or dict is no commit, and unhashable
         if (rel, commit) not in cache:
             text = None
             try:
-                if isinstance(commit, str) and commit:
+                if commit:
                     text = _commit_text(target, commit, rel)
                 else:  # a file over the cap is not read: its snippets are masked on their own
                     full = _real_under(target, rel)
@@ -157,20 +158,26 @@ def _mask_snippet(snippet, rec, read):
     return "\n".join(out)
 
 
+def _mask_nested(snip, rec, read):
+    """snip, a string or strings at any depth of lists and dicts, masked against rec's file."""
+    if isinstance(snip, str):
+        return _mask_snippet(snip, rec, read)
+    if isinstance(snip, list):
+        return [_mask_nested(x, rec, read) for x in snip]
+    if isinstance(snip, dict):
+        return {k: _mask_nested(v, rec, read) for k, v in snip.items()}
+    return snip
+
+
 def _mask_snippets(value, read):
-    """Mask every code_snippet in a parsed reply (a string or a list of strings) against its record's file, at any
-    depth; a record changed gets "masked": true. Returns how many records changed."""
+    """Mask every code_snippet in a parsed reply (a string, or strings in lists and dicts) against its record's file,
+    at any depth; a record changed gets "masked": true. Returns how many records changed."""
     if isinstance(value, list):
         return sum(_mask_snippets(v, read) for v in value)
     if not isinstance(value, dict):
         return 0
     hit, snip = 0, value.get("code_snippet")
-    if isinstance(snip, str):
-        new = _mask_snippet(snip, value, read)
-    elif isinstance(snip, list):
-        new = [_mask_snippet(x, value, read) if isinstance(x, str) else x for x in snip]
-    else:
-        new = snip
+    new = _mask_nested(snip, value, read)
     if new != snip:
         value["code_snippet"], value["masked"], hit = new, True, 1
     return hit + sum(_mask_snippets(v, read) for k, v in value.items() if k != "code_snippet")
