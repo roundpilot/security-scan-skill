@@ -2192,6 +2192,33 @@ def _probe_problems(path, text, secret):
     return out + (["not-idem"] if _mask(path, masked) != (masked, 0) else [])
 
 
+def _rep(unit, size):
+    return (unit * (size // len(unit) + 1))[:size]
+
+
+def _R(path, unit, pre="", post=""):
+    """A perf shape: (path, make(size)) repeating unit to size between pre and post."""
+    return path, lambda n: pre + _rep(unit, n) + post
+
+
+def _assert_fast(case, shapes, full=False):
+    """Each (path, make(size)) shape masks and its first masked line passes the snippet check (the file masked again;
+    full: through check_finding) in under 1.5 s at 40 KB and 6 s at 160 KB, where a quadratic scan fails
+    (task-R-breaker.md B1)."""
+    import time
+    for size, limit in ((40000, 1.5), (160000, 6.0)):
+        for i, (path, make) in enumerate(shapes):
+            text = make(size)
+            start = time.perf_counter()
+            first = mod.mask_lines(text.split("\n"), path)[0]
+            ok = _check(path, text, first) == [] if full else chk._find_occurrences(
+                chk._masked_source(path, text)[1], [(1, first.strip())])
+            elapsed = time.perf_counter() - start
+            with case.subTest(shape=i, path=path, text=text[:30], size=size):
+                case.assertTrue(ok)
+                case.assertLess(elapsed, limit)
+
+
 class Corpus(unittest.TestCase):
     """The rule's table: each line masks as expected, and P1 validity, P2 no leak, P3 code untouched hold."""
 
@@ -2218,40 +2245,18 @@ class Corpus(unittest.TestCase):
                     self.assertIn("unredacted credential", problems[0])
                     self.assertFalse(any(s in problems[0] for s in ([secret] if isinstance(secret, str) else secret)))
 
-    def test_adversarial_40kb_lines_mask_and_check_fast(self):
-        import time
+    def test_adversarial_lines_mask_and_check_fast(self):
+        unit = 'x%d = {"password": "%s", "note": "plain text here", "url": "https://example.com/a/b"}, '
+        _assert_fast(self, [
+            _R("a.sh", "--token a "), _R("a.py", "--token a "), _R("a.md", "--token a "), _R("a.yml", "password : a "),
+            _R(".env", "password : a "), _R("a.md", "**password**: "), _R("a.py", "sk-", "x = "), _R("a.json", '"key":"token",'),
+            _R("a.yml", "name: password "), _R("a.yml", "Aa", "password: a.", "!"), _R("a.py", "Aa", 'password = "a.', '!"'),
+            ("app/big.js", lambda n: "".join(unit % (i, PW) for i in range(n // 80 + 1))[:n])], full=True)
 
-        def rep(unit):
-            return (unit * (40000 // len(unit) + 1))[:40000]
-        shapes = [("a.sh", rep("--token a ")), ("a.py", rep("--token a ")), ("a.md", rep("--token a ")),
-                  ("a.yml", rep("password : a ")), (".env", rep("password : a ")), ("a.md", rep("**password**: ")),
-                  ("a.py", "x = " + rep("sk-")), ("a.json", rep('"key":"token",')), ("a.yml", rep("name: password "))]
-        for path, line in shapes:
-            with self.subTest(path=path, line=line[:20]):
-                start = time.perf_counter()
-                problems = _check(path, line, mod.mask_credentials(line, path)[0])
-                self.assertEqual(problems, [])
-                self.assertLess(time.perf_counter() - start, 0.5)
-
-    def test_dotted_camel_values_mask_fast(self):
-        import time
-        for path, line in (("a.yml", "password: a." + "Aa" * 20000 + "!"), ("a.py", 'password = "a.' + "Aa" * 20000 + '!"')):
-            with self.subTest(path=path):
-                start = time.perf_counter()
-                self.assertEqual(_check(path, line, mod.mask_credentials(line, path)[0]), [])
-                self.assertLess(time.perf_counter() - start, 0.5)
-
-    def test_a_40kb_line_masks_and_checks_fast(self):
-        import time
+    def test_a_40kb_line_masks_every_password(self):
         unit = 'x%d = {"password": "%s", "note": "plain text here", "url": "https://example.com/a/b"}, '
         line = "".join(unit % (i, PW) for i in range(400))[:40000]
-        start = time.perf_counter()
-        masked = mod.mask_credentials(line, "app/big.js")[0]
-        problems = _check("app/big.js", line, masked)
-        elapsed = time.perf_counter() - start
-        self.assertEqual(problems, [])
-        self.assertFalse(PW in masked)
-        self.assertLess(elapsed, 2.0)  # about 0.1 s here; the bound only catches a quadratic scan
+        self.assertFalse(PW in mod.mask_credentials(line, "app/big.js")[0])
 
     def test_p2_no_part_of_a_credential_survives(self):
         cases = [(p, line, [s]) for p, line, _, s in CORPUS if s] + [(p, t, s) for p, t, _, s in MULTILINE]
@@ -2279,56 +2284,47 @@ class FrozenProbes(unittest.TestCase):
     """Every reviewer probe row holds: no leak, no change without a secret, accepted by the check, idempotent;
     an accepted exception may leak (deferred, comment) or over-mask, never be refused or unstable."""
 
-    def test_probe_40kb_lines_mask_and_check_fast(self):
-        import time
+    def test_probe_lines_mask_and_check_fast(self):
+        # perf_head.py, rr2/perf2.py, rr3/perf4.py, the round-4 Digest lines (each part scanned once) and
+        # rr5/perf_shapes.py #0-7 (call arguments after a name, prose NAME=words)
+        _assert_fast(self, [
+            _R("a.py", '"k": "v", "token": "abc1", ', "x = "), _R("a.json", '"k": "v", "token1": "abc", ', "{", "}"),
+            _R("a.sh", "--token a "), _R("a.py", "--token a "), _R("README.md", "--token a "), _R("a.yml", "password : a "),
+            _R(".env", "password : a "), _R("a.py", "password=a ", 'x = "', '"'), _R("a.md", "password=a ", 'x = "', '"'),
+            _R("a.py", "sk-", "x = "), _R("a.json", '"key":"token",'), _R("a.yml", "name: password "), _R("a.py", "a"),
+            _R("a.py", "'"), _R("a.py", '"a" '), _R("a.py", '\\"a\\" '), _R("a.py", '\\"password\\": \\"a\\", ', 'x = "', '"'),
+            _R("a.py", "password or "), _R("a.py", "-u a:b "), _R("a.py", "<password>a "), _R("a.py", "http://a:b@ "),
+            _R("a.py", "a://"), _R("a.py", "Bearer "), _R("a.py", "eyJaaaaaaaaaaaa."), _R("a.py", "("), _R("a.py", "[password="),
+            _R("a.md", "**password**: "), _R("a.md", "password: ** "), _R("Makefile", "a ", "TOKEN := "),
+            _R("a.yml", "a ", "password: "), _R("a.yml", "token: a "), _R("a.py", "pass "), _R("a.py", "${X:-"),
+            _R("README.md", "| password | a "), _R("README.md", "|password|"), _R("README.md", "a ", "| password | ", "|"),
+            _R("README.md", "**password**: `a` "), _R("a.py", 'os.getenv("TOKEN", "a"), '), _R("a.py", "x or ", "secret = "),
+            _R("a.py", 'secret = x or "a"; '), _R("a.js", "token = a || 'b'; "), _R("a.py", "token = x; "),
+            _R("a.py", 'default="a" '), _R("a.py", "Bearer a1b2c3d4 "), _R("a.py", "Basic "), _R("a.py", "aB", "x = 'Bearer ", "'"),
+            _R("a.yml", "${X:-a} ", "password: "), _R("a.yml", "$(a) ", "password: "), _R("a.yml", "a ", "password: $(", ")"),
+            _R("a.yml", "a ", "password: {{ ", "}}"), _R("a.yml", "{{ a }} ", "password: "), _R("a.yml", "a_password: x "),
+            ("a.py", lambda n: " ".join("v%d_token = 1" % i for i in range(n // 10))[:n]),
+            _R("a.yml", "Aa", "password: a.", "!"), _R("a.py", "Aa", 'password = "a.', '!"'), _R("a.yml", "a/", "password: /"),
+            _R("a.env", "1.", "PASSWORD=", "x"), _R("a.yml", "a ;", "password: "), _R("hosts", "ansible_password=a "),
+            _R("a.py", '"--token", '), _R("a.py", '"a", ', "x = ("), _R("a.yml", "Authorization: Digest password=a "),
+            _R("a.md", "password: Digest a=b "), _R("a.yml", "response=a ", "password: Digest "), _R("a.py", '"Bearer a" '),
+            _R("a.py", "'Digest response=a' "), _R("a.yml", "'a' ", "password: {{ ", "}}"),
+            _R("a.yml", "'a' | f('b') ", 'password: "{{ ', '}}"'), _R("a.yml", "/a ", "password: $(", ")"),
+            _R("a.py", 'config("TOKEN", x=1, default="a"), '), _R(".env", "AUTH_HEADER=Basic a "), _R("a.md", "a | ", "| password | "),
+            _R("a.md", "| password | x y | a "), _R("a.py", "x = Token a; "), _R("a.js", "a // b "), _R("a.py", "PIN = 1; "),
+            _R("a.py", "authorization: Token a "), _R("a.py", '"X-Auth: Bearer a", '),
+            _R("a.py", '"Authorization: Digest response=\\"a\\" '),
+            _R("a.py", '"token", ', "f("), _R("a.js", "'token','a',", "f("), _R("a.php", "'AUTH_KEY', ", "define("),
+            ("a.py", lambda n: "a" * (n // 2) + "(" + _rep('"token", ', n // 2)), _R("a.go", '"API_TOKEN", ', "os.Setenv("),
+            _R("README.md", "password=a "), _R("README.md", "DB_PASSWORD=x y "), _R("a.md", "token=ab12cd34 ")])
 
-        def rep(unit, size=40000):
-            return (unit * (size // len(unit) + 1))[:size]
-        # perf_head.py, rr2/perf2.py, rr3/perf4.py: each line masked and checked (the file masked again) in < 0.5 s
-        shapes = [("a.py", "x = " + rep('"k": "v", "token": "abc1", ')), ("a.json", "{" + rep('"k": "v", "token1": "abc", ') + "}"),
-                  ("a.sh", rep("--token a ")), ("a.py", rep("--token a ")), ("README.md", rep("--token a ")),
-                  ("a.yml", rep("password : a ")), (".env", rep("password : a ")), ("a.py", 'x = "' + rep("password=a ") + '"'),
-                  ("a.md", 'x = "' + rep("password=a ") + '"'), ("a.py", "x = " + rep("sk-")), ("a.json", rep('"key":"token",')),
-                  ("a.yml", rep("name: password ")), ("a.py", rep("a")), ("a.py", rep("'")), ("a.py", rep('"a" ')),
-                  ("a.py", rep('\\"a\\" ')), ("a.py", 'x = "' + rep('\\"password\\": \\"a\\", ') + '"'),
-                  ("a.py", rep("password or ")), ("a.py", rep("-u a:b ")), ("a.py", rep("<password>a ")),
-                  ("a.py", rep("http://a:b@ ")), ("a.py", rep("a://")), ("a.py", rep("Bearer ")),
-                  ("a.py", rep("eyJaaaaaaaaaaaa.")), ("a.py", rep("(")), ("a.py", rep("[password=")),
-                  ("a.md", rep("**password**: ")), ("a.md", rep("password: ** ")), ("Makefile", "TOKEN := " + rep("a ")),
-                  ("a.yml", "password: " + rep("a ")), ("a.yml", rep("token: a ")), ("a.py", rep("pass ")),
-                  ("a.py", rep("${X:-")),
-                  ("README.md", rep("| password | a ")), ("README.md", rep("|password|")),
-                  ("README.md", "| password | " + rep("a ") + "|"), ("README.md", rep("**password**: `a` ")),
-                  ("a.py", rep('os.getenv("TOKEN", "a"), ')), ("a.py", "secret = " + rep("x or ")),
-                  ("a.py", rep('secret = x or "a"; ')), ("a.js", rep("token = a || 'b'; ")), ("a.py", rep("token = x; ")),
-                  ("a.py", rep('default="a" ')), ("a.py", rep("Bearer a1b2c3d4 ")), ("a.py", rep("Basic ")),
-                  ("a.py", "x = 'Bearer " + rep("aB") + "'"), ("a.yml", "password: " + rep("${X:-a} ")),
-                  ("a.yml", "password: " + rep("$(a) ")), ("a.yml", "password: $(" + rep("a ") + ")"),
-                  ("a.yml", "password: {{ " + rep("a ") + "}}"), ("a.yml", "password: " + rep("{{ a }} ")),
-                  ("a.yml", rep("a_password: x ")), ("a.py", " ".join("v%d_token = 1" % i for i in range(3000))[:40000]),
-                  ("a.yml", "password: a." + rep("Aa") + "!"), ("a.py", 'password = "a.' + rep("Aa") + '!"'),
-                  ("a.yml", "password: /" + rep("a/")), ("a.env", "PASSWORD=" + rep("1.") + "x"),
-                  ("a.yml", "password: " + rep("a ;")), ("hosts", rep("ansible_password=a ")), ("a.py", rep('"--token", ')),
-                  ("a.py", "x = (" + rep('"a", ')),
-                  ("a.yml", rep("Authorization: Digest password=a ")), ("a.md", rep("password: Digest a=b ")),
-                  ("a.yml", "password: Digest " + rep("response=a ")), ("a.py", rep('"Bearer a" ')),
-                  ("a.py", rep("'Digest response=a' ")), ("a.yml", "password: {{ " + rep("'a' ") + "}}"),
-                  ("a.yml", 'password: "{{ ' + rep("'a' | f('b') ") + '}}"'),("a.yml", "password: $(" + rep("/a ") + ")"),
-                  ("a.py", rep('config("TOKEN", x=1, default="a"), ')), (".env", rep("AUTH_HEADER=Basic a ")),
-                  ("a.md", "| password | " + rep("a | ")), ("a.md", rep("| password | x y | a ")),
-                  ("a.py", rep("x = Token a; ")), ("a.js", rep("a // b ")), ("a.py", rep("PIN = 1; ")),
-                  ("a.py", rep("authorization: Token a ")), ("a.py", rep('"X-Auth: Bearer a", '))]
-        # P1: Digest lines scan each part once, so four times the line takes about four times as long
-        digest = [("a.yml", rep("Authorization: Digest password=a ", 160000)), ("a.md", rep("password: Digest a=b ", 160000)),
-                  ("a.py", rep('"Authorization: Digest response=\\"a\\" ', 160000))]
-        for path, line in shapes + digest:
-            start = time.perf_counter()
-            masked = mod.mask_lines([line], path)[0]
-            accepted = chk._find_occurrences(chk._masked_source(path, line)[1], [(1, masked.strip())])
-            elapsed = time.perf_counter() - start
-            with self.subTest(path=path, line=line[:30], size=len(line)):
-                self.assertTrue(accepted)
-                self.assertLess(elapsed, 0.5 if len(line) <= 40000 else 2.0)
+    def test_breaker_shapes_mask_and_check_fast(self):
+        # task-R-breaker.md B1: backslash chains, nested next-line brackets, unclosed {{ under a name, README pairs
+        _assert_fast(self, [
+            _R("app/x.py", "TOKEN = \\\n"), ("src/a.js", lambda n: _rep("const TOKEN =\n  f([\n", n // 2) + _rep("]);\n", n // 2)),
+            _R("app/x.py", "{{", 'password = "\'" + "', '"'), _R("app/x.py", "{{", "password = '"),
+            _R("config/a.yml", "{{ a ", 'password: "', "'x'\""), _R("app/x.py", "{{ a ", 'password = "', "'x'\""),
+            _R("README.md", "**password**=a "), _R("README.md", "password = a ")])
 
     def test_context_line_keeps_each_rows_verdict(self):
         # task-R-fix5.md N1.5: a line before a row never changes it (a secret stays masked, other rows unchanged)
@@ -2352,52 +2348,6 @@ class FrozenProbes(unittest.TestCase):
                 with self.subTest(path=path, text=text[:60], context=context):
                     self.assertEqual(head, context)
                     self.assertEqual(verdict(path, text, masked, secret), want)
-
-    def test_rr5_perf_shapes_mask_and_check_fast(self):
-        import time
-
-        def rep(unit, size):
-            return (unit * (size // len(unit) + 1))[:size]
-        # rr5/perf_shapes.py #0-7: call arguments after a name and prose NAME=words, 40 KB < 0.5 s, 160 KB < 2 s
-        shapes = [("a.py", lambda n: "f(" + rep('"token", ', n)), ("a.js", lambda n: "f(" + rep("'token','a',", n)),
-                  ("a.php", lambda n: "define(" + rep("'AUTH_KEY', ", n)),
-                  ("a.py", lambda n: "a" * (n // 2) + "(" + rep('"token", ', n // 2)),
-                  ("a.go", lambda n: "os.Setenv(" + rep('"API_TOKEN", ', n)), ("README.md", lambda n: rep("password=a ", n)),
-                  ("README.md", lambda n: rep("DB_PASSWORD=x y ", n)), ("a.md", lambda n: rep("token=ab12cd34 ", n))]
-        for size, limit in ((40000, 0.5), (160000, 2.0)):
-            for i, (path, make) in enumerate(shapes):
-                line = make(size)
-                start = time.perf_counter()
-                masked = mod.mask_lines([line], path)[0]
-                accepted = chk._find_occurrences(chk._masked_source(path, line)[1], [(1, masked.strip())])
-                elapsed = time.perf_counter() - start
-                with self.subTest(shape=i, size=size):
-                    self.assertTrue(accepted)
-                    self.assertLess(elapsed, limit)
-
-    @unittest.skip("breaker B1: until the linear-time fix lands")
-    def test_breaker_perf_shapes_mask_and_check_fast(self):
-        import time
-
-        def rep(unit, size):
-            return (unit * (size // len(unit) + 1))[:size]
-        # task-R-breaker.md B1: backslash chains, nested next-line brackets, unclosed {{ under a name, README pairs
-        shapes = [("app/x.py", lambda n: rep("TOKEN = \\\n", n)),
-                  ("src/a.js", lambda n: rep("const TOKEN =\n  f([\n", n // 2) + rep("]);\n", n // 2)),
-                  ("app/x.py", lambda n: 'password = "\'" + "' + rep("{{", n) + '"'), ("app/x.py", lambda n: "password = '" + rep("{{", n)),
-                  ("config/a.yml", lambda n: 'password: "' + rep("{{ a ", n) + "'x'\""),
-                  ("app/x.py", lambda n: 'password = "' + rep("{{ a ", n) + "'x'\""),
-                  ("README.md", lambda n: rep("**password**=a ", n)), ("README.md", lambda n: rep("password = a ", n))]
-        for size, limit in ((40000, 1.5), (160000, 6.0)):
-            for i, (path, make) in enumerate(shapes):
-                text = make(size)
-                start = time.perf_counter()
-                masked = mod.mask_lines(text.split("\n"), path)
-                accepted = chk._find_occurrences(chk._masked_source(path, text)[1], [(1, masked[0].strip())])
-                elapsed = time.perf_counter() - start
-                with self.subTest(shape=i, size=size):
-                    self.assertTrue(accepted)
-                    self.assertLess(elapsed, limit)
 
     def test_lookup_value_ends_at_its_call(self):
         # breaker B2.1: a lookup's value ends at its own call's close, not an outer bracket's

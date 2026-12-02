@@ -385,7 +385,6 @@ class ScanPrepTests(unittest.TestCase):
         found = list(mod._match_values(text, "app/settings.py"))
         self.assertEqual([(line, val, held) for line, _, val, held in found], [(1, "abcd1234efgh", [1])])
 
-    @unittest.skip("breaker B1: until _later_value reuses one bracket map per blob")
     def test_lead_values_of_a_large_blob_found_fast(self):
         # task-R-breaker.md B1: a 146 KB blob of bracket values takes one bracket pass, not one per value
         import time

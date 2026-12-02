@@ -200,10 +200,10 @@ def _classify_value(val: str) -> str:
     return "placeholder" if _PLACEHOLDER.search(val) else "looks-live"
 
 
-def _later_value(lines: list, n: int, kind: str, path=None):
+def _later_value(lines: list, n: int, kind: str, path=None, closes=None):
     """(value, 0-based lines holding it) for the multi-line value line n opens (redact.value_lines, with the file's
-    comment rule), else ("", [])."""
-    opened = value_lines(lines, n - 1, kind, comment=_comment(path, kind))
+    comment rule and closes, the blob's one bracket map), else ("", [])."""
+    opened = value_lines(lines, n - 1, kind, comment=_comment(path, kind), closes=closes)
     held = opened[1] if opened else []
     first = re.sub(r"^- ", "", next((lines[i].strip() for i in held if lines[i].strip()), ""))
     spans = literal_spans(first)
@@ -214,7 +214,7 @@ def _later_value(lines: list, n: int, kind: str, path=None):
 
 def _match_values(text: str, path=None):
     """Yield (1-based line, pattern, value, 0-based lines that hold the value) for each secret-like match."""
-    lines, pem, kind = text.splitlines(), set(), _kind(path, text)
+    lines, pem, kind, closes = text.splitlines(), set(), _kind(path, text), {}
     for n, line in enumerate(lines, 1):
         if n - 1 in pem:
             continue
@@ -232,7 +232,7 @@ def _match_values(text: str, path=None):
             val = next(g for g in (m.group("d"), m.group("s"), m.group("t"), m.group("u")) if g is not None)
             tail, held = line[m.start("v"):].strip(), []
             if tail in _OPENERS or not tail:
-                val, held = _later_value(lines, n, kind, path)
+                val, held = _later_value(lines, n, kind, path, closes)
             yield n, "credential-assignment", val, held
         m = _SHAPE.search(line)
         if m:

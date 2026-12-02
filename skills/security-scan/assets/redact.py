@@ -93,7 +93,7 @@ _ENUMS = {"true", "false", "yes", "no", "on", "off", "enabled", "disabled", "non
 _REFERENCE = re.compile(r"\$(?:[A-Z_][A-Z0-9_]*|[a-z_][a-z0-9_]*|\d)|\$\{[A-Za-z_]\w*(?::?[-=?+])?\}"
                         r"|\$?\{\{[^{}'\"]*\}\}")
 _DEFAULTED = re.compile(r"\$\{[A-Za-z_]\w*:?[-=?+](?P<d>[^{}]+)\}")
-_TEMPLATE = re.compile(r"\$?\{\{(?:[^}]|\}(?!\}))*\}\}")  # one {{ }} block
+_TEMPLATE = re.compile(r"\$?\{\{(?:[^{}]|\{(?!\{)|\}(?!\}))*\}\}")  # one {{ }} block, no {{ inside: linear
 _INNER_LITERAL = re.compile(r"(['\"])((?:\\.|(?!\1).)*)\1")
 _TEMPLATE_ARGS = {"lookup", "query", "q", "env", "password_hash", "hash"}  # their arguments name a source or a method
 _EVIDENCE = re.compile(r"(?:\./|\.\./|~/|[A-Za-z]:[\\/])\S*|/[^/\s]+(?:/[^/\s]*)+"
@@ -814,6 +814,7 @@ def _edits(ln, kind, after_call=None):
                     elif f < len(fallbacks) and fallbacks[f] < close:
                         lit(ln.at[fallbacks[f]])
         if line_kind == "prose":
+            walked = 0  # a walk that starts inside an earlier one stops where that one stopped: each word walked once
             for m, op, key in _keys(ln, _OP_PROSE):
                 v = op.end()
                 k = bisect.bisect_right(ln.starts, v) - 1
@@ -822,6 +823,8 @@ def _edits(ln, kind, after_call=None):
                 masked = len(edits)
                 e = value_at(v, authz=_authz(m.group()))
                 k = bisect.bisect_left(ln.starts, e)
+                if k < walked:
+                    k, e = walked, ln.ws[walked - 1][1]
                 # DB_PASSWORD=correct horse battery: the words after a masked first word, up to a clause's end, a
                 # stop word or the next NAME= word
                 while (op.group("op") == "=" and v not in ln.at and v < e and len(edits) > masked and k < len(ln.ws)
@@ -829,6 +832,7 @@ def _edits(ln, kind, after_call=None):
                        and t[ln.starts[k]:ln.ws[k][1]].lower() not in _PROSE_STOP and not _PAIR_WORD.match(t, ln.starts[k])):
                     tok(*ln.ws[k])
                     e, k = ln.ws[k][1], k + 1
+                walked = max(walked, k)
             for m in ln.names:  # the api_key ab12cd34 was rotated, password 'x' is hardcoded, sets `token` to `x`
                 sp = ln.inner(m.start())
                 if sp is not None and (sp[4] or (m.start(), m.end()) != (sp[1], sp[2])) or m.group().lower() in _VERBS:
