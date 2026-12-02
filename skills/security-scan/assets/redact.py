@@ -27,7 +27,8 @@ _IDENT = re.compile(r"(?<![\w.$-])[\w.$-]+")
 _OP_CODE = re.compile(r"(?:\[\w*\])?\]?(?:\s*:\s*[^=;,(){}\"`\n]{1,60}?(?=\s*=(?![=>]))"
                       r"|[ \t]+[A-Za-z_][\w.\[\]]*(?=[ \t]*=(?![=>])))?"
                       r"[ \t]*(?P<op>:=|===|!==|==|!=|=>|=|:(?!:))[ \t]*")
-_OP_PLAIN = re.compile(r"\]?[ \t]*(?P<op>:=|=(?![=>])|:(?!:))[ \t]*")
+_OP_PLAIN = re.compile(r"\]?[*_~]*[ \t]*(?P<op>:=|=(?![=>])|:(?!:))[ \t]*")
+_PAIR_WORD = re.compile(r"[\w.$-]+=")
 _OP_PROSE = re.compile(r"[*_~]*[ \t]*(?P<op>:=|=(?![=>])|:(?!:))[ \t]*")
 _INNER_OP = re.compile(r"(?:\\?[\"'])?[ \t]*(?::=|=|:(?!:))[ \t]*")
 _FALLBACK = re.compile(r"[\])]*[ \t]*(?:or\b|\|\||\?\?|\?:)[ \t]*")
@@ -199,17 +200,16 @@ def _comment(path, kind):
         return _C_COMMENT
     if kind == "inventory" or ext in (".ini", ".cfg", ".conf", ".cnf"):
         return _INI_COMMENT
-    if ext == ".properties":
-        return _PROPS_COMMENT
+    if ext == ".properties" or kind == "dockerfile":  # a comment starts a line only
+        return None
     if (ext in _HASH_FAMILY or name.startswith(".env") or {"group_vars", "host_vars"} & set(folders)
-            or kind in ("dockerfile", "make", "shell", "netrc", "htpasswd", "pgpass", "strict", "prose")):
+            or kind in ("make", "shell", "netrc", "htpasswd", "pgpass", "strict", "prose")):
         return _HASH_COMMENT
     return _INI_COMMENT if kind == "config" and ext != ".json" else None
 
 
 _C_COMMENT = re.compile(r"\s(?://|/\*)")
 _INI_COMMENT = re.compile(r"\s[;#]")
-_PROPS_COMMENT = re.compile(r"\s[#!]")
 _HASH_COMMENT = re.compile(r"\s#")
 
 
@@ -342,16 +342,22 @@ class _Line:
 
     def _brackets(self):
         if self._closes is None:
-            self._closes, self._encl, stack, j, t = {}, {}, [], 0, self.text
-            while j < len(t):
+            t, n = self.text, len(self.text)
+            self._closes, self._commas, self._open, stack, j = {}, {}, [None] * n, [], 0
+            while j < n:
+                top = stack[-1] if stack else None
                 if j in self.at and not self.at[j][4]:
-                    self._encl[j] = stack[-1] if stack else None
-                    j = self.at[j][3]
+                    e = self.at[j][3]
+                    self._open[j:e] = [top] * (e - j)
+                    j = e
                     continue
+                self._open[j] = top
                 if t[j] in "([{":
                     stack.append(j)
                 elif t[j] in ")]}" and stack:
                     self._closes[stack.pop()] = j + 1
+                elif t[j] == "," and stack:
+                    self._commas.setdefault(stack[-1], []).append(j)
                 j += 1
 
     def close_of(self, i):
@@ -360,9 +366,19 @@ class _Line:
         return self._closes.get(i, len(self.text))
 
     def enclosing(self, i):
-        """The innermost bracket open around the literal starting at i, or None."""
+        """The innermost bracket open around position i, or None."""
         self._brackets()
-        return self._encl.get(i)
+        return self._open[i] if 0 <= i < len(self.text) else None
+
+    def value_end(self, pos, default):
+        """Where the value of a key at pos ends inside a bracket closed on this line (a one-line JSON or flow
+        object): at its next comma or the closer; else default."""
+        o = self.enclosing(pos)
+        if o is None or o not in self._closes:
+            return default
+        commas = self._commas.get(o, [])
+        k = bisect.bisect_right(commas, pos)
+        return min(commas[k] if k < len(commas) else self._closes[o] - 1, default)
 
 
 def _placeholder(text, sql=False):
@@ -480,50 +496,64 @@ def _edits(ln, kind, after_call=None):
             e -= 1
         value(s, e, check=check)
 
-    def value_at(v, single=True, authz=False):
-        """Mask the value at v: a literal's contents; else its first word (single) or every word up to a comment.
-        Under a name about authorization (authz) an auth scheme stays and its credential goes; under any other name
-        the scheme word is part of the value. Returns where the value ends."""
-        if v >= n or t[v].isspace():
+    def value_at(v, single=True, authz=False, end=None):
+        """Mask the value at v, which ends at end (a comment or the line's end by default): a literal's contents and
+        whatever is glued to it; else its first word (single) or every word. Under a name about authorization (authz)
+        an auth scheme stays and its credential goes; under any other name the scheme word is part of the value.
+        Returns where the value ends."""
+        end = ln.comment if end is None else end
+        if v >= end or t[v].isspace():
             return v
-        stop = bisect.bisect_left(ln.starts, ln.comment)
+        stop = bisect.bisect_left(ln.starts, end)
         if v in ln.at:
             sp = ln.at[v]
             lit(sp, authz=authz)
-            k = bisect.bisect_left(ln.starts, sp[3])
-            if not single and k < stop and ln.starts[k] > sp[3] and t[ln.starts[k]] not in ",;})]":
-                for w in ln.ws[k:stop]:  # 'a' and more words: all of it is the value
-                    tok(*w, check=False)
-                return ln.comment
-            return sp[3]
+            j = sp[3]
+            while j < end and not t[j].isspace() and t[j] not in ",;})]":  # 'a'b, "a""b": glued to the literal
+                if j in ln.at:
+                    lit(ln.at[j], authz=authz)
+                    e = ln.at[j][3]
+                else:
+                    e = min(ln.run_end(j), end)
+                    tok(j, e, check=False)
+                if e <= j:
+                    break
+                j = e
+            k = bisect.bisect_left(ln.starts, j)
+            if not single and k < stop and j < n and t[j].isspace() and t[ln.starts[k]] not in ",;})]":
+                for a, b in ln.ws[k:stop]:  # 'a' and more words: all of it is the value
+                    tok(a, min(b, end), check=False)
+                return end
+            return j
         if ln.inner(v) is not None:
             e = ln.token_end(v)
             tok(v, e)
             return e
         k = bisect.bisect_right(ln.starts, v) - 1
-        first = t[v:ln.ws[k][1]]
+        first_end = min(ln.ws[k][1], end)
+        first = t[v:first_end]
         if _SCHEME.fullmatch(first) and k + 1 < stop:
             if authz:
-                scheme(v, ln.comment, authz=True)
-                for w in ln.ws[k + 2:stop] if not single and first.lower() != "digest" else ():
-                    tok(*w, check=False)  # the rest of a value of several words
-                return ln.comment
+                scheme(v, end, authz=True)
+                for a, b in ln.ws[k + 2:stop] if not single and first.lower() != "digest" else ():
+                    tok(a, min(b, end), check=False)  # the rest of a value of several words
+                return end
             if single:  # password: Bearer x in a pair line or prose: the scheme word and its token
-                tok(v, ln.ws[k][1], check=False)
-                tok(*ln.ws[k + 1])
-                return ln.ws[k + 1][1]
+                tok(v, first_end, check=False)
+                tok(ln.ws[k + 1][0], min(ln.ws[k + 1][1], end))
+                return min(ln.ws[k + 1][1], end)
         if single or k + 1 >= stop:
             if first not in ("(", "[", "{") and not _BLOCK.fullmatch(first):
-                tok(v, ln.ws[k][1])
-            return ln.ws[k][1]
-        words = [(v, ln.ws[k][1])] + ln.ws[k + 1:stop]
+                tok(v, first_end)
+            return first_end
+        words = [(v, first_end)] + [(a, min(b, end)) for a, b in ln.ws[k + 1:stop]]
         whole = t[v:words[-1][1]]
         if _DEFAULTED.fullmatch(whole) or "{{" in whole and _TEMPLATE.fullmatch(whole) and re.search(r"[\"']", whole):
             value(v, words[-1][1])
         elif not (_evidence(whole) or _placeholder(whole)):
             for w in words:
                 tok(*w, check=False)
-        return ln.comment
+        return end
 
     def callee(o):
         """The name called by the `(` at o, or ''."""
@@ -619,12 +649,19 @@ def _edits(ln, kind, after_call=None):
             value_at(legacy.end(), single=False, authz=_authz(legacy.group(1)))
     # rules 1 and 2: a sensitive key or name and its value
     if line_kind in _CONFIG_KINDS:
-        # a value runs to the line's end, except in name=value pair lines (ENV, Environment=, INI inventories)
+        # a value runs to the line's end, to its comma or brace in a one-line object, or in name=value pair lines
+        # (ENV, Environment=, INI inventories) to the next name=value word
         pairs = kind in ("dockerfile", "inventory") or t.lstrip().startswith("Environment=")
         covered = -1
         for m, op, key in _keys(ln, _OP_PLAIN):
             if m.start() >= covered and op.group("op") in ("=", ":", ":="):
-                covered = value_at(op.end(), single=pairs, authz=_authz(m.group()))
+                end = ln.value_end(m.start(), ln.comment)
+                if pairs:
+                    i = bisect.bisect_right(ln.starts, op.end())
+                    while i < len(ln.ws) and ln.ws[i][0] < end and not _PAIR_WORD.match(t, ln.ws[i][0]):
+                        i += 1
+                    end = ln.ws[i][0] if i < len(ln.ws) and ln.ws[i][0] < end else end
+                covered = value_at(op.end(), single=False, authz=_authz(m.group()), end=end)
         for m in ln.authz:  # AUTH_HEADER=Basic x: a name about authorization holding a scheme
             op = _OP_PLAIN.match(t, m.end()) if m.start() >= covered else None
             sp = ln.at.get(op.end()) if op else None
@@ -704,10 +741,11 @@ def _edits(ln, kind, after_call=None):
                               and _sensitive(t[a + 1:b].strip().strip("*_`~ "), ln.code)), None)
                 for a, b in cells[first + 1:] if first is not None else ():
                     words = [(a + 1 + w.start(), a + 1 + w.end()) for w in re.finditer(r"[^\s|]+", t[a + 1:b])]
-                    if any(w[0] in ln.at for w in words):
+                    if any(w[0] in ln.at for w in words):  # | NAME | `a` s3cret |: a literal and its words
                         for w in words:
                             if w[0] in ln.at:
                                 lit(ln.at[w[0]])
+                            tok(ln.at[w[0]][3] if w[0] in ln.at else w[0], w[1])
                     elif len(cells) == 2:  # | NAME | value |: the whole cell
                         for w in words:
                             tok(*w)
@@ -716,8 +754,14 @@ def _edits(ln, kind, after_call=None):
     if line_kind in ("shell", "make"):
         for m in _SHELL.finditer(t):
             if _sensitive(m.group(1)) and ln.inner(m.start(1)) is None and m.end() not in ln.at:
-                e = ln.close_of(m.end() + 1) if t.startswith("$(", m.end()) else ln.run_end(m.end())
-                tok(m.end(), e)  # a command substitution of paths and flags is a reference
+                if not t.startswith("$(", m.end()):
+                    tok(m.end(), ln.run_end(m.end()))
+                    continue
+                e = ln.close_of(m.end() + 1)  # $(cmd args): each word as in config; of paths and flags, a reference
+                if not _evidence(t[m.end():e]):
+                    k = bisect.bisect_right(ln.starts, m.end()) - 1
+                    for a, b in [(m.end(), ln.ws[k][1])] + ln.ws[k + 1:bisect.bisect_left(ln.starts, e)]:
+                        tok(a, b, check=False)
     if line_kind == "make":
         m = _MAKE.match(t)
         if m and _sensitive(m.group(1)):

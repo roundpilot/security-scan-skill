@@ -468,6 +468,32 @@ CORPUS = [
     ("src/a.go", 'sql.Open("mysql", "root:%s@tcp(db:3306)/app")' % S2, 'sql.Open("mysql", "root:[REDACTED]@tcp(db:3306)/app")',
      S2),
     ("deploy.sh", 'export API_TOKEN="$1"', None, None),
+    # round 4 O1: a value in a one-line JSON or flow object ends at its comma or brace
+    ("config/db.json", '{"password": "%s", "host": "db"}' % PW, '{"password": "[REDACTED]", "host": "db"}', PW),
+    ("config/app.json", '{"db": {"password": "%s", "user": "a"}, "x": 1}' % PW,
+     '{"db": {"password": "[REDACTED]", "user": "a"}, "x": 1}', PW),
+    ("config/app.yml", "creds: {user: a, password: %s, host: db}" % S2, "creds: {user: a, password: [REDACTED], host: db}", S2),
+    ("config/app.yml", "creds: {password: two words %s, host: db}" % S2,
+     "creds: {password: [REDACTED] [REDACTED] [REDACTED], host: db}", S2),
+    # round 4 L8: a literal glued to more text loses all of it
+    (".env", "DB_PASSWORD='a'%s" % S2, "DB_PASSWORD='[REDACTED]'[REDACTED]", S2),
+    (".env", 'DB_PASSWORD="a""%s"' % S2, 'DB_PASSWORD="[REDACTED]""[REDACTED]"', S2),
+    ("config/app.yml", "password: 'a''%s'" % S2, "password: '[REDACTED]''[REDACTED]'", S2),
+    # round 4 L9: .properties and Dockerfile comments start a line only
+    ("app.properties", "spring.datasource.password=abc !secret123", "spring.datasource.password=[REDACTED] [REDACTED]",
+     "secret123"),
+    ("app.properties", "db.password=abc #secret123", "db.password=[REDACTED] [REDACTED]", "secret123"),
+    ("Dockerfile", "ENV DB_PASSWORD abc #secret123", "ENV DB_PASSWORD [REDACTED] [REDACTED]", "secret123"),
+    ("Dockerfile", "ENV DB_PASSWORD=abc #secret123", "ENV DB_PASSWORD=[REDACTED] [REDACTED]", "secret123"),
+    ("Dockerfile", "ENV DB_PASSWORD=two words %s APP_ENV=prod" % S2, "ENV DB_PASSWORD=[REDACTED] [REDACTED] [REDACTED] APP_ENV=prod",
+     S2),
+    # round 4 L10: a table's value cell of a literal and words loses all of it
+    ("README.md", "| DB_PASSWORD | `a` s3cret123 |", "| DB_PASSWORD | `[REDACTED]` [REDACTED] |", "s3cret123"),
+    # round 4 P3: a command substitution loses each word, as config values do
+    ("deploy.sh", "DB_PASSWORD=$(echo secret123)", "DB_PASSWORD=[REDACTED] [REDACTED]", "secret123"),
+    ("Makefile", "export DB_PASSWORD=$(echo secret123)", "export DB_PASSWORD=[REDACTED] [REDACTED]", "secret123"),
+    # round 4: emphasis between a config key and its colon
+    ("config/app.yml", "  **password**: %s" % S2, "  **password**: [REDACTED]", S2),
     # round 4 O4: a file name with any known extension names no credential
     (PROSE, "see src/auth.cpp:18 and db/auth.sql:10", None, None),
     ("app/x.py", 'REF = "infra/secrets.tf:4"', None, None),
@@ -1576,7 +1602,6 @@ def _frozen_rows():
 PROBES = _frozen_rows()
 # fixed this round (task-R-fix4.md); each fails until its fix lands
 PROBE_XFAIL = [
-    ('config/app.yml', '  **password**: %s' % S),
     ('app/x.py', 'SECRET_KEY = os.environ.get(\n    "DJANGO_SECRET_KEY",\n    "django-insecure-%s",\n)\n' % S),
     ('app/x.py', 'API_KEY = \\\n    "%s"\n' % S),
     ('app/x.py', 'API_KEYS = {\n    "prod": "%s",\n}\n' % S),
@@ -1588,7 +1613,6 @@ PROBE_XFAIL = [
     (PROSE, 'the token %s is committed' % S),
     (PROSE, 'sets `password` to `%s`' % S),
     (PROSE, 'sets password to "%s"' % S),
-    ('Dockerfile', 'ENV DB_PASSWORD=abc ;%s' % S),
     ('config/app.yml', 'password: "{{ db_password | default(\'%s\') }}"' % S),
     ('config/app.yml', 'password: "{{ lookup(\'env\', \'DB_PASS\') | default(\'%s\', true) }}"' % S),
     ('config/app.yml', 'password: "{{ lookup(\'env\', \'DB_PASSWORD\') }}"'),
