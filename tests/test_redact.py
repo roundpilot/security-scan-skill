@@ -539,6 +539,21 @@ MULTILINE = [
     ("src/keys.js", 'const API_TOKEN = [ // rotated\n  "abcd1234efgh",\n];\n',
      'const API_TOKEN = [ // rotated\n  "[REDACTED]",\n];\n', ["abcd1234efgh"]),
     ("app/x.py", 'print(\n    "token", "hello world")\n', 'print(\n    "token", "hello world")\n', []),
+    # round 4 L7: a quoted word in a trailing comment does not stop a multi-line value
+    ("app/settings.py", 'API_TOKENS = [\n    "abcd1234efgh",  # rotated from "old"\n]\n',
+     'API_TOKENS = [\n    "[REDACTED]",  # rotated from "old"\n]\n', ["abcd1234efgh"]),
+    ("app/settings.py", 'SECRET = (\n    "abcd1234efgh"  # was "x9"\n)\n', 'SECRET = (\n    "[REDACTED]"  # was "x9"\n)\n',
+     ["abcd1234efgh"]),
+    # round 4: a value on the line after its name, a backslash, a mapping in code, a call's name argument
+    ("src/a.ts", 'const apiToken =\n  "abcd1234efgh";\n', 'const apiToken =\n  "[REDACTED]";\n', ["abcd1234efgh"]),
+    ("app/x.py", 'API_KEY = \\\n    "abcd1234efgh"\n', 'API_KEY = \\\n    "[REDACTED]"\n', ["abcd1234efgh"]),
+    ("app/x.py", 'API_KEYS = {\n    "prod": "abcd1234efgh",\n    "dev": os.environ["K"],\n}\nOTHER = "x"\n',
+     'API_KEYS = {\n    "prod": "[REDACTED]",\n    "dev": os.environ["K"],\n}\nOTHER = "x"\n', ["abcd1234efgh"]),
+    ("src/a.php", "define(\n    'DB_PASSWORD',\n    'abcd1234efgh'\n);\n", "define(\n    'DB_PASSWORD',\n    '[REDACTED]'\n);\n",
+     ["abcd1234efgh"]),
+    ("app/x.py", 'print(\n    "token",\n    "hello world",\n)\n', 'print(\n    "token",\n    "hello world",\n)\n', []),
+    ("config/app.ini", "[db]\npassword =\n    abcd1234efgh\nhost = db\n", "[db]\npassword =\n    [REDACTED]\nhost = db\n",
+     ["abcd1234efgh"]),
 ]
 
 
@@ -1602,11 +1617,6 @@ def _frozen_rows():
 PROBES = _frozen_rows()
 # fixed this round (task-R-fix4.md); each fails until its fix lands
 PROBE_XFAIL = [
-    ('app/x.py', 'SECRET_KEY = os.environ.get(\n    "DJANGO_SECRET_KEY",\n    "django-insecure-%s",\n)\n' % S),
-    ('app/x.py', 'API_KEY = \\\n    "%s"\n' % S),
-    ('app/x.py', 'API_KEYS = {\n    "prod": "%s",\n}\n' % S),
-    ('src/a.js', 'const config = {\n  password:\n    "%s",\n};\n' % S),
-    ('config/app.ini', '[db]\npassword =\n    %s\n' % S),
     (PROSE, 'The password is %s.' % S),
     (PROSE, "password '%s' is hardcoded" % S),
     (PROSE, 'DB_PASSWORD=correct horse battery'),
@@ -1616,10 +1626,6 @@ PROBE_XFAIL = [
     ('config/app.yml', 'password: "{{ db_password | default(\'%s\') }}"' % S),
     ('config/app.yml', 'password: "{{ lookup(\'env\', \'DB_PASS\') | default(\'%s\', true) }}"' % S),
     ('config/app.yml', 'password: "{{ lookup(\'env\', \'DB_PASSWORD\') }}"'),
-    ('config/app.yml', 'password: | // note\n  %s\n' % S),
-    ('app/x.py', 'k = os.getenv(\n    "API_TOKEN",\n    "%s",\n)\n' % S),
-    ('src/a.js', "const secret =\n  process.env.S || '%s';\n" % S),
-    ('src/a.php', "define(\n    'DB_PASSWORD',\n    '%s'\n);\n" % S),
 ]
 # accepted: forms deferred in task-R-fix2.md (positional credentials, initialisers, Terraform defaults, split
 # JSON pairs, whitespace .properties, list items, JS regex literals)

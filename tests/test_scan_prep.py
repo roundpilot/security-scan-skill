@@ -379,6 +379,12 @@ class ScanPrepTests(unittest.TestCase):
                     self.assertFalse(value in dumped)  # not assertNotIn, whose message would print it
                 self.assertIn("[REDACTED]", dumped)
 
+    def test_lead_value_read_past_a_quoted_comment(self):
+        # a trailing comment with a quoted word keeps a bracket value's string lines (the file's comment rule)
+        text = 'API_TOKENS = [\n    "abcd1234efgh",  # rotated from "old"\n]\n'
+        found = list(mod._match_values(text, "app/settings.py"))
+        self.assertEqual([(line, val, held) for line, _, val, held in found], [(1, "abcd1234efgh", [1])])
+
     def test_history_probe_contexts_hold_no_value(self):
         # reviewer probe hist_head.py: each lead's context, cut from the blob masked once, keeps no piece of the value
         s = "Qz7mWp4k" + "Rt9x"

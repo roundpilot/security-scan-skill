@@ -44,6 +44,7 @@ _JOIN = re.compile(r"[ \t]*(?:\+[ \t]*)?")
 _LOGGY = re.compile(r"(?:^|\.)(?:log\w*|\w*print\w*|echo|puts|warn\w*|info|debug|error|fatal|trace|notice|critical"
                     r"|exception|option|add_argument|argument)$", re.I)
 _KEYWORDS = {"if", "elif", "while", "for", "return", "and", "or", "not", "in", "switch", "case", "catch", "with"}
+_ARG_LINE = re.compile(r"\s*([\"'])([\w.$-]+)\1\s*,")
 _DSN = re.compile(r"[\w.%+-]+:([^\s@/:\"'`\\]+)@[\w(\[]")  # root:password@tcp(db:3306)/app
 _TOKEN_SHAPE = re.compile(
     r"gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|[sr]k_(?:live|test)_[A-Za-z0-9]{8,}"
@@ -797,23 +798,36 @@ def _indent(line):
 
 
 def _literal_only(line, comment=None):
-    """True when line holds only quoted literals joined by commas or +, and maybe a trailing comment."""
+    """True when line holds only quoted literals joined by commas or +, and maybe a trailing comment (whose own
+    quotes do not count)."""
     ln = _Line(line, comment)
-    gaps = [line[a[3]:b[0]] for a, b in zip([(0, 0, 0, 0)] + ln.tops, ln.tops + [(ln.comment,) * 4])]
-    return bool(ln.tops) and ln.tops[0][0] < ln.comment and not "".join(gaps).strip(" \t,+")
+    tops = [sp for sp in ln.tops if sp[0] < ln.comment]
+    gaps = [line[a[3]:b[0]] for a, b in zip([(0, 0, 0, 0)] + tops, tops + [(ln.comment,) * 4])]
+    return bool(tops) and not "".join(gaps).strip(" \t,+")
+
+
+def _next_line(lines, after):
+    return next((j for j in after if lines[j].strip()), None)
 
 
 def value_lines(lines, i, kind, ln=None, comment=None):
     """(how, 0-based indices) of the lines after line i holding the multi-line value it opens under a sensitive
     name, or None: a YAML block scalar, a YAML plain scalar or sequence (config files), the string-literal lines
     of a `(` or `[`, the lines of a triple-quoted or backtick string, or the `value:` line after `- name: NAME`.
-    A mapping is no value."""
+    In code also the line after `NAME =`, `NAME:` or `NAME = \\`, the values of a `{` mapping, and the argument
+    after a call's name argument on its own line. A mapping in a config file is no value."""
     ln = ln or _Line(lines[i].rstrip("\r\n"), comment, _code(kind, lines[i]))
     line, after = ln.text, range(i + 1, len(lines))
     pair = _PAIR_NAME.match(line)
     if pair and _sensitive(pair.group(2), ln.code):
-        j = next((j for j in after if lines[j].strip()), None)
+        j = _next_line(lines, after)
         return (("pair", None), [j]) if j is not None and _PAIR_VALUE.match(lines[j]) else None
+    arg = _ARG_LINE.fullmatch(line[:ln.comment].rstrip())
+    if arg and _sensitive(arg.group(2), ln.code) and ln.code:  # getenv(\n "API_TOKEN",\n "default")
+        before = next((lines[j] for j in range(i - 1, -1, -1) if lines[j].strip()), "")
+        call = _CALL_END.search(before, max(0, len(before) - 200)) if before.rstrip().endswith("(") else None
+        j = _next_line(lines, after)
+        return (("arg", call.group(1)), [j]) if call and j is not None else None
     last = None
     for last in _keys(ln, _OP_PLAIN):
         pass
@@ -827,7 +841,8 @@ def value_lines(lines, i, kind, ln=None, comment=None):
         quote = line[opened[0]:opened[1]].lstrip("bBrRuUfF")
         j = next((j for j in after if quote in lines[j]), len(lines) - 1)
         return ("triple", quote), list(range(i + 1, j + 1))
-    if op.group("op") == ":" and _BLOCK.fullmatch(rest):
+    code = ln.code and kind not in ("shell", "make")
+    if op.group("op") == ":" and (_BLOCK.fullmatch(rest) or not code and _BLOCK.fullmatch(rest.split(" ", 1)[0])):
         held = []
         for j in after:
             if lines[j].strip() and _indent(lines[j]) <= _indent(line):
@@ -839,7 +854,17 @@ def value_lines(lines, i, kind, ln=None, comment=None):
         closer = ")" if rest == "(" else "]"
         j = next((j for j in after if lines[j].strip().startswith(closer)), len(lines))
         return ("strings", None), [k for k in range(i + 1, j) if _literal_only(lines[k].rstrip("\r\n"), comment)]
-    if not rest and op.group("op") == ":" and kind in ("config", "strict"):
+    if rest == "\\" and code:  # API_KEY = \ then "x" on the next line
+        j = _next_line(lines, after)
+        return (("strings", None), [j]) if j is not None and _literal_only(lines[j].rstrip("\r\n"), comment) else None
+    if rest == "{" and code:  # API_KEYS = { "prod": "x" }: the mapping's values
+        j = next((j for j in after if lines[j].strip().startswith("}") and _indent(lines[j]) <= _indent(line)),
+                 len(lines))
+        return ("mapping", None), list(range(i + 1, j))
+    if not rest and code:  # const API_TOKEN =\n "x";  password:\n "x",
+        j = _next_line(lines, after)
+        return (("next", None), [j]) if j is not None else None
+    if not rest and kind in ("config", "strict"):
         held = []
         for j in after:
             if lines[j].strip() and _indent(lines[j]) <= _indent(line):
@@ -869,8 +894,29 @@ def _value_edits(ln, how):
         if not words or first == MARK or len(words) == 1 and _evidence(first) or first.startswith("$"):
             return []
         return words
+    tops = [sp for sp in ln.tops if sp[0] < ln.comment and sp[2] > sp[1] and t[sp[1]:sp[2]] != MARK]
+    lead = len(t) - len(t.lstrip())
     if how[0] == "strings":
-        return [(sp[1], sp[2]) for sp in ln.tops if sp[2] > sp[1] and t[sp[1]:sp[2]] != MARK]
+        return [(sp[1], sp[2]) for sp in tops]
+    if how[0] == "arg":  # the default after a name argument, unless a log or option call's prose
+        sp = ln.at.get(lead)
+        return [(sp[1], sp[2])] if sp in tops and not (_LOGGY.search(how[1]) and " " in t[sp[1]:sp[2]]) else []
+    if how[0] == "mapping":  # "key": "value", 'key' => 'value': the literal after a colon, arrow or equals sign
+        out = []
+        for sp in tops:
+            j = sp[0] - 1
+            while j >= 0 and t[j] in " \t":
+                j -= 1
+            if j >= 0 and t[j] in ":=>":
+                out.append((sp[1], sp[2]))
+        return out
+    if how[0] == "next":  # a literal leading the line and those joined to it, else the one after a fallback
+        out, j = [], lead
+        while j in ln.at and ln.at[j] in tops:
+            out.append(ln.at[j][1:3])
+            j = _JOIN.match(t, ln.at[j][3]).end()
+        fb = None if out else _FALLBACKS.search(t, lead, ln.comment)
+        return out or ([ln.at[fb.end()][1:3]] if fb and ln.at.get(fb.end()) in tops else [])
     limit = t.find(how[1]) if how[0] == "triple" and how[1] in t else len(t)
     edits = [(sp[1], sp[2]) for sp in ln.tops if sp[0] < limit and sp[2] > sp[1] and t[sp[1]:sp[2]] != MARK]
     runs = [r for r in ln.runs() if r[0] < limit and t[r[0]:r[1]] != MARK]

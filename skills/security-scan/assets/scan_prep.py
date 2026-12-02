@@ -22,7 +22,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from file_hash import normalised_sha256  # noqa: E402
 from redact import (_PEM_BEGIN, _PEM_BODY, _PEM_END, _PEM_ESCAPED, _PEM_LINE, _SHAPE,  # noqa: E402
-                    _kind, mask_lines, value_lines)
+                    _comment, _kind, literal_spans, mask_lines, value_lines)
 
 LOCKFILES = {"package-lock.json", "yarn.lock", "pnpm-lock.yaml", "Cargo.lock", "poetry.lock",
              "go.sum", "composer.lock", "Gemfile.lock"}
@@ -200,12 +200,16 @@ def _classify_value(val: str) -> str:
     return "placeholder" if _PLACEHOLDER.search(val) else "looks-live"
 
 
-def _later_value(lines: list, n: int, kind: str):
-    """(value, 0-based lines holding it) for the multi-line value line n opens (redact.value_lines), else ("", [])."""
-    opened = value_lines(lines, n - 1, kind)
+def _later_value(lines: list, n: int, kind: str, path=None):
+    """(value, 0-based lines holding it) for the multi-line value line n opens (redact.value_lines, with the file's
+    comment rule), else ("", [])."""
+    opened = value_lines(lines, n - 1, kind, comment=_comment(path, kind))
     held = opened[1] if opened else []
-    first = next((lines[i].strip() for i in held if lines[i].strip()), "")
-    return re.sub(r"^- ", "", first).rstrip(",)]}").strip("\"'"), held
+    first = re.sub(r"^- ", "", next((lines[i].strip() for i in held if lines[i].strip()), ""))
+    spans = literal_spans(first)
+    if spans and spans[0][0] == 0:  # a literal leads the line: its contents, not a comment after it
+        return first[spans[0][1]:spans[0][2]], held
+    return first.rstrip(",)]}").strip("\"'"), held
 
 
 def _match_values(text: str, path=None):
@@ -228,7 +232,7 @@ def _match_values(text: str, path=None):
             val = next(g for g in (m.group("d"), m.group("s"), m.group("t"), m.group("u")) if g is not None)
             tail, held = line[m.start("v"):].strip(), []
             if tail in _OPENERS or not tail:
-                val, held = _later_value(lines, n, kind)
+                val, held = _later_value(lines, n, kind, path)
             yield n, "credential-assignment", val, held
         m = _SHAPE.search(line)
         if m:
