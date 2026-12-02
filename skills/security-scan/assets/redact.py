@@ -118,6 +118,7 @@ _PAIR_NAME = re.compile(r"\s*(?:-\s+)?name:\s*([\"']?)([\w.$-]+)\1\s*$")
 _PAIR_VALUE = re.compile(r"\s*value:[ \t]*")
 _XML = re.compile(r"<(?P<tag>[\w.$-]+)(?:\s[^<>]*)?>(?P<v>[^<]+)</(?P=tag)>")
 _FLAG_SEP = re.compile(r"=|[ \t]+")
+_SQL_PW = re.compile(r"\b(?:PASSWORD[ \t]+FOR[ \t]+[^=;\s]+[ \t]*=[ \t]*|PASSWORD[ \t]+|IDENTIFIED[ \t]+BY[ \t]+)", re.I)
 _FLAG_USER = re.compile(r"(?<![\w-])(?:-u|--user)[ \t]+[\"']?[^\s:\"']+:(?=\S)")
 _NETRC = re.compile(r"(?<!\S)password\s+(?=[^\s=:])")
 _HTPASSWD = re.compile(r"\s*[^\s:#][^:]*:(?=\S)")
@@ -579,6 +580,18 @@ def _edits(ln, kind, after_call=None):
             return
         value(sp[1], sp[2], sql, check)
 
+    def inner_lit(p, sp, authz=False):
+        """Mask the literal at p inside literal sp, an escaped one or one of the other quote kind; False when none."""
+        if p in ln.at and ln.at[p][4]:
+            lit(ln.at[p], sql=True, authz=authz)
+        elif p < sp[2] and t[p] in "\"'":  # the other quote kind: a literal of its own
+            close = _close(t, p + 1, t[p], end=sp[2])
+            if close > p + 1:
+                lit((p, p + 1, close, close + 1), sql=True, authz=authz)
+        else:
+            return False
+        return True
+
     def trim(s, e):
         """e less a trailing separator or unmatched closer, which is no value."""
         opens = {c: t.count(o, s, e) for c, o in ((")", "("), ("]", "["), ("}", "{"))}
@@ -745,13 +758,7 @@ def _edits(ln, kind, after_call=None):
         if not op:
             continue
         p, authz = op.end(), _authz(m.group())
-        if p in ln.at and ln.at[p][4]:
-            lit(ln.at[p], sql=True, authz=authz)
-            continue
-        if p < sp[2] and t[p] in "\"'":  # the other quote kind: a literal of its own
-            close = _close(t, p + 1, t[p], end=sp[2])
-            if close > p + 1:
-                lit((p, p + 1, close, close + 1), sql=True, authz=authz)
+        if inner_lit(p, sp, authz):
             continue
         e = ln.token_end(p)
         word = t[p:e]
@@ -781,6 +788,12 @@ def _edits(ln, kind, after_call=None):
             value_at(sep.end(), authz=_authz(m.group()))
     for m in _FLAG_USER.finditer(t) if "-u" in t else ():
         tok(m.end(), ln.token_end(m.end()))
+    for m in _SQL_PW.finditer(t):  # SQL: PASSWORD 'x', IDENTIFIED BY 'x', SET PASSWORD FOR u = 'x', also in a literal
+        sp = ln.inner(m.start())
+        if sp is None and m.end() in ln.at:
+            lit(ln.at[m.end()], sql=True)
+        elif sp is not None:
+            inner_lit(m.end(), sp)
     if kind == "dockerfile":
         legacy = _LEGACY_ENV.match(t)
         if legacy and _sensitive(legacy.group(1)) and "=" not in legacy.group(1):

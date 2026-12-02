@@ -2178,7 +2178,7 @@ def _frozen_rows():
 
 PROBES = _frozen_rows()
 # rows a round has yet to fix, each failing until its fix lands (task-R-batch.md: each form's masked rows)
-PROBE_XFAIL = [(p, t) for f in ("F2", "F3", "F4", "F5") for p, t, s in _BATCH[f] if s]
+PROBE_XFAIL = [(p, t) for f in ("F3", "F4", "F5") for p, t, s in _BATCH[f] if s]
 # accepted: forms deferred in task-R-fix2.md (positional credentials, initialisers, Terraform defaults, split
 # JSON pairs, whitespace .properties, list items, JS regex literals)
 PROBE_DEFERRED = [
@@ -2445,6 +2445,8 @@ class FrozenProbes(unittest.TestCase):
         # task-R-batch.md: each form's new path at 40 KB and 160 KB
         _assert_fast(self, [
             _R("src/A.java", '@Value("${jwt.secret:a}") '), _R("src/A.java", "${jwt.secret:a} ", 'x = "', '"'),  # F1
+            _R("db/init.sql", "ALTER USER a PASSWORD 'x' "), _R("db/init.sql", "SET PASSWORD FOR a = "),  # F2
+            _R("app/m.py", "IDENTIFIED BY '", 'q = "', '"'), _R("app/m.py", "PASSWORD FOR ", 'q = "', '"'),
         ])
 
     def test_context_line_keeps_each_rows_verdict(self):
