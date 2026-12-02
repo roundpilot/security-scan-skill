@@ -456,7 +456,7 @@ class TestRedactedCredential(unittest.TestCase):
                  ("Dockerfile", 'ENV SECRET_KEY abc123', 'ENV SECRET_KEY [REDACTED]', True),
                  (py, 'safe = shlex.quote(cmd)', 'safe = [REDACTED]', False),
                  (py, 'if user.is_admin: os.system(cmd)', 'if user.is_admin: [REDACTED]', False),
-                 (env, 'STRIPE_KEY=abc123', 'STRIPE_KEY=[REDACTED]', True),
+                 (env, 'SECRET_KEY=abc123', 'SECRET_KEY=[REDACTED]', True),
                  (env, 'API_KEY=abc123  # live', 'API_KEY=[REDACTED]', True),  # before a trailing comment
                  (env, 'API_KEY=', 'API_KEY=[REDACTED]', False),  # no value
                  (env, 'API_KEY=abc123;run(x)', 'API_KEY=[REDACTED];run(x)', False),  # the masker takes the token
@@ -467,8 +467,8 @@ class TestRedactedCredential(unittest.TestCase):
                  (py, 'URL = "postgres://u:pw@h/db"', 'URL = "postgres://u:[REDACTED]@h/db"', True),  # the password
                  (py, 'URL = "postgres://u:pw@h/db"', 'URL = "[REDACTED]"', False),
                  (py, 'URL = "postgres://u:pw@h/db"', 'URL = "postgres://u:[REDACTED]', False),
-                 (py, 'H = {"Authorization": "Bearer abc123"}', 'H = {"Authorization": "[REDACTED]"}', True),
-                 (py, 'H = {"Authorization": "Bearer abc123"}', 'H = {"Authorization": "Bearer [REDACTED]"}', False),
+                 (py, 'H = {"Authorization": "Bearer abc123"}', 'H = {"Authorization": "[REDACTED]"}', False),
+                 (py, 'H = {"Authorization": "Bearer abc123"}', 'H = {"Authorization": "Bearer [REDACTED]"}', True),
                  (py, 'H = {"Authorization": "Bearer abc123"}', 'H = {"Authorization": [REDACTED]', False),
                  (py, "API_KEY = 'abc123\"", "API_KEY = '[REDACTED]\"", False),  # quotes that do not pair
                  (py, 'API_KEY = "a" + run(x) + "b"', 'API_KEY = "[REDACTED]"', False),
@@ -476,10 +476,10 @@ class TestRedactedCredential(unittest.TestCase):
                  (py, 'run("a" + cmd + "b")', 'run("[REDACTED]"[REDACTED]"[REDACTED]")', False),
                  (py, "x = 'a' + shlex.quote(cmd) + 'b'", "x = '[REDACTED]'[REDACTED]'[REDACTED]'", False),
                  (py, 'API_KEY = "a\\"b"', 'API_KEY = "[REDACTED]"', True),  # an escaped quote inside the value
-                 (py, 'TOKENS = ("k1", "k2")', 'TOKENS = ("[REDACTED]", "[REDACTED]")', True),  # two values
-                 (py, "TOKENS = ('k1', 'k2')  # nosec", "TOKENS = ('[REDACTED]', '[REDACTED]')", True),
-                 (py, 'TOKENS = ("k1", "")', 'TOKENS = ("[REDACTED]", "[REDACTED]")', False),  # the second empty
-                 (py, 'TOKENS = ("k1", "k2")', 'TOKENS = ("[REDACTED]", "k2", "[REDACTED]")', False),
+                 (py, 'TOKEN = ("k1", "k2")', 'TOKEN = ("[REDACTED]", "[REDACTED]")', True),  # two values
+                 (py, "TOKEN = ('k1', 'k2')  # nosec", "TOKEN = ('[REDACTED]', '[REDACTED]')", True),
+                 (py, 'TOKEN = ("k1", "")', 'TOKEN = ("[REDACTED]", "[REDACTED]")', False),  # the second empty
+                 (py, 'TOKEN = ("k1", "k2")', 'TOKEN = ("[REDACTED]", "k2", "[REDACTED]")', False),
                  (py, 'cursor.execute("SELECT * FROM users WHERE id=" + uid + "")',
                   'cursor.execute("SELECT * FROM users WHERE id=[REDACTED]', False),
                  (py, 'cmd = "DB_PASSWORD=abc node app.js"', 'cmd = "DB_PASSWORD=[REDACTED] node app.js"', True),

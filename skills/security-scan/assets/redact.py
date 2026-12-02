@@ -3,28 +3,37 @@
 from __future__ import annotations
 
 import bisect
+import functools
 import os
 import re
 
 MARK = "[REDACTED]"
-_CORE = (r"password|passwd|passphrase|pwd|secret|token|api[_-]?key|private[_-]?key|access[_-]?key"
-         r"|client[_-]?secret|credential|bearer|authorization|auth(?![A-Za-z])|(?-i:[Aa]uth(?=[A-Z]))")
-_NAME = re.compile(r"(?<![\w.$-])(?:[\w.$-]*(?:%s)[\w.$-]*|[\w.$-]*(?:[._-]pass(?:wd)?|[_-]key)(?![\w.$-])"
-                   r"|pass(?![\w.$-]))" % _CORE, re.I)
+# a name is sensitive by its last word: a credential noun, or `key` after a credential word
+_NOUNS = {"password", "passwd", "pwd", "pass", "passphrase", "secret", "token", "credential", "credentials", "pin",
+          "apikey"}
+_KEY_PREFIXES = {"api", "secret", "private", "access", "signing", "encryption", "app", "master", "client", "auth",
+                 "license", "session", "jwt", "hmac", "ssh", "gpg", "deploy", "webhook"}
+_WORDS = re.compile(r"[A-Z]+(?![a-z])\d*|[A-Z]?[a-z]+\d*|\d+")
+_IDENT = re.compile(r"(?<![\w.$-])[\w.$-]+")
 # code: an annotation (`name: str =`, `name: &str =`, Go `name string =`) or `[]` may sit between name and `=`
 _OP_CODE = re.compile(r"(?:\[\w*\])?\]?(?:\s*:\s*[^=;,(){}\"`\n]{1,60}?(?=\s*=(?![=>]))"
                       r"|[ \t]+[A-Za-z_][\w.\[\]]*(?=[ \t]*=(?![=>])))?"
-                      r"[ \t]*(?P<op>:=|===|!==|==|!=|=>|=|:(?!:)|,)[ \t]*")
+                      r"[ \t]*(?P<op>:=|===|!==|==|!=|=>|=|:(?!:))[ \t]*")
 _OP_PLAIN = re.compile(r"\]?[ \t]*(?P<op>:=|=(?![=>])|:(?!:))[ \t]*")
 _OP_PROSE = re.compile(r"[*_~]*[ \t]*(?P<op>:=|=(?![=>])|:(?!:))[ \t]*")
 _INNER_OP = re.compile(r"(?:\\?[\"'])?[ \t]*(?::=|=|:(?!:))[ \t]*")
 _FALLBACK = re.compile(r"[\])]*[ \t]*(?:or\b|\|\||\?\?)[ \t]*")
+_FALLBACKS = re.compile(r"(?:\bor\b|\|\||\?\?|\bdefault[ \t]*=)[ \t]*")
+_CALL_ARG = re.compile(r"[ \t]*,[ \t]*(?:default[ \t]*=[ \t]*)?")
 _TOKEN_SHAPE = re.compile(
     r"gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|[sr]k_(?:live|test)_[A-Za-z0-9]{8,}"
-    r"|sk-(?=[A-Za-z0-9_-]*\d)[A-Za-z0-9_-]{20,}|A[KS]IA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|xox[baprs]-[A-Za-z0-9-]{10,}"
-    r"|eyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]*")
+    r"|sk-(?=[A-Za-z0-9_-]{0,200}\d)[A-Za-z0-9_-]{20,}|A[KS]IA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}"
+    r"|xox[baprs]-[A-Za-z0-9-]{10,}|eyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]*")
 _URL_PW = re.compile(r"(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*://[^\s/:@\"'<>]*:([^\s/@\"'<>]+)@", re.I)
 _SHAPE = re.compile(_TOKEN_SHAPE.pattern + r"|(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*://[^\s/:@\"']+:[^\s/@\"']+@")
+# an auth scheme then its credential; = is base64 padding here, not a separator
+_AUTH = re.compile(r"\b(?:Basic|Bearer|Token|Digest)[ \t]+([A-Za-z0-9._~+/=-]{6,})", re.I)
+_SCHEME = re.compile(r"Bearer|Basic|Token|Digest", re.I)
 _PEM_BEGIN = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")
 _PEM_LINE = re.compile(r"[A-Za-z0-9+/=]*|[A-Za-z][A-Za-z0-9-]*:(?:\s.*)?")
 _PEM_BODY = re.compile(r"[A-Za-z0-9+/=]+")
@@ -36,45 +45,59 @@ _PEM_ESCAPED = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----\\[rn]")
 _PEM_IN = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----\\[rn](?=(?:\\[rn])*[A-Za-z0-9+/=])")
 _PH = (r"%(?:\([\w.]*\))?[-#0 +]*\d*(?:\.\d+)?[a-zA-Z]|(?<!\$)\{[^{}]*\}|\$\{[\w.]+\}|\$?\{\{[^{}]*\}\}"
        r"|\$[A-Z_][A-Z0-9_]*(?![\w$])")
-_PLACEHOLDER = re.compile(r"(?:(?:Bearer|Basic|Token|Digest)\b)?(?:\s|%s)*" % _PH, re.I)
+_PLACEHOLDER = re.compile(r"(?:(?i:Bearer|Basic|Token|Digest)\b)?(?:\s|%s)*" % _PH)
 _SQL_PLACEHOLDER = re.compile(r"(?:%s|\?|:[A-Za-z_]\w*|\$\d+|@[A-Za-z_]\w*)+" % _PH)
-# evidence a reader needs and no secret: enums, $-references, paths, versions, integers, dotted identifiers
+# evidence a reader needs and no secret: enums, references, paths, versions, dotted identifiers
 _ENUMS = {"true", "false", "yes", "no", "on", "off", "enabled", "disabled", "none", "null", "nil", "inherit",
           "read", "write", "required", "optional"}
-_EVIDENCE = re.compile(r"(?:/|\./|\.\./|~/|[A-Za-z]:[\\/])\S*|(?:[\^~]|[<>]=?|=)?\d+(?:(?:\.\d+)+(?:-[\w.]+)?)?"
-                       r"|[A-Za-z_]\w*(?:\.[A-Za-z_]\w*){2,}|(?:[A-Za-z_]\w*\.)+[A-Z][A-Za-z0-9]*[a-z][A-Za-z0-9]*")
-_DEFAULT = re.compile(r"\$\{\w+:?-[^}]")
-# a name that is a file name (secrets.py:3, "auth.py") names no credential
-_FILE = re.compile(r".+\.(?:py|js|ts|jsx|tsx|go|java|rb|php|cs|kt|rs|sh|json|ya?ml|toml|ini|cfg|conf|env|md|txt"
-                   r"|xml|html?|pem|key)", re.I)
-_BEARER = re.compile(r"\bBearer[ \t]+(?=[A-Za-z0-9._~+/=-]*\d)(?=[A-Za-z0-9._~+/=-]{8})", re.I)
-_SCHEME = re.compile(r"Bearer|Basic|Token|Digest", re.I)
+_REFERENCE = re.compile(r"\$(?:[A-Z_][A-Z0-9_]*|[a-z_][a-z0-9_]*)|\$\{[A-Za-z_]\w*(?::?[-=?+])?\}|\$\(.*\)"
+                        r"|\$?\{\{[^{}]*\}\}", re.S)
+_DEFAULTED = re.compile(r"\$\{[A-Za-z_]\w*:?[-=?+](?P<d>[^{}]+)\}")
+_EVIDENCE = re.compile(r"(?:\./|\.\./|~/|[A-Za-z]:[\\/])\S*|/[^/\s]+(?:/[^/\s]*)+"
+                       r"|(?:[\^~]|[<>]=?|=)?\d+(?:\.\d+)+(?:-(?:alpha|beta|rc|pre|dev|preview)(?:\.?\d+)*)?"
+                       r"|(?:[\^~]|[<>]=?)\d+|[A-Za-z_]+(?:\.[A-Za-z_]+){2,}|(?:[A-Za-z_]\w*\.)+[A-Z][A-Za-z]*[a-z][A-Za-z]*")
 _BLOCK = re.compile(r"[|>][-+]?\d*")
 _MAPPING = re.compile(r"\s*(?:-\s+)?(?:\"[^\"]*\"|'[^']*'|[^\s#'\"-][^#]*?)\s*:(?:\s|$)")
-_KEYLIKE = re.compile(r"[\w.-]+(?::|=\S*)")
-_SHELL = re.compile(r"(?:^|[;&|]\s*|\bexport\s+)\s*(?:%s)=(?=\S)" % _NAME.pattern, re.I)
-_MAKE = re.compile(r"\s*(?:export\s+|override\s+)?(?:%s)\s*[:?+!]?=[ \t]*" % _NAME.pattern, re.I)
-_DEFINE = re.compile(r"#\s*define\s+(?:%s)[ \t]+" % _NAME.pattern, re.I)
-_PAIR = re.compile(r"\b(?:name|key)[\"']?\s*[:=]\s*([\"']?)(?:%s)\1[^{}<>\n]*?\bvalue[\"']?\s*[:=]\s*" % _NAME.pattern,
-                   re.I)
-_PAIR_NAME = re.compile(r"\s*(?:-\s+)?name:\s*([\"']?)(?:%s)\1\s*$" % _NAME.pattern, re.I)
+_SHELL = re.compile(r"(?:^|[;&|]\s*|\bexport\s+)\s*([\w.$-]+)=(?=\S)")
+_MAKE = re.compile(r"\s*(?:export\s+|override\s+)?([\w.$-]+)\s*[:?+!]?=[ \t]*")
+_DEFINE = re.compile(r"#\s*define\s+([\w.$-]+)[ \t]+")
+_LEGACY_ENV = re.compile(r"\s*ENV\s+([\w.$-]+)\s+(\S+)\s*$", re.I)
+_PAIR = re.compile(r"\b(?:name|key)[\"']?\s*[:=]\s*([\"']?)([\w.$-]+)\1[^{}<>\n]{0,200}?\bvalue[\"']?\s*[:=]\s*", re.I)
+_PAIR_NAME = re.compile(r"\s*(?:-\s+)?name:\s*([\"']?)([\w.$-]+)\1\s*$")
 _PAIR_VALUE = re.compile(r"\s*value:[ \t]*")
-_XML = re.compile(r"<(?P<tag>%s)(?:\s[^<>]*)?>(?P<v>[^<]+)</(?P=tag)>" % _NAME.pattern, re.I)
-_FLAG_SEP = re.compile(r"=|[ 	]+")
+_XML = re.compile(r"<(?P<tag>[\w.$-]+)(?:\s[^<>]*)?>(?P<v>[^<]+)</(?P=tag)>")
+_FLAG_SEP = re.compile(r"=|[ \t]+")
 _FLAG_USER = re.compile(r"(?<![\w-])(?:-u|--user)[ \t]+[\"']?[^\s:\"']+:(?=\S)")
-_NETRC = re.compile(r"(?<!\S)password\s+(?=\S)")
+_NETRC = re.compile(r"(?<!\S)password\s+(?=[^\s=:])")
 _HTPASSWD = re.compile(r"\s*[^\s:#][^:]*:(?=\S)")
 _PGPASS = re.compile(r"(?:(?:\\.|[^:\\\n])*:){4}(?=\S)")
 _PREFIXES = {"b", "r", "u", "f", "rb", "br", "fr", "rf"}
 _SUFFIXES = (".example", ".sample", ".dist", ".tmpl", ".template", ".j2", ".bak", ".orig")
 _CONFIG_EXT = {".ini", ".cfg", ".conf", ".cnf", ".properties", ".yaml", ".yml", ".toml", ".json", ".env",
                ".service", ".socket"}
-_CONFIG_NAMES = {".npmrc", ".pypirc", ".s3cfg", ".gitconfig", ".boto", "hosts"}
+_CONFIG_NAMES = {".npmrc", ".pypirc", ".s3cfg", ".gitconfig", ".boto"}
 _DOC_EXT = {".md", ".rst", ".txt", ".adoc"}
 _SHELL_EXT = {".sh", ".bash", ".zsh", ".ksh"}
 _SHELL_NAMES = {".bashrc", ".bash_profile", ".bash_login", ".profile", ".zshrc", ".zprofile", ".zshenv", ".kshrc"}
-_CONFIG_KINDS = {"config", "netrc", "htpasswd", "pgpass"}
+_CONFIG_KINDS = {"config", "inventory", "netrc", "htpasswd", "pgpass"}
 _CLOSERS = {}
+_QUOTE = re.compile(r"[\"'`\\]")
+
+
+@functools.lru_cache(maxsize=8192)
+def _sensitive(name):
+    """True when a key or identifier names a credential: its last word (split on _ - . $ and camelCase, a trailing
+    number dropped) is a credential noun, or ends in one, or is `key` after a credential word."""
+    words = [w.lower() for part in re.split(r"[^A-Za-z0-9]+", name) for w in _WORDS.findall(part)]
+    while words and words[-1].isdigit():
+        words.pop()
+    if not words:
+        return False
+    last = words[-1].rstrip("0123456789")
+    if last in _NOUNS or last.endswith(("password", "passwd", "passphrase", "secret", "token")):
+        return True
+    return last == "key" and len(words) > 1 and words[-2] in _KEY_PREFIXES or last[:-3] in _KEY_PREFIXES \
+        and last.endswith("key")
 
 
 def _kind(path, text=None):
@@ -92,6 +115,8 @@ def _kind(path, text=None):
         return "make"
     if name.startswith("dockerfile") or ext == ".dockerfile":
         return "dockerfile"
+    if (name == "hosts" or "inventory" in parts[:-1]) and ext not in (".yml", ".yaml", ".json"):
+        return "inventory"  # INI inventory: one name=value pair after another
     if (name.startswith((".env", "docker-compose")) or ext in _CONFIG_EXT or name in _CONFIG_NAMES
             or {"group_vars", "host_vars", "inventory"} & set(parts[:-1])):
         return "config"
@@ -131,6 +156,10 @@ def literal_spans(line):
     inside another literal). A triple-quoted or backtick literal left open runs to the end of the line."""
     out, i, n, unclosed = [], 0, len(line), set()
     while i < n:
+        q = _QUOTE.search(line, i)  # jump to the next quote or backslash
+        if q is None:
+            break
+        i = q.start()
         c = line[i]
         if c == "\\":
             close = next(_escaped_quotes(line, i + 2, n), -1) if line.startswith('\\"', i) else -1
@@ -199,11 +228,11 @@ class _Line:
             if pos < e:
                 self.run[pos:e] = [(pos, e)] * (e - pos)
         self._closes = None
-        # a file name (secrets.py:3) and a name in ${NAME:-x} are no keys
-        self.names = [m for m in _NAME.finditer(text) if not _FILE.fullmatch(m.group())
+        # a name in ${NAME:-x} is a reference, not a key
+        self.names = [m for m in _IDENT.finditer(text) if _sensitive(m.group())
                       and text[max(0, m.start() - 2):m.start()] != "${"]
         self.name_starts = [m.start() for m in self.names]
-        cut = next((m.start() for m in re.finditer(r"\s(?:#|//)", text) if self.owner[m.start()] is None), n)
+        cut = next((m.start() for m in re.finditer(r"\s[#;]", text) if self.owner[m.start()] is None), n)
         self.comment = cut
 
     def inner(self, pos):
@@ -248,10 +277,9 @@ def _placeholder(text, sql=False):
 
 
 def _evidence(value):
-    """True for a value that is no secret and that a reader needs: an enum, a $-reference, a path, a version,
-    an integer or a dotted identifier."""
-    return (value.lower() in _ENUMS or (value.startswith("$") and not _DEFAULT.match(value))
-            or bool(_EVIDENCE.fullmatch(value)))
+    """True for a value that is no secret and that a reader needs: an enum, a reference ($VAR, ${VAR}, $(cmd),
+    {{ x }}), a path, a version or a dotted identifier."""
+    return value.lower() in _ENUMS or bool(_REFERENCE.fullmatch(value) or _EVIDENCE.fullmatch(value))
 
 
 def _names(ln, a=0, b=None):
@@ -273,16 +301,28 @@ def _keys(ln, op_re):
             yield m, op, sp
 
 
-def _edits(ln, kind):
-    """(start, end) spans of the line to replace with the mark."""
+def _edits(ln, kind, after_call=False):
+    """(start, end) spans of the line to replace with the mark; after_call: the line before ended in `name(`."""
     if kind == "strict":
-        return _edits(ln, "config") + _edits(ln, "prose")
-    t, edits = ln.text, []
+        return _edits(ln, "config") + _edits(ln, "prose") + _edits(ln, "netrc")
+    t, n, edits = ln.text, len(ln.text), []
+
+    def value(s, e, sql=False, check=True):
+        body = t[s:e]
+        if not body or body == MARK:
+            return
+        if check:
+            d = _DEFAULTED.fullmatch(body)
+            if d:  # ${NAME:-default}: the reference stays, a literal default goes
+                if d.group("d") != MARK and not _evidence(d.group("d")):
+                    edits.append((s + d.start("d"), s + d.end("d")))
+                return
+            if _placeholder(body, sql) or _evidence(body):
+                return
+        edits.append((s, e))
 
     def lit(sp, sql=False, check=True):
-        body = t[sp[1]:sp[2]]
-        if body and body != MARK and not (check and (_placeholder(body, sql) or _evidence(body))):
-            edits.append((sp[1], sp[2]))
+        value(sp[1], sp[2], sql, check)
 
     def tok(s, e, check=True):
         while check and e > s and t[e - 1] in ",;)]}":  # a trailing separator or unmatched closer is no value
@@ -290,43 +330,34 @@ def _edits(ln, kind):
             if opener and t[s:e].count(opener) >= t[s:e].count(t[e - 1]):
                 break
             e -= 1
-        if e > s and t[s:e] != MARK and not (check and (_placeholder(t[s:e]) or _evidence(t[s:e]))):
-            edits.append((s, e))
+        value(s, e, check=check)
 
-    def value_at(v, single=False):
-        """Mask the value at v: a literal's contents, or its whitespace-free words before a comment or the next
-        key (single: the first word; after an auth scheme, the word after it)."""
-        if v >= len(t) or t[v].isspace():
-            return
+    def value_at(v, single=True):
+        """Mask the value at v: a literal's contents; else its first word (single) or every word up to a comment.
+        After an auth scheme the credential follows. Returns where the value ends."""
+        if v >= n or t[v].isspace():
+            return v
         if v in ln.at:
             lit(ln.at[v])
-            return
+            return ln.at[v][3]
         if ln.inner(v) is not None:
-            tok(v, ln.token_end(v))
-            return
+            e = ln.token_end(v)
+            tok(v, e)
+            return e
         k = bisect.bisect_right(ln.starts, v) - 1
-        words = [(v, ln.ws[k][1])]
-        while k + 1 < len(ln.ws) and ln.ws[k + 1][0] < ln.comment \
-                and not _KEYLIKE.fullmatch(t[ln.ws[k + 1][0]:ln.ws[k + 1][1]]):
-            k += 1
-            words.append(ln.ws[k])
-        first = t[words[0][0]:words[0][1]]
-        if _SCHEME.fullmatch(first) and len(words) > 1:
-            if not _placeholder(t[words[1][0]:words[1][1]]):
-                for w in words[1:2] if single else words[1:]:
-                    tok(*w, check=False)
-        elif single or len(words) == 1:
-            if first not in ("(", "[", "{") and not _BLOCK.fullmatch(first):
-                tok(*words[0])
-        elif first[0] in "[(":  # a list's literals are the value; a mapping's keys are judged on their own
-            for sp in ln.tops:
-                if v <= sp[0] and sp[3] <= ln.close_of(v):
-                    lit(sp)
-        elif first[0] == "{":
-            return
-        elif not first.startswith("$") and not _placeholder(t[words[0][0]:words[-1][1]]):
-            for w in words:
+        first = t[v:ln.ws[k][1]]
+        if single or ln.ws[k][1] >= ln.comment:
+            if first not in ("(", "[", "{") and not _BLOCK.fullmatch(first) and not _SCHEME.fullmatch(first):
+                tok(v, ln.ws[k][1])
+            return ln.ws[k][1]
+        words = [(v, ln.ws[k][1])] + ln.ws[k + 1:bisect.bisect_left(ln.starts, ln.comment)]
+        whole = t[v:words[-1][1]]
+        if not (_evidence(whole) or _placeholder(whole) or _DEFAULTED.fullmatch(whole)):
+            for w in words[1:] if _SCHEME.fullmatch(first) else words:
                 tok(*w, check=False)
+        elif _DEFAULTED.fullmatch(whole):
+            tok(v, words[-1][1])
+        return ln.comment
 
     # rule 4: a credential shape; a literal holding one loses its whole contents
     for m in list(_TOKEN_SHAPE.finditer(t)) + list(_PEM_IN.finditer(t)):
@@ -340,100 +371,112 @@ def _edits(ln, kind):
         tok(min(cuts) + 1 if cuts else a, b, check=False)
     for m in _URL_PW.finditer(t):
         tok(*m.span(1))
-    # rule 3: NAME=token or NAME: token inside a literal; an auth scheme takes the whole literal
-    for sp in ln.spans:
-        if _BEARER.search(t, sp[1], sp[2]):
-            lit(sp)
+    for m in _AUTH.finditer(t):  # Basic, Bearer, Token, Digest: the credential after the scheme word
+        if re.search(r"[\d=+/]|[a-z][A-Z]", m.group(1)):  # base64 or a token, not an English word
+            tok(*m.span(1), check=False)
+    # rule 3: NAME=token or NAME: token inside a literal
+    for m in ln.names:
+        sp = ln.inner(m.start())
+        op = _INNER_OP.match(t, m.end(), sp[2]) if sp is not None and m.end() <= sp[2] else None
+        if not op:
             continue
-        for m in _names(ln, sp[1], sp[2]):
-            op = _INNER_OP.match(t, m.end(), sp[2])
-            if ln.inner(m.start()) is not sp or not op:
-                continue
-            p = op.end()
-            if p in ln.at and ln.at[p][4]:
-                lit(ln.at[p], sql=True)
-                continue
-            if p < sp[2] and t[p] in "\"'":  # the other quote kind: a literal of its own
-                close = _close(t, p + 1, t[p], end=sp[2])
-                if close > p + 1:
-                    lit((p, p + 1, close, close + 1), sql=True)
-                continue
-            e = ln.token_end(p)
-            word, rest = t[p:e], t[e:sp[2]].split()
-            if (not word or _placeholder(word.split("&")[0], sql=True)
-                    or word.strip("\"'`(){}[],;+") in ("", MARK)):
-                continue
-            if _SCHEME.fullmatch(word):
-                if rest and not _placeholder(rest[0]):
-                    lit(sp)
-            else:
-                tok(p, e)
+        p = op.end()
+        if p in ln.at and ln.at[p][4]:
+            lit(ln.at[p], sql=True)
+            continue
+        if p < sp[2] and t[p] in "\"'":  # the other quote kind: a literal of its own
+            close = _close(t, p + 1, t[p], end=sp[2])
+            if close > p + 1:
+                lit((p, p + 1, close, close + 1), sql=True)
+            continue
+        e = ln.token_end(p)
+        word = t[p:e]
+        if word and not _SCHEME.fullmatch(word) and not _placeholder(word.split("&")[0], sql=True) \
+                and word.strip("\"'`(){}[],;+") not in ("", MARK):
+            tok(p, e)
     # name/value pairs, XML elements, #define, command-line flags: every file type
-    for m in _PAIR.finditer(t):
-        value_at(m.end(), single=True)
-    for m in _XML.finditer(t):
+    for m in _PAIR.finditer(t) if "value" in t.lower() else ():
+        if _sensitive(m.group(2)):
+            value_at(m.end())
+    for m in _XML.finditer(t) if "</" in t else ():
         v = m.group("v").strip()
-        if v and v != MARK and not _evidence(v):
+        if _sensitive(m.group("tag")) and v and v != MARK and not _evidence(v):
             edits.append(m.span("v"))
-    for m in _DEFINE.finditer(t):
-        if m.end() in ln.at:
+    for m in _DEFINE.finditer(t) if "define" in t else ():
+        if _sensitive(m.group(1)) and m.end() in ln.at:
             lit(ln.at[m.end()])
     for m in _names(ln):  # --password=x, --token x
         sep = _FLAG_SEP.match(t, m.end()) if m.group().startswith("-") else None
-        if sep and sep.end() < len(t) and t[sep.end()] != "-":
-            value_at(sep.end(), single=True)
+        if sep and sep.end() < n and t[sep.end()] != "-":
+            value_at(sep.end())
     for m in _FLAG_USER.finditer(t):
         tok(m.end(), ln.token_end(m.end()))
     line_kind = kind
     if kind == "dockerfile":
         line_kind = "config" if re.match(r"\s*(?:ENV|ARG)\s", t, re.I) else "code"
-        legacy = re.match(r"\s*ENV\s+(%s)\s+(\S+)\s*$" % _NAME.pattern, t, re.I)
-        if legacy and "=" not in legacy.group(1):
+        legacy = _LEGACY_ENV.match(t)
+        if legacy and _sensitive(legacy.group(1)):
             tok(*legacy.span(2))
     # rules 1 and 2: a sensitive key or name and its value
     if line_kind in _CONFIG_KINDS:
+        # a value runs to the line's end, except in name=value pair lines (ENV, Environment=, INI inventories)
+        pairs = kind in ("dockerfile", "inventory") or t.lstrip().startswith("Environment=")
+        covered = -1
         for m, op, key in _keys(ln, _OP_PLAIN):
-            if op.group("op") in ("=", ":", ":="):
-                value_at(op.end(), single=kind == "dockerfile")
+            if m.start() >= covered and op.group("op") in ("=", ":", ":="):
+                covered = value_at(op.end(), single=pairs)
     else:
+        fallbacks = [m.end() for m in _FALLBACKS.finditer(t) if m.end() in ln.at]
+        stops = [i for i, c in enumerate(t) if c == ";" and ln.owner[i] is None] if ";" in t else []
         for m, op, key in _keys(ln, _OP_CODE):
             v, o = op.end(), op.group("op")
-            # a quoted name then a literal is a pair only as a call's first arguments: getenv("TOKEN", "default")
-            if o == "," and not (key is not None and re.search(r"\w\(\s*$", t[max(0, key[0] - 80):key[0]])):
-                continue
             if v in ln.at:
                 lit(ln.at[v])
-            elif o in ("=", ":", ":=") and v < len(t) and t[v] in "([":
+            elif o in ("=", ":", ":=") and v < n and t[v] in "([":
                 close = ln.close_of(v)
                 for sp in ln.tops:
                     if v < sp[0] and sp[3] <= close:
                         lit(sp)
-        for m in _names(ln):  # a fallback after a lookup: os.environ.get("API_KEY") or "default"
+            if o in ("=", ":", ":=") and v not in ln.at:  # NAME = lookup or "default"
+                f = bisect.bisect_left(fallbacks, v)
+                stop = bisect.bisect_left(stops, v)
+                if f < len(fallbacks) and (stop == len(stops) or fallbacks[f] < stops[stop]):
+                    lit(ln.at[fallbacks[f]])
+        for m in _names(ln):
             sp = ln.inner(m.start())
             if sp is None or (m.start(), m.end()) == (sp[1], sp[2]):
-                fb = _FALLBACK.match(t, sp[3] if sp is not None else m.end())
+                end = sp[3] if sp is not None else m.end()
+                fb = _FALLBACK.match(t, end)  # os.environ.get("API_KEY") or "default"
                 if fb and fb.end() in ln.at:
                     lit(ln.at[fb.end()])
+                arg = _CALL_ARG.match(t, end) if sp is not None else None  # getenv("API_KEY", "default")
+                if arg and arg.end() in ln.at and (re.search(r"\w\(\s*$", t[max(0, sp[0] - 80):sp[0]])
+                                                   or after_call and not t[:sp[0]].strip()):
+                    lit(ln.at[arg.end()])
         if line_kind == "prose":
             for m, op, key in _keys(ln, _OP_PROSE):
                 v = op.end()
                 k = bisect.bisect_right(ln.starts, v) - 1
                 if k >= 0 and v < ln.ws[k][1] and re.fullmatch(r"[*_~|]+", t[v:ln.ws[k][1]]):
-                    v = ln.starts[k + 1] if k + 1 < len(ln.starts) else len(t)  # emphasis before the value
-                if v not in ln.at:
-                    value_at(v, single=True)
+                    v = ln.starts[k + 1] if k + 1 < len(ln.starts) else n  # emphasis before the value
+                value_at(v)
+            if t.lstrip().startswith("|"):  # a table row: | NAME | value |
+                bars = [i for i, c in enumerate(t) if c == "|" and ln.owner[i] is None]
+                for (a1, b1), (a2, b2) in zip(zip(bars, bars[1:]), zip(bars[1:], bars[2:])):
+                    name = t[a1 + 1:b1].strip().strip("*_`~ ")
+                    if name and _IDENT.fullmatch(name) and _sensitive(name):
+                        for w in re.finditer(r"[^\s|]+", t[a2 + 1:b2]):
+                            s, e = a2 + 1 + w.start(), a2 + 1 + w.end()
+                            lit(ln.at[s]) if s in ln.at else tok(s, e)
     if line_kind in ("shell", "make"):
         for m in _SHELL.finditer(t):
-            if ln.inner(m.start()) is None and m.end() not in ln.at:
+            if _sensitive(m.group(1)) and ln.inner(m.start(1)) is None and m.end() not in ln.at \
+                    and not t.startswith("$(", m.end()):  # a command substitution is a reference
                 tok(m.end(), ln.run_end(m.end()))
     if line_kind == "make":
         m = _MAKE.match(t)
-        if m:
-            value_at(m.end())
-    if line_kind in ("config", "prose", "netrc", "htpasswd"):
-        for m in _BEARER.finditer(t):
-            if ln.inner(m.start()) is None and m.end() not in ln.at:
-                tok(m.end(), ln.run_end(m.end()))
+        if m and _sensitive(m.group(1)):
+            value_at(m.end(), single=False)
     if line_kind == "netrc":
         for m in _NETRC.finditer(t):
             tok(m.end(), ln.run_end(m.end()), check=False)
@@ -479,7 +522,8 @@ def value_lines(lines, i, kind, ln=None):
     A mapping is no value."""
     ln = ln or _Line(lines[i].rstrip("\r\n"))
     line, after = ln.text, range(i + 1, len(lines))
-    if _PAIR_NAME.match(line):
+    pair = _PAIR_NAME.match(line)
+    if pair and _sensitive(pair.group(2)):
         j = next((j for j in after if lines[j].strip()), None)
         return (("pair", None), [j]) if j is not None and _PAIR_VALUE.match(lines[j]) else None
     last = None
@@ -560,7 +604,7 @@ def _pem_inline(line):
 
 def _mask_lines(lines, kind):
     """(masked lines, a PEM body line None, aligned with lines; number of masks) for lines without line ends."""
-    out, count, i, pending = [None] * len(lines), 0, 0, {}
+    out, count, i, pending, call = [None] * len(lines), 0, 0, {}, False
     while i < len(lines):
         line, inline = _pem_inline(lines[i])
         count += inline
@@ -588,12 +632,13 @@ def _mask_lines(lines, kind):
         if i in pending:
             edits = _value_edits(ln, pending[i])
         else:
-            edits = _edits(ln, kind)
+            edits = _edits(ln, kind, call)
             opened = value_lines(lines, i, kind, ln)
             if opened:
                 pending.update((j, opened[0]) for j in opened[1])
         out[i], n = _apply(line, edits)
         count += n
+        call = bool(re.search(r"\w\(\s*$", line))  # a call's arguments may start on the next line
         i += 1
     return out, count
 

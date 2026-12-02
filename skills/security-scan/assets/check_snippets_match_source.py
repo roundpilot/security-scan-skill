@@ -122,7 +122,7 @@ def _line_matches(masked_line, snippet_line):
 def _find_occurrences(source_kept, snippet_kept):
     """Return [(first_line_no, last_line_no), ...] for every place the
     ordered, non-blank, normalised snippet lines occur as a CONTIGUOUS run
-    within source_kept, [(line_no, masked normalised text), ...]. Contiguity
+    within source_kept, a list of (line_no, masked normalised text). Contiguity
     (after blank lines are dropped from both sides) is what catches a snippet
     that splices together lines that are not actually adjacent in the source:
     each individual line may be real, but if other non-blank source lines fall

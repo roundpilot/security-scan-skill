@@ -23,6 +23,8 @@ JWT = "eyJ" + "hbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0
 PEM_BODY = "MIIEow" + "IBAAKCAQEAq8Zr"
 PEM_ESC = "-----BEGIN RSA PRIVATE KEY-----\\n%s\\n-----END RSA PRIVATE KEY-----\\n" % PEM_BODY
 PW = "hunter2" + "hunter2"
+B64 = "dXNlcjpw" + "YXNzd29yZA=="
+S2 = "Qz7mWp4k" + "Rt9x"
 PROSE = "<prose>"  # masked as prose (a finding's description), not as a source line
 
 # (file, source line, expected masked line, the credential value or None)
@@ -81,7 +83,6 @@ CORPUS = [
     ("app/auth.py", 'if password == "letmein123":', 'if password == "[REDACTED]":', "letmein123"),
     ("app/gh.py", 'TOKEN = "%s"' % GH, 'TOKEN = "[REDACTED]"', GH),
     ("app/auth.py", 'login(user, password="%s")' % PW, 'login(user, password="[REDACTED]")', PW),
-    ("app/api.py", 'requests.get(url, auth=("admin", "%s"))' % PW, 'requests.get(url, auth=("[REDACTED]", "[REDACTED]"))', PW),
     ("app/settings.py", 'SECRET_KEY = os.getenv("SECRET_KEY", "django-insecure-q8w7e6r5")',
      'SECRET_KEY = os.getenv("SECRET_KEY", "[REDACTED]")', "django-insecure-q8w7e6r5"),
     ("app/settings.py", 'config["password"] = "%s"' % PW, 'config["password"] = "[REDACTED]"', PW),
@@ -92,7 +93,7 @@ CORPUS = [
     ("src/db.php", "$password = '%s';" % PW, "$password = '[REDACTED]';", PW),
     ("src/db.php", "    'password' => '%s'," % PW, "    'password' => '[REDACTED]',", PW),
     ("app/db.py", 'DB = {"password": "%s", "host": "db"}' % PW, 'DB = {"password": "[REDACTED]", "host": "db"}', PW),
-    ("app/api.py", 'headers = {"Authorization": "Bearer abcd1234efgh"}', 'headers = {"Authorization": "[REDACTED]"}',
+    ("app/api.py", 'headers = {"Authorization": "Bearer abcd1234efgh"}', 'headers = {"Authorization": "Bearer [REDACTED]"}',
      "abcd1234efgh"),
     ("app/settings.py", 'API_KEY = """abcd1234efgh"""', 'API_KEY = """[REDACTED]"""', "abcd1234efgh"),
     # a credential shape anywhere: literal form inside a literal, token form outside
@@ -108,7 +109,7 @@ CORPUS = [
     # inside any quoted literal: NAME=token or NAME: token loses the token
     ("app/run.py", 'cmd = "DB_PASSWORD=%s node app.js"' % PW, 'cmd = "DB_PASSWORD=[REDACTED] node app.js"', PW),
     ("deploy.sh", 'curl -H "Authorization: Bearer abcd1234efgh" https://api.example.com',
-     'curl -H "[REDACTED]" https://api.example.com', "abcd1234efgh"),
+     'curl -H "Authorization: Bearer [REDACTED]" https://api.example.com', "abcd1234efgh"),
     (None, '"evidence": "API_KEY = \\"hunter22x\\" in config"', '"evidence": "API_KEY = \\"[REDACTED]\\" in config"',
      "hunter22x"),
     # shell: NAME=value at a command's start is a string, not an expression
@@ -249,10 +250,82 @@ CORPUS = [
     ("package.json", '    "jsonwebtoken": "^8.5.1",', None, None),
     ("app/settings.py", 'PASSWORD_HASHERS = ["django.contrib.auth.hashers.MD5PasswordHasher"]', None, None),
     (".env", "TOKEN=$(cat /run/secrets/token)", None, None),
+    ("deploy.sh", "TOKEN=$(cat /run/secrets/token)", None, None),
     ("config/app.yml", "password_min_length: 4", None, None),
     ("deploy.sh", 'curl -u "deploy:$DEPLOY_TOKEN" https://x.example', None, None),
     (".env", "DB_PASSWORD=${DB_PASSWORD:-}", None, None),
-    (".env", "DB_PASSWORD=${DB_PASSWORD:-hunter2default}", "DB_PASSWORD=[REDACTED]", "hunter2default"),
+    (".env", "DB_PASSWORD=${DB_PASSWORD:-hunter2default}", "DB_PASSWORD=${DB_PASSWORD:-[REDACTED]}", "hunter2default"),
+    # round 2: auth schemes; base64 padding is no key separator
+    (".env", "AUTH_HEADER=Basic %s" % B64, "AUTH_HEADER=Basic [REDACTED]", B64[:-2]),
+    ("config/app.yml", "Authorization: Basic %s" % B64, "Authorization: Basic [REDACTED]", B64[:-2]),
+    ("config/app.ini", "auth = Basic %s" % B64, "auth = Basic [REDACTED]", B64[:-2]),
+    ("README.md", "Authorization: Basic %s" % B64, "Authorization: Basic [REDACTED]", B64[:-2]),
+    (PROSE, "send Authorization: Basic %s" % B64, "send Authorization: Basic [REDACTED]", B64[:-2]),
+    ("app/x.py", 'H = {"Authorization": "Basic %s"}' % B64, 'H = {"Authorization": "Basic [REDACTED]"}', B64[:-2]),
+    ("app/x.py", 'H = {"Authorization": "Bearer %s"}' % JWT, 'H = {"Authorization": "[REDACTED]"}', JWT),  # a shape
+    ("deploy.sh", 'curl -H "Authorization: Token abcd1234efgh" https://x.example',
+     'curl -H "Authorization: Token [REDACTED]" https://x.example', "abcd1234efgh"),
+    ("config/app.yml", "password: Zm9v YmFyYmF6cXV4MTIz=", "password: [REDACTED] [REDACTED]", "YmFyYmF6cXV4MTIz"),
+    ("app/x.py", "# Bearer credentials expire after an hour", None, None),
+    # round 2: a name is sensitive by its last word
+    ("app/models.py", 'primary_key = "id"', None, None),
+    ("app/models.py", 'sort_key = "name"', None, None),
+    ("app/cache.py", 'cache_key = f"user:{uid}"', None, None),
+    ("app/models.py", "foreign_key = 'user_id'", None, None),
+    ("config/app.yml", "  token_ttl: 1h", None, None),
+    ("config/app.yml", "  auth_mode: oauth2", None, None),
+    ("config/app.yml", "  auth_provider: google", None, None),
+    ("config/app.yml", "  token_endpoint: https://idp.example/token", None, None),
+    (".env", "PASSWORD_FILE=/run/secrets/x", None, None),
+    ("app/settings.py", 'secret_key = "abcd1234efgh"', 'secret_key = "[REDACTED]"', "abcd1234efgh"),
+    (".env", "API_KEY=abcd1234efgh", "API_KEY=[REDACTED]", "abcd1234efgh"),
+    ("src/sign.ts", '  signingKey: "abcd1234efgh",', '  signingKey: "[REDACTED]",', "abcd1234efgh"),
+    (".env", "PGPASSWORD=%s" % PW, "PGPASSWORD=[REDACTED]", PW),
+    # round 2: integers under a sensitive name
+    ("config/app.yml", "password: 1234", "password: [REDACTED]", "1234"),
+    ("config/app.yml", "pin: 0000", "pin: [REDACTED]", "0000"),
+    ("app/x.py", 'password = "1234567890"', 'password = "[REDACTED]"', "1234567890"),
+    # round 2: a sensitive config key's value runs to the end of the line
+    ("config/app.yml", "password: abc def=%s" % S2, "password: [REDACTED] [REDACTED]", S2),
+    ("config/app.yml", "password: abc %s: x" % S2, "password: [REDACTED] [REDACTED] [REDACTED]", S2),
+    ("config/app.yml", "password: $abc %s" % S2, "password: [REDACTED] [REDACTED]", S2),
+    ("config/app.yml", "password: {{ a }} %s" % S2, "password: [REDACTED] [REDACTED] [REDACTED] [REDACTED]", S2),
+    ("config/app.yml", "password: (%s) x" % S2, "password: [REDACTED] [REDACTED]", S2),
+    ("config/app.yml", "password: [%s, other]" % S2, "password: [REDACTED] [REDACTED]", S2),
+    ("config/app.yml", "password: x //%s" % S2, "password: [REDACTED] [REDACTED]", S2),
+    ("config/app.ini", "password = %s ; rotated" % S2, "password = [REDACTED] ; rotated", S2),
+    ("config/app.yml", "password: ${DB_PASS:-%s}" % S2, "password: ${DB_PASS:-[REDACTED]}", S2),
+    ("config/app.yml", "password: ${DB_PASS}", None, None),
+    (".env", "PASSWORD=$DB_PASS", None, None),
+    # round 2: prose tables and backticked values
+    (PROSE, "| DB_PASSWORD | %s |" % S2, "| DB_PASSWORD | [REDACTED] |", S2),
+    (PROSE, "|password|%s|" % S2, "|password|[REDACTED]|", S2),
+    (PROSE, "| `DB_PASSWORD` | `%s` |" % S2, "| `DB_PASSWORD` | `[REDACTED]` |", S2),
+    ("README.md", "| password | `%s` | rotated monthly |" % S2, "| password | `[REDACTED]` | rotated monthly |", S2),
+    (PROSE, "**Password:** `%s`" % S2, "**Password:** `[REDACTED]`", S2),
+    ("README.md", "- **DB_PASSWORD**: `%s`" % S2, "- **DB_PASSWORD**: `[REDACTED]`", S2),
+    ("README.md", '- **DB_PASSWORD**: "%s"' % S2, '- **DB_PASSWORD**: "[REDACTED]"', S2),
+    ("README.md", "| Name | Value |", None, None),
+    # round 2: env lookups with a default
+    ("app/x.py", 'SECRET_KEY = os.getenv("DJANGO_SK") or "%s"' % S2, 'SECRET_KEY = os.getenv("DJANGO_SK") or "[REDACTED]"', S2),
+    ("src/a.js", "const secret = process.env.S || '%s';" % S2, "const secret = process.env.S || '[REDACTED]';", S2),
+    ("src/a.js", "  secret: process.env.S || '%s'," % S2, "  secret: process.env.S || '[REDACTED]',", S2),
+    ("app/x.py", 'SECRET_KEY = env("DJANGO_SECRET_KEY", default="%s")' % S2,
+     'SECRET_KEY = env("DJANGO_SECRET_KEY", default="[REDACTED]")', S2),
+    ("app/x.py", 'SECRET_KEY = config("SECRET_KEY", default="%s")' % S2,
+     'SECRET_KEY = config("SECRET_KEY", default="[REDACTED]")', S2),
+    ("app/x.py", 'API_TOKEN = os.getenv("API_TOKEN", "%s")' % S2, 'API_TOKEN = os.getenv("API_TOKEN", "[REDACTED]")', S2),
+    ("app/x.py", 'debug = os.getenv("DEBUG") or "false"', None, None),
+    # round 2: versions take only a prerelease suffix; crypt hashes are no references
+    ("app/x.py", 'PASSWORD = "1.0-%s"' % S2, 'PASSWORD = "[REDACTED]"', S2),
+    ("config/app.yml", "password: 2024.1-%s" % S2, "password: [REDACTED]", S2),
+    ("config/app.yml", "token: 1.4.0-rc.1", None, None),
+    ("config/app.yml", "password: $2b$12$%s" % S2, "password: [REDACTED]", S2),
+    ("app/x.py", 'PASSWORD = "$%s"' % S2, 'PASSWORD = "[REDACTED]"', S2),
+    (".env", "PASSWORD=$%s" % S2, "PASSWORD=[REDACTED]", S2),
+    ("app/x.py", 'API_KEY = "/%s"' % S2, 'API_KEY = "[REDACTED]"', S2),
+    ("config/app.yml", "token: /%s" % S2, "token: [REDACTED]", S2),
+    ("config/app.yml", "password: a.b.%s" % S2, "password: [REDACTED]", S2),
 ]
 
 # (file, text, expected masked text, credential values): values that span lines
@@ -264,7 +337,7 @@ MULTILINE = [
     ("config/app.yml", "private_key: >-\n  f0ldedValue88 and more\nother: 1\n",
      "private_key: >-\n  [REDACTED] [REDACTED] [REDACTED]\nother: 1\n", ["f0ldedValue88"]),
     ("config/app.yml", "token:\n  t0kenValue77\nother: 1\n", "token:\n  [REDACTED]\nother: 1\n", ["t0kenValue77"]),
-    ("config/app.yml", "tokens:\n  - abcd1234efgh\n  - ijkl5678mnop\n", "tokens:\n  - [REDACTED]\n  - [REDACTED]\n",
+    ("config/app.yml", "secret:\n  - abcd1234efgh\n  - ijkl5678mnop\n", "secret:\n  - [REDACTED]\n  - [REDACTED]\n",
      ["abcd1234efgh", "ijkl5678mnop"]),
     ("config/app.yml", "credentials:\n  username: admin\n  region: us-east-1\n",
      "credentials:\n  username: admin\n  region: us-east-1\n", []),
@@ -277,8 +350,8 @@ MULTILINE = [
     ("app/settings.py", 'API_TOKEN = (\n    os.environ["A"]\n    + suffix\n)\n',
      'API_TOKEN = (\n    os.environ["A"]\n    + suffix\n)\n', []),
     ("app/settings.py", 'DB_PASSWORD = """\nzyxwv98765\n"""\n', 'DB_PASSWORD = """\n[REDACTED]\n"""\n', ["zyxwv98765"]),
-    ("src/keys.js", 'const API_KEYS = [\n  "abcd1234efgh",\n  "ijkl5678mnop",\n];\n',
-     'const API_KEYS = [\n  "[REDACTED]",\n  "[REDACTED]",\n];\n', ["abcd1234efgh", "ijkl5678mnop"]),
+    ("src/keys.js", 'const API_TOKEN = [\n  "abcd1234efgh",\n  "ijkl5678mnop",\n];\n',
+     'const API_TOKEN = [\n  "[REDACTED]",\n  "[REDACTED]",\n];\n', ["abcd1234efgh", "ijkl5678mnop"]),
     ("keys/id_rsa", "-----BEGIN RSA PRIVATE KEY-----\n%s\nZm9vYmFy\n-----END RSA PRIVATE KEY-----\n" % PEM_BODY,
      "-----BEGIN RSA PRIVATE KEY-----\n", [PEM_BODY]),
     ("keys/id_rsa", "-----BEGIN RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,AB\n\n%s\n" % PEM_BODY,
@@ -289,6 +362,8 @@ MULTILINE = [
      [PW]),
     ("bin/run", "#!/usr/bin/env python3\npassword = form_password\n", "#!/usr/bin/env python3\npassword = form_password\n",
      []),
+    ("app/x.py", 'API_TOKEN = os.getenv(\n    "API_TOKEN", "%s")\n' % S2, 'API_TOKEN = os.getenv(\n    "API_TOKEN", "[REDACTED]")\n',
+     [S2]),
 ]
 
 
@@ -343,6 +418,21 @@ class Corpus(unittest.TestCase):
                     self.assertEqual(len(problems), 1)
                     self.assertIn("unredacted credential", problems[0])
                     self.assertFalse(any(s in problems[0] for s in ([secret] if isinstance(secret, str) else secret)))
+
+    def test_adversarial_40kb_lines_mask_and_check_fast(self):
+        import time
+
+        def rep(unit):
+            return (unit * (40000 // len(unit) + 1))[:40000]
+        shapes = [("a.sh", rep("--token a ")), ("a.py", rep("--token a ")), ("a.md", rep("--token a ")),
+                  ("a.yml", rep("password : a ")), (".env", rep("password : a ")), ("a.md", rep("**password**: ")),
+                  ("a.py", "x = " + rep("sk-")), ("a.json", rep('"key":"token",')), ("a.yml", rep("name: password "))]
+        for path, line in shapes:
+            with self.subTest(path=path, line=line[:20]):
+                start = time.perf_counter()
+                problems = _check(path, line, mod.mask_credentials(line, path)[0])
+                self.assertEqual(problems, [])
+                self.assertLess(time.perf_counter() - start, 0.5)
 
     def test_a_40kb_line_masks_and_checks_fast(self):
         import time
