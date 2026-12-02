@@ -21,8 +21,8 @@ _QUALIFIERS = {"ttl", "mode", "endpoint", "url", "uri", "path", "file", "dir", "
                "header", "field", "param", "prefix", "suffix", "format", "policy", "scope", "hint", "enabled",
                "required", "hash", "hasher", "hashers", "algorithm", "method", "provider", "backend", "class", "model",
                "scheme", "realm", "store", "manager", "service", "level", "attempt", "attempts", "retries", "state",
-               "status", "user", "bypass", "disabled", "seconds", "minutes", "hours", "days", "ms", "bytes", "bits",
-               "lifetime", "age"}
+               "status", "user", "bypass", "disabled", "seconds", "minutes", "hours", "days", "ms", "lifetime", "age",
+               "strategy", "digits", "history"}
 _WORDS = re.compile(r"[A-Z]+(?![a-z])\d*|[A-Z]?[a-z]+\d*|\d+")
 _IDENT = re.compile(r"(?<![\w.$-])[\w.$-]+")
 # code: an annotation (`name: str =`, `name: &str =`, Go `name string =`) or `[]` may sit between name and `=`
@@ -143,20 +143,22 @@ _NUMBER = re.compile(r"-?\d+(?:\.\d+)?(?![\w.])")
 def _sensitive(name, code=False):
     """True when a key or identifier names a credential: one of its words (split on _ - . $ and camelCase, a trailing
     number dropped) is or ends in a credential word, or is `key(s)` after a prefix that is no key qualifier (in code a
-    bare lowercase `key` or `e.key` names none; `KEY` does), and its last word is no qualifier (token_ttl,
-    auth_backend)."""
-    raw, first = [], set()
+    bare lowercase `key`, `e.key` or `KEY_UP` names none; a whole `KEY` or `KEYS` does), and its last word is no
+    qualifier (token_ttl, auth_backend)."""
+    raw, first, whole = [], set(), set()
     for seg in re.split(r"[^A-Za-z0-9_-]+", name):
         first.add(len(raw))
+        whole.update([len(raw)] if seg in ("KEY", "KEYS") else [])
         raw += [x for x in _WORDS.findall(seg) if x.lower().rstrip("0123456789")]
     words = [x.lower().rstrip("0123456789") for x in raw]
-    if not words or words[-1] in _QUALIFIERS or "." in name and name.rsplit(".", 1)[1].lower() in _FILE_EXT:
-        return False  # auth.py, secrets.j2 name a file
+    ext = name.rsplit(".", 1)[1].lower() if "." in name else ""
+    if not words or words[-1] in _QUALIFIERS or ext in _FILE_EXT or ext.rstrip("0123456789") in _FILE_EXT:
+        return False  # auth.py, secrets.j2, secrets.yml2 name a file
     for i, w in enumerate(words):
         if w in _CRED_WORDS or w.endswith(_CRED_ENDS):
             return True
         if w in ("key", "keys"):
-            if (i not in first or not code or raw[i].isupper()) and (i == 0 or words[i - 1] not in _KEY_QUALIFIERS):
+            if (i not in first or not code or i in whole) and (i == 0 or words[i - 1] not in _KEY_QUALIFIERS):
                 return True
         elif w.endswith(("key", "keys")) and w[:-4 if w.endswith("s") else -3] not in _KEY_QUALIFIERS:
             return True  # secretkey, SIGNINGKEY, APIKEYS

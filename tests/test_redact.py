@@ -579,6 +579,10 @@ CORPUS = [
     ("app/x.py", 'h = {"Authorization": "Bearer " + os.getenv("T", "%s")}' % S2,
      'h = {"Authorization": "Bearer " + os.getenv("T", "[REDACTED]")}', S2),
     ("config/a.yml", "Authorization: Bearer {{ a }} {{ b }}", None, None),
+    # breaker B5: KEY only as a whole name, bytes no qualifier, a file extension followed by digits
+    ("app/x.py", "KEY_UP = 38", None, None),
+    ("app/x.py", 'SECRET_KEY_BYTES = b"%s"' % S2, 'SECRET_KEY_BYTES = b"[REDACTED]"', S2),
+    ("README.md", "See config/secrets.yml2:4 for the value.", None, None),
 ]
 
 # (file, text, expected masked text, credential values): values that span lines
@@ -2081,8 +2085,8 @@ def _frozen_rows():
 
 
 PROBES = _frozen_rows()
-# rows a round has yet to fix, each failing until its fix lands: the breaker rulings not yet landed
-PROBE_XFAIL = [(p, t) for k in ("B5",) for p, t, _ in _BREAKER[k]]
+# rows a round has yet to fix, each failing until its fix lands (none left after task-R-breaker.md)
+PROBE_XFAIL = []
 # accepted: forms deferred in task-R-fix2.md (positional credentials, initialisers, Terraform defaults, split
 # JSON pairs, whitespace .properties, list items, JS regex literals)
 PROBE_DEFERRED = [
@@ -2158,6 +2162,9 @@ PROBE_OVERMASK = [
     ('app/x.py', 'session["auth"] = "admin"'),
     ('app/x.py', 'config.set("auth", "method", "none")'),
     ('src/a.ts', "const encryptionKey = 'aes-256-gcm';"),
+    # breaker B5.2: bytes and bits are no qualifiers, so a size under a credential name is masked
+    ('app/config.py', 'TOKEN_BYTES = 8'),
+    ('app/config.py', 'SECRET_KEY_BITS = 64'),
     # breaker: p_ev rows whose None the ruled masker cannot keep: "dev" is the default of a lookup of a sensitive name
     # (N1.4; test_lookup_value_ends_at_its_call pins the rest), and one prose line whose `\n` is two characters
     _EV12, _EV13,
