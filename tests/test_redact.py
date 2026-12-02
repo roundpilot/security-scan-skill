@@ -517,6 +517,18 @@ CORPUS = [
     # round 5 N6.2: prose NAME=words go on only after a masked first word, and stop at the next NAME= word
     ("README.md", "DB_PASSWORD=%s DB_HOST=localhost" % S2, "DB_PASSWORD=[REDACTED] DB_HOST=localhost", S2),
     ("README.md", "Set DB_PASSWORD=true locally", None, None),
+    # round 5 N3: what follows a closing quote by file kind: code and markup only an adjacent literal; shell up to an
+    # operator; a config value to its end
+    ("web.config", '<add key="ApiToken" value="%s"/>' % S2, '<add key="ApiToken" value="[REDACTED]"/>', S2),
+    ("app/x.py", 'password = "%s"[0]' % S2, 'password = "[REDACTED]"[0]', S2),
+    ("app/x.py", 'if password == "%s"&&ok:' % S2, 'if password == "[REDACTED]"&&ok:', S2),
+    ("app/x.py", 'password = "%s"%%pw', None, None),
+    ("src/a.html", '<input name="password" value={x}/>', None, None),
+    ("deploy.sh", "DB_PASSWORD='a'%s" % S2, "DB_PASSWORD='[REDACTED]'[REDACTED]", S2),
+    ("deploy.sh", "DB_PASSWORD=$(echo %s); ./run" % S2, "DB_PASSWORD=[REDACTED] [REDACTED]; ./run", S2),
+    (".env", "DB_PASSWORD='a',%s" % S2, "DB_PASSWORD='[REDACTED]'[REDACTED]", S2),
+    ("Dockerfile", 'ENV DB_PASSWORD="a b=c"%s' % S2, 'ENV DB_PASSWORD="[REDACTED]"[REDACTED]', S2),
+    ("config/app.json", '  "password": "%s",' % S2, '  "password": "[REDACTED]",', S2),
 ]
 
 # (file, text, expected masked text, credential values): values that span lines
@@ -1919,19 +1931,13 @@ PROBE_XFAIL = [
     ('app/x.py', 'auth_password = "digest k=%s"' % S),
     ('config/a.yml', 'auth_password: Digest x=%s' % S),
     ('app/x.py', 'auth_password = "token correct %s"' % S),
-    ('.env', "DB_PASSWORD='a',%s" % S),
-    ('.env', "DB_PASSWORD='a';%s" % S),
-    ('Dockerfile', 'ENV DB_PASSWORD="a b=c"%s' % S),
     ('config/a.yml', 'creds: {password: a) %s, host: db}' % S),
     ('config/a.yml', 'password: "{{ a }} {{ pw | default(\'%s\') }}"' % S),
     ('config/a.yml', "password: {{ a }} {{ '%s' }}" % S),
     ('config/a.yml', 'password: "Bearer {{ pw | default(\'%s\') }}"' % S),
-    ('app/x.py', 'headers = {"Authorization": "Bearer %s"%token}'),
-    ('app/x.py', 'password = "%s"%pw'),
     ('.github/workflows/ci.yml', '          Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}'),
     ('app/x.py', 'link = "mailto:user@example.com"'),
     ('README.md', 'See templates/secrets.j2:4 for the value.'),
-    ('src/main/resources/ctx.xml', '<property name="password" value="${db.pw}"/>'),
     ('app/config.py', 'ACCESS_TOKEN_EXPIRE_MINUTES = 30'),
     ('app/config.py', 'TOKEN_LIFETIME_DAYS = 3650'),
     ('app/config.py', 'MAX_PASSWORD_ATTEMPTS = 1000000'),
@@ -1945,9 +1951,7 @@ PROBE_XFAIL = [
     ('src/a.js', "localStorage.setItem('authState', 'loggedIn');"),
     ('app/x.py', 'flags.set("auth_bypass", "1")'),
     ('app/x.py', 'r.headers.set("X-Auth-User", "admin")'),
-    ('pom.xml', '<property name="password" value="${db.pw}"/>'),
     ('app/x.py', 'KEY = "%s"' % S5),
-    ('src/a.html', '<input name="password" value={x}/>'),
     ('config/a.yml', 'Authorization: Bearer {{ token }}'),
     ('config/a.yml', 'db_password: "{{ a }}{{ b | default(\'%s\') }}"' % S),
     ('app/config.py', 'MAX_PASSWORD_ATTEMPTS = 5'),

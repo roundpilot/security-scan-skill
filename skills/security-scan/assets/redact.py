@@ -456,6 +456,10 @@ def _edits(ln, kind, after_call=None):
     if kind == "strict":
         return _edits(ln, "config") + _edits(ln, "prose") + _edits(ln, "netrc")
     t, n, edits = ln.text, len(ln.text), []
+    line_kind = kind if kind != "dockerfile" else "config" if _DOCKER_ENV.match(t) else "code"
+    # what follows a value's closing quote: in code, markup and prose only an adjacent literal; in a shell or make value
+    # every word character up to an operator; in a config value all of it to the value's end
+    glue = "line" if line_kind in _CONFIG_KINDS else "shell" if line_kind in ("shell", "make") else None
 
     def value(s, e, sql=False, check=True, evidence=True):
         body = t[s:e]
@@ -528,11 +532,17 @@ def _edits(ln, kind, after_call=None):
             e -= 1
         value(s, e, check=check)
 
+    def shell_end(j, e):
+        """Where a shell word from j stops before e: at an operator outside its literals."""
+        while j < e and t[j] not in ";&|<>()":
+            j = ln.at[j][3] if j in ln.at else j + 1
+        return min(j, e)
+
     def value_at(v, single=True, authz=False, end=None):
         """Mask the value at v, which ends at end (a comment or the line's end by default): a literal's contents and
-        whatever is glued to it; else its first word (single) or every word. Under a name about authorization (authz)
-        an auth scheme stays and its credential goes; under any other name the scheme word is part of the value.
-        Returns where the value ends."""
+        what the file kind glues to it; else its first word (single) or every word. Under a name about authorization
+        (authz) an auth scheme stays and its credential goes; under any other name the scheme word is part of the
+        value. Returns where the value ends."""
         end = ln.comment if end is None else end
         if v >= end or t[v].isspace():
             return v
@@ -541,13 +551,20 @@ def _edits(ln, kind, after_call=None):
             sp = ln.at[v]
             lit(sp, authz=authz)
             j = sp[3]
-            while j < end and not t[j].isspace() and t[j] not in ",;})]":  # 'a'b, "a""b": glued to the literal
+            while j < end and not t[j].isspace():  # "a""b" anywhere; 'a'b, 'a',b in a config or shell value
                 if j in ln.at:
                     lit(ln.at[j], authz=authz)
                     e = ln.at[j][3]
-                else:
+                elif glue:
                     e = min(ln.run_end(j), end)
-                    tok(j, e, check=False)
+                    e = shell_end(j, e) if glue == "shell" else e
+                    w = e
+                    while w > j and (t[w - 1] in ",;" or t[w - 1] in ")]}" and t[j:w].count({")": "(", "]": "[", "}": "{"}[
+                            t[w - 1]]) < t[j:w].count(t[w - 1])):
+                        w -= 1  # a trailing separator or unmatched closer alone is no value
+                    tok(j, w, check=False)
+                else:
+                    break
                 if e <= j:
                     break
                 j = e
@@ -563,6 +580,7 @@ def _edits(ln, kind, after_call=None):
             return e
         k = bisect.bisect_right(ln.starts, v) - 1
         first_end = min(ln.ws[k][1], end)
+        first_end = shell_end(v, first_end) if glue == "shell" else first_end
         first = t[v:first_end]
         if _SCHEME.fullmatch(first) and k + 1 < stop:
             if authz:
@@ -598,16 +616,12 @@ def _edits(ln, kind, after_call=None):
         return "" if t[k:j] in _KEYWORDS else t[k:j]
 
     def joined(j, authz):
-        """Mask the literals and words joined to a credential literal ending at j: "a" "b", "a" + "b", 'a'b."""
+        """Mask the literals joined to a credential literal ending at j: "a""b", "a" "b", "a" + "b"."""
         while j < n:
             g = _JOIN.match(t, j)
             if g.end() in ln.at and not ln.at[g.end()][4]:
                 lit(ln.at[g.end()], authz=authz)
                 j = ln.at[g.end()][3]
-            elif g.end() == j and ln.run[j] is not None and t[j] not in ",;:)]}.=":
-                e = ln.run_end(j)
-                tok(j, e, check=False)
-                j = e
             else:
                 return
 
@@ -658,7 +672,7 @@ def _edits(ln, kind, after_call=None):
             tok(p, e)
     # name/value pairs, XML elements, #define, command-line flags: every file type
     for m in _PAIR.finditer(t) if "value" in t.lower() else ():
-        if _sensitive(m.group(2), ln.code):
+        if _sensitive(m.group(2), ln.code) and (not ln.code or m.end() in ln.at):  # in code an unquoted value is code
             value_at(m.end(), authz=_authz(m.group(2)))
     for m in _XML.finditer(t) if "</" in t else ():
         v = m.group("v").strip()
@@ -673,9 +687,7 @@ def _edits(ln, kind, after_call=None):
             value_at(sep.end(), authz=_authz(m.group()))
     for m in _FLAG_USER.finditer(t) if "-u" in t else ():
         tok(m.end(), ln.token_end(m.end()))
-    line_kind = kind
     if kind == "dockerfile":
-        line_kind = "config" if _DOCKER_ENV.match(t) else "code"
         legacy = _LEGACY_ENV.match(t)
         if legacy and _sensitive(legacy.group(1)) and "=" not in legacy.group(1):
             value_at(legacy.end(), single=False, authz=_authz(legacy.group(1)))
@@ -690,8 +702,9 @@ def _edits(ln, kind, after_call=None):
                 end = ln.value_end(m.start(), ln.comment)
                 if pairs:
                     i = bisect.bisect_right(ln.starts, op.end())
-                    while i < len(ln.ws) and ln.ws[i][0] < end and not _PAIR_WORD.match(t, ln.ws[i][0]):
-                        i += 1
+                    while i < len(ln.ws) and ln.ws[i][0] < end and (not _PAIR_WORD.match(t, ln.ws[i][0])
+                                                                      or ln.inner(ln.ws[i][0]) is not None):
+                        i += 1  # a k=v inside a literal is part of the value
                     end = ln.ws[i][0] if i < len(ln.ws) and ln.ws[i][0] < end else end
                 covered = value_at(op.end(), single=False, authz=_authz(m.group()), end=end)
         for m in ln.authz:  # AUTH_HEADER=Basic x: a name about authorization holding a scheme
@@ -812,15 +825,15 @@ def _edits(ln, kind, after_call=None):
                         tok(*words[0])  # one word is a value; several are a description
     if line_kind in ("shell", "make"):
         for m in _SHELL.finditer(t):
-            if _sensitive(m.group(1)) and ln.inner(m.start(1)) is None and m.end() not in ln.at:
+            if _sensitive(m.group(1)) and ln.inner(m.start(1)) is None:
                 if not t.startswith("$(", m.end()):
-                    tok(m.end(), ln.run_end(m.end()))
+                    value_at(m.end(), authz=_authz(m.group(1)))
                     continue
                 e = ln.close_of(m.end() + 1)  # $(cmd args): each word as in config; of paths and flags, a reference
                 if not _evidence(t[m.end():e]):
                     k = bisect.bisect_right(ln.starts, m.end()) - 1
                     for a, b in [(m.end(), ln.ws[k][1])] + ln.ws[k + 1:bisect.bisect_left(ln.starts, e)]:
-                        tok(a, b, check=False)
+                        tok(a, min(b, e), check=False)
     if line_kind == "make":
         m = _MAKE.match(t)
         if m and _sensitive(m.group(1)):
