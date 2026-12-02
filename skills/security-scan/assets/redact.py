@@ -20,7 +20,9 @@ _QUALIFIERS = {"ttl", "mode", "endpoint", "url", "uri", "path", "file", "dir", "
                "min", "max", "size", "count", "timeout", "expiry", "expires", "rounds", "iterations", "port", "version",
                "header", "field", "param", "prefix", "suffix", "format", "policy", "scope", "hint", "enabled",
                "required", "hash", "hasher", "hashers", "algorithm", "method", "provider", "backend", "class", "model",
-               "scheme", "realm", "store", "manager", "service"}
+               "scheme", "realm", "store", "manager", "service", "level", "attempt", "attempts", "retries", "state",
+               "status", "user", "bypass", "disabled", "seconds", "minutes", "hours", "days", "ms", "bytes", "bits",
+               "lifetime", "age"}
 _WORDS = re.compile(r"[A-Z]+(?![a-z])\d*|[A-Z]?[a-z]+\d*|\d+")
 _IDENT = re.compile(r"(?<![\w.$-])[\w.$-]+")
 # code: an annotation (`name: str =`, `name: &str =`, Go `name string =`) or `[]` may sit between name and `=`
@@ -52,7 +54,7 @@ _LOGGY = re.compile(r"(?:^|\.)(?:log\w*|\w*print\w*|echo|puts|warn\w*|info|debug
                     r"|exception|option|add_argument|argument)$", re.I)
 _KEYWORDS = {"if", "elif", "while", "for", "return", "and", "or", "not", "in", "switch", "case", "catch", "with"}
 _ARG_LINE = re.compile(r"\s*([\"'])([\w.$-]+)\1\s*,")
-_DSN = re.compile(r"[\w.%+-]+:([^\s@/:\"'`\\]+)@[\w(\[]")  # root:password@tcp(db:3306)/app
+_DSN = re.compile(r"[\w.%+-]+:([^\s@/:\"'`\\]+)@(?:\w*\(|/)")  # root:password@tcp(db:3306)/app, not mailto:u@host
 _TOKEN_SHAPE = re.compile(
     r"gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|[sr]k_(?:live|test)_[A-Za-z0-9]{8,}"
     r"|sk-(?=[A-Za-z0-9_-]{0,200}\d)[A-Za-z0-9_-]{20,}|A[KS]IA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}"
@@ -137,18 +139,20 @@ _NUMBER = re.compile(r"-?\d+(?:\.\d+)?(?![\w.])")
 def _sensitive(name, code=False):
     """True when a key or identifier names a credential: one of its words (split on _ - . $ and camelCase, a trailing
     number dropped) is or ends in a credential word, or is `key(s)` after a prefix that is no key qualifier (in code a
-    bare `key` or `e.key` names none), and its last word is no qualifier (token_ttl, auth_backend)."""
-    words, first = [], set()
+    bare lowercase `key` or `e.key` names none; `KEY` does), and its last word is no qualifier (token_ttl,
+    auth_backend)."""
+    raw, first = [], set()
     for seg in re.split(r"[^A-Za-z0-9_-]+", name):
-        first.add(len(words))
-        words += [w for w in (x.lower().rstrip("0123456789") for x in _WORDS.findall(seg)) if w]
-    if not words or words[-1] in _QUALIFIERS or "." in name and words[-1] in _FILE_EXT:  # auth.py names a file
-        return False
+        first.add(len(raw))
+        raw += [x for x in _WORDS.findall(seg) if x.lower().rstrip("0123456789")]
+    words = [x.lower().rstrip("0123456789") for x in raw]
+    if not words or words[-1] in _QUALIFIERS or "." in name and name.rsplit(".", 1)[1].lower() in _FILE_EXT:
+        return False  # auth.py, secrets.j2 name a file
     for i, w in enumerate(words):
         if w in _CRED_WORDS or w.endswith(_CRED_ENDS):
             return True
         if w in ("key", "keys"):
-            if (i not in first or not code) and (i == 0 or words[i - 1] not in _KEY_QUALIFIERS):
+            if (i not in first or not code or raw[i].isupper()) and (i == 0 or words[i - 1] not in _KEY_QUALIFIERS):
                 return True
         elif w.endswith(("key", "keys")) and w[:-4 if w.endswith("s") else -3] not in _KEY_QUALIFIERS:
             return True  # secretkey, SIGNINGKEY, APIKEYS
@@ -366,7 +370,7 @@ class _Line:
                 self._open[j] = top
                 if t[j] in "([{":
                     stack.append(j)
-                elif t[j] in ")]}" and stack:
+                elif t[j] in ")]}" and stack and t[stack[-1]] == {")": "(", "]": "[", "}": "{"}[t[j]]:
                     self._closes[stack.pop()] = j + 1
                 elif t[j] == "," and stack:
                     self._commas.setdefault(stack[-1], []).append(j)
@@ -841,11 +845,14 @@ def _edits(ln, kind, after_call=None):
                               and _sensitive(t[a + 1:b].strip().strip("*_`~ "), ln.code)), None)
                 for a, b in cells[first + 1:] if first is not None else ():
                     words = [(a + 1 + w.start(), a + 1 + w.end()) for w in re.finditer(r"[^\s|]+", t[a + 1:b])]
-                    if any(w[0] in ln.at for w in words):  # | NAME | `a` s3cret |: a literal and its words
+                    if any(w[0] in ln.at for w in words):  # | NAME | `a b` s3cret |: the literals and the words after
                         for w in words:
-                            if w[0] in ln.at:
-                                lit(ln.at[w[0]])
-                            tok(ln.at[w[0]][3] if w[0] in ln.at else w[0], w[1])
+                            sp = ln.inner(w[0])  # a word inside a literal an earlier word opened
+                            if sp is None and w[0] in ln.at:
+                                sp = ln.at[w[0]]
+                                lit(sp)
+                            if (sp[3] if sp else w[0]) < w[1]:
+                                tok(sp[3] if sp else w[0], w[1])
                     elif len(cells) == 2:  # | NAME | value |: the whole cell
                         for w in words:
                             tok(*w)

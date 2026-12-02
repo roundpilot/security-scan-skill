@@ -551,6 +551,19 @@ CORPUS = [
     ("config/app.yml", "db_password: \"{{ a }}{{ b | default('%s') }}\"" % S2,
      "db_password: \"{{ a }}{{ b | default('[REDACTED]') }}\"", S2),
     ("config/app.yml", 'password: "{{ a }} {{ b }}"', None, None),
+    # round 5 N6: brackets match by type, table cells keep their delimiters, a DSN is Go's (not mailto:), extensions
+    # with digits name files, more qualifier last words, an all-caps KEY in code
+    ("config/app.yml", "creds: {password: a) %s, host: db}" % S2, "creds: {password: [REDACTED] [REDACTED], host: db}", S2),
+    ("README.md", "| DB_PASSWORD | `correct horse` %s |" % S2, "| DB_PASSWORD | `[REDACTED]` [REDACTED] |", S2),
+    ("app/x.py", 'link = "mailto:user@example.com"', None, None),
+    ("src/a.go", 'sql.Open("mysql", "root:%s@/app")' % S2, 'sql.Open("mysql", "root:[REDACTED]@/app")', S2),
+    ("README.md", "See templates/secrets.j2:4 for the value.", None, None),
+    ("app/x.py", "if user.auth_level == 0:", None, None),
+    ("app/config.py", "ACCESS_TOKEN_EXPIRE_MINUTES = 30", None, None),
+    ("app/x.py", 'os.getenv("AUTH_DISABLED", "1")', None, None),
+    ("app/x.py", 'r.headers.set("X-Auth-User", "admin")', None, None),
+    ("app/x.py", 'KEY = b"%s"' % S2, 'KEY = b"[REDACTED]"', S2),
+    ("app/x.py", 'KEYS = ["%s"]' % S2, 'KEYS = ["[REDACTED]"]', S2),
 ]
 
 # (file, text, expected masked text, credential values): values that span lines
@@ -1944,30 +1957,8 @@ def _frozen_rows():
 
 
 PROBES = _frozen_rows()
-# rows a round has yet to fix, each failing until its fix lands (task-R-fix5.md: rr5 and g5 rows)
-PROBE_XFAIL = [
-    ('config/a.yml', 'creds: {password: a) %s, host: db}' % S),
-    ('app/x.py', 'link = "mailto:user@example.com"'),
-    ('README.md', 'See templates/secrets.j2:4 for the value.'),
-    ('app/config.py', 'ACCESS_TOKEN_EXPIRE_MINUTES = 30'),
-    ('app/config.py', 'TOKEN_LIFETIME_DAYS = 3650'),
-    ('app/config.py', 'MAX_PASSWORD_ATTEMPTS = 1000000'),
-    ('app/config.py', 'TOKEN_BYTES = 8'),
-    ('app/config.py', 'SECRET_KEY_BITS = 64'),
-    ('app/x.py', 'if user.auth_level == 0:'),
-    ('src/a.js', 'if (authLevel === 1) {'),
-    ('src/a.php', "'auth_level' => 3,"),
-    ('app/x.py', 'if pin_attempts == 3:'),
-    ('app/x.py', 'AUTH_DISABLED = os.getenv("AUTH_DISABLED", "1")'),
-    ('src/a.js', "localStorage.setItem('authState', 'loggedIn');"),
-    ('app/x.py', 'flags.set("auth_bypass", "1")'),
-    ('app/x.py', 'r.headers.set("X-Auth-User", "admin")'),
-    ('app/x.py', 'KEY = "%s"' % S5),
-    ('app/config.py', 'MAX_PASSWORD_ATTEMPTS = 5'),
-    ('app/x.py', 'os.getenv("AUTH_DISABLED", "1")'),
-    ('app/x.py', 'KEY = b"%s"' % S),
-    ('app/x.py', 'KEYS = ["%s"]' % S),
-]
+# rows a round has yet to fix, each failing until its fix lands (none left after task-R-fix5.md)
+PROBE_XFAIL = []
 # accepted: forms deferred in task-R-fix2.md (positional credentials, initialisers, Terraform defaults, split
 # JSON pairs, whitespace .properties, list items, JS regex literals)
 PROBE_DEFERRED = [
