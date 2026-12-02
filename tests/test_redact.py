@@ -514,6 +514,9 @@ CORPUS = [
     (PROSE, "see src/auth.cpp:18 and db/auth.sql:10", None, None),
     ("app/x.py", 'REF = "infra/secrets.tf:4"', None, None),
     ("README.md", "The token check lives in `src/token.hpp:40`.", None, None),
+    # round 5 N6.2: prose NAME=words go on only after a masked first word, and stop at the next NAME= word
+    ("README.md", "DB_PASSWORD=%s DB_HOST=localhost" % S2, "DB_PASSWORD=[REDACTED] DB_HOST=localhost", S2),
+    ("README.md", "Set DB_PASSWORD=true locally", None, None),
 ]
 
 # (file, text, expected masked text, credential values): values that span lines
@@ -1928,8 +1931,6 @@ PROBE_XFAIL = [
     ('.github/workflows/ci.yml', '          Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}'),
     ('app/x.py', 'link = "mailto:user@example.com"'),
     ('README.md', 'See templates/secrets.j2:4 for the value.'),
-    ('README.md', 'Set DB_PASSWORD=${DB_PASSWORD} locally'),
-    ('README.md', 'Set DB_PASSWORD=true locally'),
     ('src/main/resources/ctx.xml', '<property name="password" value="${db.pw}"/>'),
     ('app/config.py', 'ACCESS_TOKEN_EXPIRE_MINUTES = 30'),
     ('app/config.py', 'TOKEN_LIFETIME_DAYS = 3650'),
@@ -2242,7 +2243,6 @@ class FrozenProbes(unittest.TestCase):
                     self.assertEqual(head, context)
                     self.assertEqual(verdict(path, text, masked, secret), want)
 
-    @unittest.skip("task-R-fix5.md N2: quadratic until each literal and word is consumed once")
     def test_rr5_perf_shapes_mask_and_check_fast(self):
         import time
 

@@ -297,6 +297,7 @@ class _Line:
         self.text, n, self.code = text, len(text), code
         self.spans = literal_spans(text)
         self.tops = [sp for sp in self.spans if not sp[4]]
+        self.top_starts = [sp[0] for sp in self.tops]
         self.at = {sp[0]: sp for sp in self.spans}
         self.ends = {sp[3] for sp in self.tops}
         self.owner = [None] * n  # innermost literal whose contents hold each position
@@ -701,16 +702,19 @@ def _edits(ln, kind, after_call=None):
     else:
         fallbacks = [m.end() for m in _FALLBACKS.finditer(t) if m.end() in ln.at]
         stops = [i for i, c in enumerate(t) if c == ";" and ln.owner[i] is None] if ";" in t else []
+        bracketed = -1
         for m, op, key in _keys(ln, _OP_CODE):
             v, o = op.end(), op.group("op")
             authz = _authz(m.group())
             if v in ln.at:
                 lit(ln.at[v], authz=authz)
                 joined(ln.at[v][3], authz)
-            elif o in ("=", ":", ":=") and v < n and t[v] in "([":
-                close = ln.close_of(v)
-                for sp in ln.tops:
-                    if v < sp[0] and sp[3] <= close:
+            elif o in ("=", ":", ":=") and v < n and t[v] in "([" and v >= bracketed:
+                bracketed = ln.close_of(v)  # each bracket's literals once: a nested name's lie within
+                for sp in ln.tops[bisect.bisect_right(ln.top_starts, v):]:
+                    if sp[0] >= bracketed:
+                        break
+                    if sp[3] <= bracketed:
                         lit(sp, authz=authz)
             elif _NUMBER.match(t, v):  # PIN = 1234, if pin == 1234:, 'pin' => 1234
                 tok(v, _NUMBER.match(t, v).end())
@@ -719,22 +723,25 @@ def _edits(ln, kind, after_call=None):
                 stop = bisect.bisect_left(stops, v)
                 if f < len(fallbacks) and (stop == len(stops) or fallbacks[f] < stops[stop]):
                     lit(ln.at[fallbacks[f]])
-        lead = n - len(t.lstrip())
+        lead, walked, callees = n - len(t.lstrip()), -1, {}
         for m in ln.names:  # props.put("password", "x"), define('DB_PASSWORD', 'x'): the literal arguments after it
             sp = ln.inner(m.start())
-            if sp is None or sp[4] or (m.start(), m.end()) != (sp[1], sp[2]):
-                continue
+            if sp is None or sp[4] or (m.start(), m.end()) != (sp[1], sp[2]) or sp[0] < walked:
+                continue  # a literal an earlier name's walk passed is walked already
             o = ln.enclosing(sp[0])
-            call = callee(o) if o is not None and t[o] == "(" else (after_call if o is None and sp[0] == lead else "")
+            if o not in callees:  # the call and whether it logs, once per bracket
+                c = (callee(o) if t[o] == "(" else "") if o is not None else after_call if sp[0] == lead else ""
+                callees[o] = c, bool(c and _LOGGY.search(c))
+            call, loggy = callees[o]
             j = sp[3]
             while call:
                 arg = _ARG_SEP.match(t, j)
                 nx = ln.at.get(arg.end()) if arg else None
                 body = t[nx[1]:nx[2]] if nx else ""
-                if not nx or _LOGGY.search(call) and " " in body:
+                if not nx or loggy and " " in body:
                     break
                 lit(nx, authz=_authz(m.group()))
-                j = nx[3]
+                j = walked = nx[3]
         for m in ln.authz:  # auth_header = 'bearer x': a name about authorization holding a scheme
             sp = ln.inner(m.start())
             op = _OP_CODE.match(t, sp[3] if sp else m.end()) if sp is None or (m.start(), m.end()) == sp[1:3] else None
@@ -764,11 +771,14 @@ def _edits(ln, kind, after_call=None):
                 k = bisect.bisect_right(ln.starts, v) - 1
                 if k >= 0 and v < ln.ws[k][1] and re.fullmatch(r"[*_~|]+", t[v:ln.ws[k][1]]):
                     v = ln.starts[k + 1] if k + 1 < len(ln.starts) else n  # emphasis before the value
+                masked = len(edits)
                 e = value_at(v, authz=_authz(m.group()))
                 k = bisect.bisect_left(ln.starts, e)
-                # DB_PASSWORD=correct horse battery: the words after it, up to a clause's end or a stop word
-                while (op.group("op") == "=" and v not in ln.at and v < e and k < len(ln.ws) and ln.starts[k] < ln.comment
-                       and t[e - 1] not in ".,;:!?)" and t[ln.starts[k]:ln.ws[k][1]].lower() not in _PROSE_STOP):
+                # DB_PASSWORD=correct horse battery: the words after a masked first word, up to a clause's end, a
+                # stop word or the next NAME= word
+                while (op.group("op") == "=" and v not in ln.at and v < e and len(edits) > masked and k < len(ln.ws)
+                       and ln.starts[k] < ln.comment and t[e - 1] not in ".,;:!?)"
+                       and t[ln.starts[k]:ln.ws[k][1]].lower() not in _PROSE_STOP and not _PAIR_WORD.match(t, ln.starts[k])):
                     tok(*ln.ws[k])
                     e, k = ln.ws[k][1], k + 1
             for m in ln.names:  # the api_key ab12cd34 was rotated, password 'x' is hardcoded, sets `token` to `x`
