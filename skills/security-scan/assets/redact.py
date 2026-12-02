@@ -48,6 +48,8 @@ _CALL_END = re.compile(r"([\w$.]+)[ \t]*\([ \t]*$")
 # a code line that leaves a sensitive name's value to the next line: `NAME =`, `NAME :=`, `'NAME' =>`, `NAME = \`,
 # or only `NAME:`; the next line may start with a lookup call
 _NEXT_OPEN = re.compile(r"([\w.$-]+)[\"'`]?\]?[ \t]*(?:(?<![=!<>])(?::=|=>|=)[ \t]*\\?|\\)$")
+# or a type annotation between the name and `=`, as in _OP_CODE: `apiToken: string =`, `API_KEY: &str =`
+_NEXT_TYPED = re.compile(r"([\w.$-]+)[ \t]*:[ \t]*[^=;,(){}\"`\n]{1,60}?[ \t]*(?<![!<>])=[ \t]*\\?$")
 _KEY_COLON = re.compile(r"\s*[\"'`]?([\w$-]+)[\"'`]?[ \t]*:")
 _LEAD_CALL = re.compile(r"\s*([\w$.]+)[ \t]*\(")
 # a non-call lookup: process.env.NAME, process.env["NAME"], os.environ["NAME"], ENV["NAME"]
@@ -1072,10 +1074,13 @@ def _code_end(ln):
 
 def _opens(code):
     """True when a code line leaves a sensitive name's value to the next line: it ends in `NAME =`, `:=`, `=>` or a
-    backslash, or holds only a key and a colon (`password:`, `"password":`; not `if user.password:`)."""
+    backslash, maybe with a type annotation (`apiToken: string =`), or holds only a key and a colon (`password:`,
+    `"password":`; not `if user.password:`)."""
     tail = code[-200:]
     m = _NEXT_OPEN.search(tail) if tail.endswith(("=", "=>", "\\")) else \
         _KEY_COLON.fullmatch(code) if tail.endswith(":") else None
+    if tail.endswith(("=", "\\")) and not (m and _sensitive(m.group(1), True)):
+        m = _NEXT_TYPED.search(tail)  # tried second, so `if x: SECRET_KEY = \` still names SECRET_KEY
     return bool(m) and _sensitive(m.group(1), True)
 
 

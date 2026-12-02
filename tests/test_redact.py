@@ -2177,8 +2177,8 @@ def _frozen_rows():
 
 
 PROBES = _frozen_rows()
-# rows a round has yet to fix, each failing until its fix lands (task-R-batch.md: each form's masked rows)
-PROBE_XFAIL = [(p, t) for f in ("F5",) for p, t, s in _BATCH[f] if s]
+# rows a round has yet to fix, each failing until its fix lands (none left after task-R-batch.md)
+PROBE_XFAIL = []
 # accepted: forms deferred in task-R-fix2.md (positional credentials, initialisers, split JSON pairs, whitespace
 # .properties, list items, JS regex literals)
 PROBE_DEFERRED = [
@@ -2453,6 +2453,8 @@ class FrozenProbes(unittest.TestCase):
                                                                                  "typer.Option(", ")"),
             _R("cli.py", '    default="x",\n', 'parser.add_argument(\n    "--password",\n', ")\n"),
             ("cli.py", lambda n: _rep('parser.add_argument(\n    "--password",\n', n // 2) + _rep(")\n", n // 2)),
+            _R("src/a.ts", 'const apiToken: string =\n  "x";\n'), _R("app/s.py", "SECRET_KEY: str = \\\n"),  # F5
+            _R("src/a.ts", "x: " * 60 + "=\n"),
         ])
 
     def test_context_line_keeps_each_rows_verdict(self):
