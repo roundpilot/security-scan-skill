@@ -904,12 +904,12 @@ def _indent(line):
 
 
 def _literal_only(line, comment=None):
-    """True when line holds only quoted literals joined by commas or +, and maybe a trailing comment (whose own
-    quotes do not count)."""
+    """True when line holds only quoted literals joined by commas or +, maybe the brackets that close the value and a
+    trailing comment (whose own quotes do not count)."""
     ln = _Line(line, comment)
     tops = [sp for sp in ln.tops if sp[0] < ln.comment]
     gaps = [line[a[3]:b[0]] for a, b in zip([(0, 0, 0, 0)] + tops, tops + [(ln.comment,) * 4])]
-    return bool(tops) and not "".join(gaps).strip(" \t,+")
+    return bool(tops) and not "".join(gaps[:-1]).strip(" \t,+") and not gaps[-1].strip(" \t,+;)]}")
 
 
 def _next_line(lines, after):

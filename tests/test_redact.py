@@ -621,6 +621,13 @@ MULTILINE = [
     ("app/x.py", 'print(\n    "token",\n    "hello world",\n)\n', 'print(\n    "token",\n    "hello world",\n)\n', []),
     ("config/app.ini", "[db]\npassword =\n    abcd1234efgh\nhost = db\n", "[db]\npassword =\n    [REDACTED]\nhost = db\n",
      ["abcd1234efgh"]),
+    # round 5: a bracket value's last literal on its closing line; a backslash chain joined by +
+    ("app/settings.py", 'API_TOKEN = (\n    "abcd1234efgh")\n', 'API_TOKEN = (\n    "[REDACTED]")\n', ["abcd1234efgh"]),
+    ("src/keys.js", 'const API_TOKEN = [\n  "abcd1234efgh",\n  "ijkl5678mnop"];\n',
+     'const API_TOKEN = [\n  "[REDACTED]",\n  "[REDACTED]"];\n', ["abcd1234efgh", "ijkl5678mnop"]),
+    ("app/x.py", 'API_KEY = \\\n    "abcd1234efgh" + \\\n    "ijkl5678mnop"\n',
+     'API_KEY = \\\n    "[REDACTED]" + \\\n    "[REDACTED]"\n', ["abcd1234efgh", "ijkl5678mnop"]),
+    ("app/x.py", 'API_TOKEN = (\n    get_default("label"))\n', 'API_TOKEN = (\n    get_default("label"))\n', []),
 ]
 
 
