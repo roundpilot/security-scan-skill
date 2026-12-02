@@ -55,9 +55,6 @@ _LEAD_CALL = re.compile(r"\s*([\w$.]+)[ \t]*\(")
 # a non-call lookup: process.env.NAME, process.env["NAME"], os.environ["NAME"], ENV["NAME"]
 _LEAD_ENV = re.compile(r"\s*(?:process\.env(?:\.\w+|\[[\"']\w+[\"']\])|(?:os\.)?environ\[[\"']\w+[\"']\]|ENV\[[\"']\w+[\"']\])")
 _ARG_SEP = re.compile(r"[ \t]*,[ \t]*")
-_BLANK = re.compile(r"[ \t]*")
-# an option call whose flag literal names a credential: add_argument, click.option, typer.Option
-_OPTION = re.compile(r"(?:^|\.)(?:add_argument|option)$", re.I)
 _TF_VAR = re.compile(r'\s*variable[ \t]+"([\w-]+)"[ \t]*\{')  # Terraform: variable "db_password" {
 _TF_DEFAULT = re.compile(r"\bdefault[ \t]*=[ \t]*")
 _JOIN = re.compile(r"[ \t]*(?:\+[ \t]*)?")
@@ -891,20 +888,9 @@ def _edits(ln, kind, after_call=None):
                 fb = _FALLBACK.match(t, end)  # os.environ.get("API_KEY") or "default"
                 if fb and fb.end() in ln.at:
                     lit(ln.at[fb.end()])
-                flag = sp is not None and m.group().startswith("-")
-                o = ln.enclosing(sp[0]) if flag else None
-                c = (after_call if o is None else callee(o) if t[o] == "(" else "") if flag else ""
-                if c and _OPTION.search(c):  # add_argument("--password", default="x"), Typer's Option("x", "--token")
-                    a, close = (lead, n) if o is None else (o + 1, ln.close_of(o))
-                    f = bisect.bisect_left(fallbacks, end)
-                    if f < len(fallbacks) and fallbacks[f] < close:
-                        lit(ln.at[fallbacks[f]])
-                    fst = ln.at.get(_BLANK.match(t, a).end()) if c.endswith("Option") else None
-                    if fst and not t.startswith("-", fst[1]):
-                        lit(fst)
                 # a lookup call's default: getenv("API_KEY", "x"), config("API_KEY", cast=str, default="x")
-                elif sp is not None and (_LOOKUP.search(t, max(0, sp[0] - 80), sp[0])
-                                         or after_call and sp[0] == lead and _LOOKUP.search(after_call + "(")):
+                if sp is not None and (_LOOKUP.search(t, max(0, sp[0] - 80), sp[0])
+                                       or after_call and sp[0] == lead and _LOOKUP.search(after_call + "(")):
                     arg = _CALL_ARG.match(t, end)
                     paren = t.rfind("(", 0, sp[0])
                     close = ln.close_of(paren) if paren >= 0 else n
@@ -1142,15 +1128,8 @@ def value_lines(lines, i, kind, ln=None, comment=None, closes=None):
         j = _next_line(lines, after)
         if not call or call.group(1) in _KEYWORDS or j is None:
             return None
-        option = arg.group(2).startswith("-") and _OPTION.search(call.group(1))
-        if option or _LOOKUP.search(call.group(1) + "("):  # to the call's close: every literal, an option's default=
-            held = []
-            for j in range(i + 1, _close_line(lines, b, comment, closes, last=True) + 1):
-                nested = option and _CALL_END.search(lines[j].rstrip())
-                if nested and _OPTION.search(nested.group(1)):
-                    break  # option calls do not nest; also keeps crafted nesting linear
-                held.append(j)
-            return ("option" if option else "lookup", None), held
+        if _LOOKUP.search(call.group(1) + "("):  # every literal through the call's close
+            return ("lookup", None), list(range(i + 1, _close_line(lines, b, comment, closes, last=True) + 1))
         return ("arg", call.group(1)), [j]
     tf = _TF_VAR.match(line) if code else None
     if tf and _sensitive(tf.group(1), True):  # variable "db_password" {\n  default = "x"\n}: through its matching }
@@ -1232,9 +1211,6 @@ def _value_edits(ln, how, i):
         return [(sp[1], sp[2])] if sp in tops and not (_LOGGY.search(how[1]) and " " in t[sp[1]:sp[2]]) else []
     if how[0] == "lookup":  # a lookup call's literal arguments but its name
         return [(sp[1], sp[2]) for sp in tops if (i, sp[0]) != how[1]]
-    if how[0] == "option":  # an option call's default= literal
-        ends = {m.end() for m in _FALLBACKS.finditer(t)}
-        return [(sp[1], sp[2]) for sp in tops if sp[0] in ends]
     if how[0] == "default":  # a Terraform variable's default literal
         d = _TF_DEFAULT.match(t, lead)
         sp = ln.at.get(d.end()) if d else None

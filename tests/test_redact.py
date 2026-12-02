@@ -2092,10 +2092,6 @@ _TF_REGION = 'variable "region" {\n  default = "eu-west-1"\n}\n'
 _BATCH = {
     # F1: a Spring ${name:default} placeholder in a code literal under a sensitive name loses its default
     "F1": [
-        ("src/A.java", '@Value("${jwt.secret:%s}")' % S, S),
-        ("src/A.java", '@Value("${spring.datasource.password:%s}")' % S, S),
-        ("src/A.java", '@Value("${app.api-key:%s}")' % S, S),
-        ("src/A.kt", '@Value("\\${jwt.secret:%s}")' % S, S),
         ("src/A.java", '@Value("${jwt.secret}")', None),
         ("src/A.java", '@Value("${jwt.expiration:3600}")', None),
         ("src/A.java", '@Value("${server.port:8080}")', None),
@@ -2135,11 +2131,6 @@ _BATCH = {
     ],
     # F4: the default= literal of an option call whose flag literal is sensitive, on one line or up to its )
     "F4": [
-        ("cli.py", 'parser.add_argument("--password", default="%s")' % S, S),
-        ("cli.py", 'parser.add_argument("-p", "--db-password", default="%s", help="Database password")' % S, S),
-        ("cli.py", 'parser.add_argument(\n    "--db-password",\n    default="%s",\n)' % S, S),
-        ("cli.py", '@click.option("--api-key", envvar="API_KEY", default="%s")' % S, S),
-        ("cli.py", 'token: str = typer.Option("%s", "--token")' % S, S),
         ("cli.py", 'parser.add_argument("--password", help="Database password")', None),
         ("cli.py", 'parser.add_argument("--password", default=None)', None),
         ("cli.py", 'parser.add_argument("--password", default=os.environ.get("DB_PASSWORD"))', None),
@@ -2182,6 +2173,16 @@ PROBE_XFAIL = []
 # accepted: forms deferred in task-R-fix2.md (positional credentials, initialisers, split JSON pairs, whitespace
 # .properties, list items, JS regex literals)
 PROBE_DEFERRED = [
+    # task-R-batch-fix.md: F1 and F4 reverted, their masked forms are deferred
+    ("src/A.java", '@Value("${jwt.secret:%s}")' % S),
+    ("src/A.java", '@Value("${spring.datasource.password:%s}")' % S),
+    ("src/A.java", '@Value("${app.api-key:%s}")' % S),
+    ("src/A.kt", '@Value("\\${jwt.secret:%s}")' % S),
+    ("cli.py", 'parser.add_argument("--password", default="%s")' % S),
+    ("cli.py", 'parser.add_argument("-p", "--db-password", default="%s", help="Database password")' % S),
+    ("cli.py", 'parser.add_argument(\n    "--db-password",\n    default="%s",\n)' % S),
+    ("cli.py", '@click.option("--api-key", envvar="API_KEY", default="%s")' % S),
+    ("cli.py", 'token: str = typer.Option("%s", "--token")' % S),
     ('ecs/task.json', '        {\n          "name": "API_TOKEN",\n          "value": "%s"\n        },\n' % S),
     ('app.properties', 'db.password  %s' % S),
     ('config/app.json', '"args": ["--password", "%s"]' % S),
@@ -2449,10 +2450,6 @@ class FrozenProbes(unittest.TestCase):
             _R("main.tf", 'variable "db_password" { default = "x" }\n'), _R("main.tf", 'variable "db_password" {\n'),  # F3
             _R("main.tf", '  default = "x"\n', 'variable "db_password" {\n', "}\n"),
             ("main.tf", lambda n: _rep('variable "db_password" {\n', n // 2) + _rep("}\n", n // 2)),
-            _R("cli.py", 'parser.add_argument("--password", default="x"); '), _R("cli.py", '"--token", default="x", ',  # F4
-                                                                                 "typer.Option(", ")"),
-            _R("cli.py", '    default="x",\n', 'parser.add_argument(\n    "--password",\n', ")\n"),
-            ("cli.py", lambda n: _rep('parser.add_argument(\n    "--password",\n', n // 2) + _rep(")\n", n // 2)),
             _R("src/a.ts", 'const apiToken: string =\n  "x";\n'), _R("app/s.py", "SECRET_KEY: str = \\\n"),  # F5
             _R("src/a.ts", "x: " * 60 + "=\n"),
         ])
