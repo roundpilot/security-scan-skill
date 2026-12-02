@@ -96,6 +96,7 @@ _ENUMS = {"true", "false", "yes", "no", "on", "off", "enabled", "disabled", "non
 _REFERENCE = re.compile(r"\$(?:[A-Z_][A-Z0-9_]*|[a-z_][a-z0-9_]*|\d)|\$\{[A-Za-z_]\w*(?::?[-=?+])?\}"
                         r"|\$?\{\{[^{}'\"]*\}\}")
 _DEFAULTED = re.compile(r"\$\{[A-Za-z_]\w*:?[-=?+](?P<d>[^{}]+)\}")
+_SPRING = re.compile(r":(?![-=?+:])")  # ${jwt.secret:default}, not ${NAME:-default}
 _TEMPLATE = re.compile(r"\$?\{\{(?:[^{}]|\{(?!\{)|\}(?!\}))*\}\}")  # one {{ }} block, no {{ inside: linear
 _INNER_LITERAL = re.compile(r"(['\"])((?:\\.|(?!\1).)*)\1")
 _TEMPLATE_ARGS = {"lookup", "query", "q", "env", "password_hash", "hash"}  # their arguments name a source or a method
@@ -335,9 +336,10 @@ class _Line:
             if pos < e:
                 self.run[pos:e] = [(pos, e)] * (e - pos)
         self._closes = None
-        # a name in ${NAME:-x} is a reference, not a key
+        # a name in ${NAME:-x} is a reference, not a key; in a code literal ${name:x} (Spring) is one whose default goes
         self.names = [m for m in _IDENT.finditer(text) if _sensitive(m.group(), code)
-                      and text[max(0, m.start() - 2):m.start()] != "${"]
+                      and (text[max(0, m.start() - 2):m.start()] != "${"
+                           or code and self.owner[m.start()] is not None and _SPRING.match(text, m.end()))]
         self.name_starts = [m.start() for m in self.names]
         self.comment = next((m.start() for m in comment.finditer(text) if self.owner[m.start()] is None), n) \
             if comment is not None else n
