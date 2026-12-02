@@ -88,7 +88,7 @@ _ENUMS = {"true", "false", "yes", "no", "on", "off", "enabled", "disabled", "non
 _REFERENCE = re.compile(r"\$(?:[A-Z_][A-Z0-9_]*|[a-z_][a-z0-9_]*|\d)|\$\{[A-Za-z_]\w*(?::?[-=?+])?\}"
                         r"|\$?\{\{[^{}'\"]*\}\}")
 _DEFAULTED = re.compile(r"\$\{[A-Za-z_]\w*:?[-=?+](?P<d>[^{}]+)\}")
-_TEMPLATE = re.compile(r"\s*\$?\{\{(?:(?!\}\}).)*\}\}\s*", re.S)  # one {{ }} block
+_TEMPLATE = re.compile(r"\$?\{\{(?:[^}]|\}(?!\}))*\}\}")  # one {{ }} block
 _INNER_LITERAL = re.compile(r"(['\"])((?:\\.|(?!\1).)*)\1")
 _TEMPLATE_ARGS = {"lookup", "query", "q", "env", "password_hash", "hash"}  # their arguments name a source or a method
 _EVIDENCE = re.compile(r"(?:\./|\.\./|~/|[A-Za-z]:[\\/])\S*|/[^/\s]+(?:/[^/\s]*)+"
@@ -423,6 +423,15 @@ def _template_values(body):
     return out
 
 
+def _template_literals(body):
+    """(start, end) of the literals to mask in a value made of {{ }} blocks, with spaces, a scheme word or other
+    placeholders between them: every block's values ([] when no block holds a literal); None for any other value."""
+    blocks = list(_TEMPLATE.finditer(body)) if "{{" in body else []
+    if not blocks or not _PLACEHOLDER.fullmatch(_TEMPLATE.sub(" ", body)):
+        return None
+    return [(b.start() + x, b.start() + y) for b in blocks for x, y in _template_values(b.group())]
+
+
 def _evidence(value):
     """True for a value that is no secret and that a reader needs: an enum, a reference ($VAR, ${VAR}, {{ x }},
     $(cmd) of paths and flags), a path, a version or a dotted identifier."""
@@ -468,8 +477,9 @@ def _edits(ln, kind, after_call=None):
         if not body or body == MARK:
             return
         if check:
-            if "{{" in body and _TEMPLATE.fullmatch(body) and re.search(r"[\"']", body):
-                edits.extend((s + a, s + b) for a, b in _template_values(body) if b > a and body[a:b] != MARK)
+            inner = _template_literals(body) if re.search(r"[\"']", body) else None
+            if inner is not None:  # {{ a }} {{ pw | default('x') }}: each block's literals, whatever else is there
+                edits.extend((s + a, s + b) for a, b in inner if b > a and body[a:b] != MARK)
                 return
             d = _DEFAULTED.fullmatch(body)
             if d:  # ${NAME:-default}: the reference stays, a literal default goes
@@ -529,13 +539,20 @@ def _edits(ln, kind, after_call=None):
             return
         value(sp[1], sp[2], sql, check)
 
-    def tok(s, e, check=True):
-        while check and e > s and t[e - 1] in ",;)]}":  # a trailing separator or unmatched closer is no value
-            opener = {")": "(", "]": "[", "}": "{"}.get(t[e - 1])
-            if opener and t[s:e].count(opener) >= t[s:e].count(t[e - 1]):
+    def trim(s, e):
+        """e less a trailing separator or unmatched closer, which is no value."""
+        opens = {c: t.count(o, s, e) for c, o in ((")", "("), ("]", "["), ("}", "{"))}
+        shut = {c: t.count(c, s, e) for c in opens}
+        while e > s and t[e - 1] in ",;)]}":
+            c = t[e - 1]
+            if c in opens and opens[c] >= shut[c]:
                 break
+            shut[c] = shut.get(c, 0) - 1
             e -= 1
-        value(s, e, check=check)
+        return e
+
+    def tok(s, e, check=True):
+        value(s, trim(s, e) if check else e, check=check)
 
     def shell_end(j, e):
         """Where a shell word from j stops before e: at an operator outside its literals."""
@@ -563,11 +580,7 @@ def _edits(ln, kind, after_call=None):
                 elif glue:
                     e = min(ln.run_end(j), end)
                     e = shell_end(j, e) if glue == "shell" else e
-                    w = e
-                    while w > j and (t[w - 1] in ",;" or t[w - 1] in ")]}" and t[j:w].count({")": "(", "]": "[", "}": "{"}[
-                            t[w - 1]]) < t[j:w].count(t[w - 1])):
-                        w -= 1  # a trailing separator or unmatched closer alone is no value
-                    tok(j, w, check=False)
+                    tok(j, trim(j, e), check=False)
                 else:
                     break
                 if e <= j:
@@ -603,7 +616,7 @@ def _edits(ln, kind, after_call=None):
             return first_end
         words = [(v, first_end)] + [(a, min(b, end)) for a, b in ln.ws[k + 1:stop]]
         whole = t[v:words[-1][1]]
-        if _DEFAULTED.fullmatch(whole) or "{{" in whole and _TEMPLATE.fullmatch(whole) and re.search(r"[\"']", whole):
+        if _DEFAULTED.fullmatch(whole) or re.search(r"[\"']", whole) and _template_literals(whole) is not None:
             value(v, words[-1][1])
         elif not (_evidence(whole) or _placeholder(whole)):
             for w in words:

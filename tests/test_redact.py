@@ -542,6 +542,15 @@ CORPUS = [
      '{"auth": "digest response=[REDACTED]", "Authorization": "Digest response=[REDACTED]"}', S2),
     (".github/workflows/ci.yml", "          Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}", None, None),
     ("config/app.yml", "Authorization: Bearer {{ token }}", None, None),
+    # round 5 N5: a template is a placeholder only when no block holds a literal; any block's literal is masked
+    ("config/app.yml", "password: \"{{ a }} {{ pw | default('%s') }}\"" % S2,
+     "password: \"{{ a }} {{ pw | default('[REDACTED]') }}\"", S2),
+    ("config/app.yml", "password: {{ a }} {{ '%s' }}" % S2, "password: {{ a }} {{ '[REDACTED]' }}", S2),
+    ("config/app.yml", "password: \"Bearer {{ pw | default('%s') }}\"" % S2,
+     "password: \"Bearer {{ pw | default('[REDACTED]') }}\"", S2),
+    ("config/app.yml", "db_password: \"{{ a }}{{ b | default('%s') }}\"" % S2,
+     "db_password: \"{{ a }}{{ b | default('[REDACTED]') }}\"", S2),
+    ("config/app.yml", 'password: "{{ a }} {{ b }}"', None, None),
 ]
 
 # (file, text, expected masked text, credential values): values that span lines
@@ -1938,9 +1947,6 @@ PROBES = _frozen_rows()
 # rows a round has yet to fix, each failing until its fix lands (task-R-fix5.md: rr5 and g5 rows)
 PROBE_XFAIL = [
     ('config/a.yml', 'creds: {password: a) %s, host: db}' % S),
-    ('config/a.yml', 'password: "{{ a }} {{ pw | default(\'%s\') }}"' % S),
-    ('config/a.yml', "password: {{ a }} {{ '%s' }}" % S),
-    ('config/a.yml', 'password: "Bearer {{ pw | default(\'%s\') }}"' % S),
     ('app/x.py', 'link = "mailto:user@example.com"'),
     ('README.md', 'See templates/secrets.j2:4 for the value.'),
     ('app/config.py', 'ACCESS_TOKEN_EXPIRE_MINUTES = 30'),
@@ -1957,7 +1963,6 @@ PROBE_XFAIL = [
     ('app/x.py', 'flags.set("auth_bypass", "1")'),
     ('app/x.py', 'r.headers.set("X-Auth-User", "admin")'),
     ('app/x.py', 'KEY = "%s"' % S5),
-    ('config/a.yml', 'db_password: "{{ a }}{{ b | default(\'%s\') }}"' % S),
     ('app/config.py', 'MAX_PASSWORD_ATTEMPTS = 5'),
     ('app/x.py', 'os.getenv("AUTH_DISABLED", "1")'),
     ('app/x.py', 'KEY = b"%s"' % S),
