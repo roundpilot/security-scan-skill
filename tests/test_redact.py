@@ -2087,6 +2087,85 @@ def _probe_rr6_breaker(run):
     run([row for rows in _BREAKER.values() for row in rows], "breaker: rr6 p_eof.py, p_ev.py and the ruled rows")
 
 
+# ---- Task R batch (task-R-batch.md): five common forms, by form ----
+_TF_REGION = 'variable "region" {\n  default = "eu-west-1"\n}\n'
+_BATCH = {
+    # F1: a Spring ${name:default} placeholder in a code literal under a sensitive name loses its default
+    "F1": [
+        ("src/A.java", '@Value("${jwt.secret:%s}")' % S, S),
+        ("src/A.java", '@Value("${spring.datasource.password:%s}")' % S, S),
+        ("src/A.java", '@Value("${app.api-key:%s}")' % S, S),
+        ("src/A.kt", '@Value("\\${jwt.secret:%s}")' % S, S),
+        ("src/A.java", '@Value("${jwt.secret}")', None),
+        ("src/A.java", '@Value("${jwt.expiration:3600}")', None),
+        ("src/A.java", '@Value("${server.port:8080}")', None),
+        ("src/A.java", '@Value("${app.token-ttl:60}")', None),
+    ],
+    # F2: the literal after PASSWORD or IDENTIFIED BY in .sql files and in SQL inside code literals
+    "F2": [
+        ("db/init.sql", "CREATE USER app WITH PASSWORD '%s';" % S, S),
+        ("db/init.sql", "ALTER USER app WITH ENCRYPTED PASSWORD '%s';" % S, S),
+        ("db/init.sql", "ALTER ROLE app PASSWORD '%s';" % S, S),
+        ("db/init.sql", "CREATE USER 'app'@'%%' IDENTIFIED BY '%s';" % S, S),
+        ("db/init.sql", "SET PASSWORD FOR 'app'@'%%' = '%s';" % S, S),
+        ("app/m.py", 'cur.execute("ALTER USER app WITH PASSWORD \'%s\'")' % S, S),
+        ("src/a.js", "await db.query(`CREATE USER app IDENTIFIED BY '%s'`);" % S, S),
+        ("db/init.sql", "ALTER USER app WITH PASSWORD %s", None),
+        ("db/init.sql", "ALTER USER app WITH PASSWORD $1", None),
+        ("db/init.sql", "ALTER USER app WITH PASSWORD :pw", None),
+        ("db/init.sql", "ALTER USER app WITH PASSWORD ?", None),
+        ("db/init.sql", "SELECT password FROM users WHERE id = 1;", None),
+        ("db/init.sql", "UPDATE users SET password = $1 WHERE id = $2;", None),
+        ("app/m.py", 'cur.execute("SELECT * FROM users WHERE name = \'" + name + "\'")', None),
+        ("db/init.sql", "CREATE TABLE users (password VARCHAR(255) NOT NULL);", None),
+        # also inside a code literal: a placeholder is no credential
+        ("app/m.py", 'cur.execute("ALTER USER app WITH PASSWORD %s", (pw,))', None),
+        ("src/a.js", "await db.query(`ALTER USER app WITH PASSWORD $1`, [pw]);", None),
+    ],
+    # F3: a default literal inside a `variable "<sensitive name>" {` block, which ends at its matching }
+    "F3": [
+        ("main.tf", 'variable "db_password" {\n  type      = string\n  default   = "%s"\n  sensitive = true\n}' % S, S),
+        ("main.tf", 'variable "db_password" { default = "%s" }' % S, S),
+        ("main.tf", 'variable "api_token" {\n  description = "API token"\n  default     = "%s"\n}' % S, S),
+        ("main.tf", 'variable "db_password_length" {\n  default = 16\n}', None),
+        ("main.tf", 'variable "region" {\n  default = "eu-west-1"\n}', None),
+        ("main.tf", 'variable "db_password" {\n  type    = string\n  default = null\n}', None),
+        ("main.tf", 'variable "db_password" {\n  description = "Database password"\n}', None),
+        ("main.tf", 'variable "db_password" {\n  type      = string\n  sensitive = true\n}\n' + _TF_REGION, None),
+    ],
+    # F4: the default= literal of an option call whose flag literal is sensitive, on one line or up to its )
+    "F4": [
+        ("cli.py", 'parser.add_argument("--password", default="%s")' % S, S),
+        ("cli.py", 'parser.add_argument("-p", "--db-password", default="%s", help="Database password")' % S, S),
+        ("cli.py", 'parser.add_argument(\n    "--db-password",\n    default="%s",\n)' % S, S),
+        ("cli.py", '@click.option("--api-key", envvar="API_KEY", default="%s")' % S, S),
+        ("cli.py", 'token: str = typer.Option("%s", "--token")' % S, S),
+        ("cli.py", 'parser.add_argument("--password", help="Database password")', None),
+        ("cli.py", 'parser.add_argument("--password", default=None)', None),
+        ("cli.py", 'parser.add_argument("--password", default=os.environ.get("DB_PASSWORD"))', None),
+        ("cli.py", 'parser.add_argument("--password-file", default="/run/secrets/db")', None),
+        ("cli.py", 'parser.add_argument("--token-ttl", default=3600)', None),
+        ("cli.py", 'parser.add_argument("--host", default="localhost")', None),
+    ],
+    # F5: a type annotation between a sensitive name and the `=` that leaves its value to the next line
+    "F5": [
+        ("src/a.ts", 'const apiToken: string =\n  "%s";' % S, S),
+        ("src/a.ts", 'private readonly apiKey: string =\n    "%s";' % S, S),
+        ("app/s.py", 'SECRET_KEY: str = \\\n    "%s"' % S, S),
+        ("src/A.kt", 'val apiKey: String =\n    "%s"' % S, S),
+        ("src/lib.rs", 'const API_KEY: &str =\n    "%s";' % S, S),
+        ("src/a.ts", "const token: Token =\n  parse(raw);", None),
+        ("app/s.py", "password: Optional[str] = None", None),
+        ("app/s.py", "authorization: Token | None = None", None),
+        ("src/a.ts", "const apiToken: string =\n  process.env.API_TOKEN_NAME;", None),
+    ],
+}
+
+
+def _probe_rr7_batch(run):
+    run([row for rows in _BATCH.values() for row in rows], "batch: five forms")
+
+
 def _frozen_rows():
     """(probe, file, text, secret or None) for the first copy of each (file, text) the probes hold."""
     rows, seen = [], set()
@@ -2098,8 +2177,8 @@ def _frozen_rows():
 
 
 PROBES = _frozen_rows()
-# rows a round has yet to fix, each failing until its fix lands (none left after task-R-breaker-2.md)
-PROBE_XFAIL = []
+# rows a round has yet to fix, each failing until its fix lands (task-R-batch.md: each form's masked rows)
+PROBE_XFAIL = [(p, t) for f in ("F1", "F2", "F3", "F4", "F5") for p, t, s in _BATCH[f] if s]
 # accepted: forms deferred in task-R-fix2.md (positional credentials, initialisers, Terraform defaults, split
 # JSON pairs, whitespace .properties, list items, JS regex literals)
 PROBE_DEFERRED = [
@@ -2389,6 +2468,12 @@ class FrozenProbes(unittest.TestCase):
         # breaker B2.1: a lookup's value ends at its own call's close, not an outer bracket's
         path, text = _EV12
         self.assertEqual(_mask(path, text)[0], text.replace('"dev"', '"[REDACTED]"'))
+
+    @unittest.expectedFailure
+    def test_terraform_default_ends_at_its_block(self):
+        # task-R-batch.md F3: a sensitive variable's block ends at its matching }, so the next block's default stays
+        text = 'variable "db_password" {\n  default = "%s"\n}\n' % S + _TF_REGION
+        self.assertEqual(_mask("main.tf", text)[0], text.replace(S, mod.MARK))
 
     def test_probe_rows(self):
         allowed = dict.fromkeys(PROBE_DEFERRED + PROBE_COMMENT + PROBE_ARTIFACT, "leak")
