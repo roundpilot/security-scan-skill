@@ -21,6 +21,7 @@ FIELD = re.compile(r"\s*`?[A-Za-z_][\w.]*`?\s*")
 JSON_STRING = re.compile(r'"(?:\\.|[^"\\\n])*"')
 ID_LINE = re.compile(r"\s*ID:\s*(\S+)")
 MARK = "[REDACTED]"
+MAX_SOURCE = 2 << 20
 
 
 def marker_path():
@@ -129,7 +130,8 @@ def _source_reader(work_dir):
                     text = _read_source(full) if full is not None and os.path.isfile(full) else None
             except OSError:
                 pass
-            lines = _split_lines(text) if text is not None else None
+            # a file over the cap is not masked whole; its snippets are masked on their own
+            lines = _split_lines(text) if text is not None and len(text) <= MAX_SOURCE else None
             cache[(rel, commit)] = list(zip(lines, mask_lines(lines, rel))) if lines else None
         return cache[(rel, commit)]
     return read
@@ -221,11 +223,15 @@ def parse(agent_type, raw, files=None, read=None):
                 parsed = json.loads(blocks[0])
             except ValueError:
                 parsed = None
-            if isinstance(parsed, dict):
-                for item in (parsed.get("candidates") or []) + [c.get("record") for c in parsed.get("checks") or []
-                                                                if isinstance(c, dict)]:
-                    if isinstance(item, dict) and "code_snippet" in item:
-                        item["code_snippet"] = _mask_snippet(item["code_snippet"], item, read)
+            lists = ("candidates", "checks", "positive_controls")
+            if isinstance(parsed, dict) and all(isinstance(parsed.get(k, []), list) for k in lists):
+                items = parsed.get("candidates", []) + [c.get("record") for c in parsed.get("checks", [])
+                                                        if isinstance(c, dict)]
+                for item in items:
+                    if isinstance(item, dict) and isinstance(item.get("code_snippet"), str):
+                        snippet = _mask_snippet(item["code_snippet"], item, read)
+                        hit += snippet != item["code_snippet"]
+                        item["code_snippet"] = snippet
                 result, n = _mask_result(parsed, mask_record)
                 hit += n
                 status = "ok"

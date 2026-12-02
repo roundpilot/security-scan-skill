@@ -275,6 +275,32 @@ class CaptureTests(unittest.TestCase):
         self.assertEqual(self.rec()["text"].splitlines()[1], 'CORRECTED: code_snippet: the value -> "[REDACTED]"')
         self.assertNotIn(pw, json.dumps(self.rec()))
 
+    def test_malformed_lists_never_raise(self):
+        for bad in ({"candidates": {"a": 1}}, {"candidates": "none"}, {"checks": 5}, {"positive_controls": "x"},
+                    {"candidates": [1, "x", None, {"title": "t"}]}, {"checks": [{"record": "x"}, 3]}):
+            with self.subTest(bad=bad):
+                out = mod.parse("security-scan:s4", "```json\n" + json.dumps(bad) + "\n```", {}, None)
+                listed = all(isinstance(bad.get(k, []), list) for k in ("candidates", "checks", "positive_controls"))
+                self.assertEqual(out["status"], "ok" if listed else "unparsed")
+
+    def test_masked_flag_counts_file_masking(self):
+        target, pw = os.path.join(self.tmp.name, "t2"), "s3cret" + "Value99"
+        os.makedirs(target)
+        with open(os.path.join(target, "app.yml"), "w", encoding="utf-8", newline="\n") as f:
+            f.write("password: |\n  %s\n" % pw)
+        with open(os.path.join(self.work, "scan-prep.json"), "w", encoding="utf-8") as f:
+            json.dump({"target_path": target}, f)
+        read = mod._source_reader(self.work)
+        cand = {"file": "app.yml", "line_start": 2, "line_end": 2, "code_snippet": "  " + pw}
+        out = mod.parse("security-scan:s4", "```json\n" + json.dumps({"candidates": [cand]}) + "\n```", {}, read)
+        self.assertEqual((out["result"]["candidates"][0]["code_snippet"], out["masked"]), ("  [REDACTED]", True))
+        old = mod.MAX_SOURCE
+        mod.MAX_SOURCE = 10  # a file over the cap is masked on its own
+        self.addCleanup(setattr, mod, "MAX_SOURCE", old)
+        out = mod.parse("security-scan:s4", "```json\n" + json.dumps({"candidates": [cand]}) + "\n```", {},
+                        mod._source_reader(self.work))
+        self.assertEqual(out["result"]["candidates"][0]["code_snippet"], "  " + pw)
+
     def test_hook_command_falls_back_to_python3(self):
         with open(os.path.join(os.path.dirname(HERE), "hooks", "hooks.json"), encoding="utf-8") as f:
             hooks = json.load(f)["hooks"]
