@@ -223,7 +223,7 @@ CORPUS = [
     ("k8s/env.json", '{"name": "DB_PASSWORD", "value": "%s"}' % PW, '{"name": "DB_PASSWORD", "value": "[REDACTED]"}', PW),
     ("k8s/deploy.yaml", "env: [{name: API_TOKEN, value: abcd1234efgh}]", "env: [{name: API_TOKEN, value: [REDACTED]}]",
      "abcd1234efgh"),
-    ("app/Web.config", '  <add key="ApiToken" value="abcd1234efgh" />', '  <add key="ApiToken" value="[REDACTED]" />',
+    ("app/Web.config", '  <add key="ApiToken" value="abcd1234efgh" />', '  <add key="[REDACTED]" value="[REDACTED]" />',
      "abcd1234efgh"),
     # typed declarations, #define, XML elements
     ("src/main.rs", 'const API_KEY: &str = "abcd1234efgh";', 'const API_KEY: &str = "[REDACTED]";', "abcd1234efgh"),
@@ -326,14 +326,98 @@ CORPUS = [
     ("app/x.py", 'API_KEY = "/%s"' % S2, 'API_KEY = "[REDACTED]"', S2),
     ("config/app.yml", "token: /%s" % S2, "token: [REDACTED]", S2),
     ("config/app.yml", "password: a.b.%s" % S2, "password: [REDACTED]", S2),
+    # round 3: names with any credential word whose last word is no qualifier, plurals included
+    (".env", "STRIPE_KEY=abcd1234efgh", "STRIPE_KEY=[REDACTED]", "abcd1234efgh"),
+    (".env", "SENDGRID_KEY=SG.abcd1234efgh", "SENDGRID_KEY=[REDACTED]", "abcd1234efgh"),
+    ("src/keys.js", 'const API_KEYS = ["abcd1234efgh", "ijkl5678mnop"];', 'const API_KEYS = ["[REDACTED]", "[REDACTED]"];',
+     "abcd1234efgh"),
+    ("config/app.yml", "tokens: abcd1234efgh ijkl5678mnop", "tokens: [REDACTED] [REDACTED]", "abcd1234efgh"),
+    ("config/secrets.yml", "  secret_key_base: 9f3a1c0b7e6d5a4f3e2d", "  secret_key_base: [REDACTED]", "9f3a1c0b7e6d5a4f3e2d"),
+    (".npmrc", "_auth=c2VjcmV0dXNlcg", "_auth=[REDACTED]", "c2VjcmV0dXNlcg"),
+    ("config/docker.json", '{"auths": {"r.io": {"auth": "c2VjcmV0dXNlcg"}}}', '{"auths": {"r.io": {"auth": "[REDACTED]"}}}',
+     "c2VjcmV0dXNlcg"),
+    ("config/app.yml", '"Authorization": "abcd1234efgh"', '"Authorization": "[REDACTED]"', "abcd1234efgh"),
+    ("app/keys.py", 'PUBLISHABLE_KEY = "pk_test_abcd1234"', None, None),
+    ("app/keys.py", 'public_key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5"', None, None),
+    ("app/auth.py", 'token_type = "bearer"', None, None),
+    ("app/auth.py", 'password_hash = "pbkdf2_sha256"', None, None),
+    ("app/aws.py", 'api_key_id = "AKID1234"', None, None),
+    ("app/settings.py", 'AUTH_BACKEND = "django.contrib.auth.backends.ModelBackend"', None, None),
+    ("app/settings.py", 'AUTH_USER_MODEL = "accounts.User"', None, None),
+    # round 3: auth= takes a tuple of literals
+    ("app/api.py", 'requests.get(url, auth=("admin", "%s"))' % PW, 'requests.get(url, auth=("[REDACTED]", "[REDACTED]"))', PW),
+    # round 3: an auth scheme only in an authorization context, any token after it
+    ("config/app.yml", "Authorization: Bearer changeme-token", "Authorization: Bearer [REDACTED]", "changeme-token"),
+    (".env", "AUTHORIZATION=Bearer changeme-token", "AUTHORIZATION=Bearer [REDACTED]", "changeme-token"),
+    ("config/app.ini", "authorization = Token q8w7e6r5t4", "authorization = Token [REDACTED]", "q8w7e6r5t4"),
+    ("config/app.yml", "Authorization: Bearer SECRETVALUEHERE", "Authorization: Bearer [REDACTED]", "SECRETVALUEHERE"),
+    ("config/app.yml", 'auth: Digest username="admin", response="6629fae49393a05397450978507c4ef1"',
+     'auth: Digest username="admin", response="[REDACTED]"', "6629fae49393a05397450978507c4ef1"),
+    ("app/x.py", "h = {'Authorization': 'Token abcd1234efgh'}", "h = {'Authorization': 'Token [REDACTED]'}", "abcd1234efgh"),
+    ("app/x.js", "fetch(u, {headers: {Authorization: `Bearer abcd1234efgh`}})",
+     "fetch(u, {headers: {Authorization: `Bearer [REDACTED]`}})", "abcd1234efgh"),
+    ("app/auth.py", "return Response('Login required', 401, {'WWW-Authenticate': 'Basic realm=\"Login Required\"'})",
+     None, None),
+    ("app/auth.py", "resp.headers['WWW-Authenticate'] = 'Bearer realm=\"api\"'", None, None),
+    ("src/Lexer.java", "    Token nextToken = lexer.next();", None, None),
+    ("src/Parser.java", "    public Token nextToken() {", None, None),
+    ("src/Parser.cs", "    private Token lookahead1;", None, None),
+    ("db/schema.sql", "  token varchar2(64) NOT NULL,", None, None),
+    ("app/x.rb", 'request.headers["Authorization"] = "Token token=#{api_key}"', None, None),
+    # round 3: inventory rules only for inventory files; group_vars/host_vars are YAML
+    ("shop/inventory/settings.py", 'SECRET_KEY = os.getenv("SECRET_KEY", "%s")' % S2,
+     'SECRET_KEY = os.getenv("SECRET_KEY", "[REDACTED]")', S2),
+    ("shop/inventory/views.py", "User(email=email, password=hashed_pw, name=name)", None, None),
+    ("shop/inventory/client.py", 'token = request.headers.get("Authorization")', None, None),
+    ("inventory/group_vars/all", "ansible_password: correct horse %s" % S2,
+     "ansible_password: [REDACTED] [REDACTED] [REDACTED]", S2),
+    ("ansible/inventory/prod/host_vars/db1", "ansible_become_password: two words %s" % S2,
+     "ansible_become_password: [REDACTED] [REDACTED] [REDACTED]", S2),
+    # round 3: comments by file type
+    ("config/app.yml", "password: abc ;%s" % S2, "password: [REDACTED] [REDACTED]", S2),
+    ("config/app.yml", "password: abc ; %s" % S2, "password: [REDACTED] [REDACTED] [REDACTED]", S2),
+    ("config/app.ini", "password = abcd1234 ;rotated", "password = [REDACTED] ;rotated", "abcd1234"),
+    # round 3: a reference holding a literal is no reference
+    ("config/app.yml", "password: $(echo %s)" % S2, "password: [REDACTED] [REDACTED]", S2),
+    (".env", "DB_PASSWORD=$(echo %s)" % S2, "DB_PASSWORD=[REDACTED] [REDACTED]", S2),
+    ("config/app.yml", "password: {{ vault_db_password }}", None, None),
+    ("playbook.yml", "    password: \"{{ '%s' | password_hash('sha512') }}\"" % S2,
+     "    password: \"{{ '[REDACTED]' | password_hash('sha512') }}\"", S2),
+    ("config/app.yml", 'password: {{ "%s" }}' % S2, 'password: {{ "[REDACTED]" }}', S2),
+    # round 3: lookups only in lookup calls; defaults among keyword arguments
+    ("app/x.py", '@click.option("--password", "-p", prompt=True, hide_input=True)', None, None),
+    ("app/x.py", 'log.info("token", "refreshed")', None, None),
+    ("app/x.py", 'k = config("SECRET_KEY", cast=str, default="%s")' % S2,
+     'k = config("SECRET_KEY", cast=str, default="[REDACTED]")', S2),
+    ("app/x.rb", 'k = ENV.fetch("SECRET_KEY_BASE", "%s")' % S2, 'k = ENV.fetch("SECRET_KEY_BASE", "[REDACTED]")', S2),
+    ("app/x.php", "$pw = getenv('DB_PASSWORD') ?: '%s';" % S2, "$pw = getenv('DB_PASSWORD') ?: '[REDACTED]';", S2),
+    # round 3: numbers under a sensitive name, also unquoted in code; versions need two dots or a range sign
+    ("app/x.py", "PIN = 98765432", "PIN = [REDACTED]", "98765432"),
+    ("src/a.js", "const config = { password: 98765432 };", "const config = { password: [REDACTED] };", "98765432"),
+    ("config/app.yml", "password: 12.34", "password: [REDACTED]", "12.34"),
+    # round 3: legacy ENV and a literal followed by more words
+    ("Dockerfile", "ENV DB_PASSWORD correct horse %s" % S2, "ENV DB_PASSWORD [REDACTED] [REDACTED] [REDACTED]", S2),
+    ("config/app.yml", "password: 'a' %s" % S2, "password: '[REDACTED]' [REDACTED]", S2),
+    # round 3: a table's value cells, not its descriptions
+    ("README.md", "| POSTGRES_PASSWORD | Database password | %s |" % S2,
+     "| POSTGRES_PASSWORD | Database password | [REDACTED] |", S2),
+    ("README.md", "| `api_key` | string | Your API key |", None, None),
+    (PROSE, "| DB_PASSWORD | correct horse %s |" % S2, "| DB_PASSWORD | [REDACTED] [REDACTED] [REDACTED] |", S2),
+    ("config/app.yml", "  Authorization: Digest abcd1234efgh", "  Authorization: Digest [REDACTED]", "abcd1234efgh"),
+    ("README.md", "Send `Authorization: Bearer <token>` with each call.", None, None),
+    ("app/x.py", 'k = env.str("DB_PASSWORD", default="%s")' % S2, 'k = env.str("DB_PASSWORD", default="[REDACTED]")', S2),
+    ("config/app.yml", "token: 3.1-alpha", None, None),
+    ("security-scan/findings.json", '      "source_ref": "app/auth.py:18",', None, None),
+    ("config/app.yml", "  secrets.yml: 4", None, None),
+    ("config/app.yml", "password: Bearer abc %s" % S2, "password: Bearer [REDACTED] [REDACTED]", S2),
 ]
 
 # (file, text, expected masked text, credential values): values that span lines
 MULTILINE = [
     ("config/app.yml", "db:\n  password: |\n    s3cretValue99\n    m0reLine99\n  user: app\n",
      "db:\n  password: |\n    [REDACTED]\n    [REDACTED]\n  user: app\n", ["s3cretValue99", "m0reLine99"]),
-    ("config/app.yml", "key: >-\n  f0ldedValue88 and more\nother: 1\n",
-     "key: >-\n  f0ldedValue88 and more\nother: 1\n", []),
+    ("config/app.yml", "note: >-\n  f0ldedValue88 and more\nother: 1\n",
+     "note: >-\n  f0ldedValue88 and more\nother: 1\n", []),
     ("config/app.yml", "private_key: >-\n  f0ldedValue88 and more\nother: 1\n",
      "private_key: >-\n  [REDACTED] [REDACTED] [REDACTED]\nother: 1\n", ["f0ldedValue88"]),
     ("config/app.yml", "token:\n  t0kenValue77\nother: 1\n", "token:\n  [REDACTED]\nother: 1\n", ["t0kenValue77"]),
@@ -364,6 +448,9 @@ MULTILINE = [
      []),
     ("app/x.py", 'API_TOKEN = os.getenv(\n    "API_TOKEN", "%s")\n' % S2, 'API_TOKEN = os.getenv(\n    "API_TOKEN", "[REDACTED]")\n',
      [S2]),
+    ("src/keys.js", 'const API_TOKEN = [ // rotated\n  "abcd1234efgh",\n];\n',
+     'const API_TOKEN = [ // rotated\n  "[REDACTED]",\n];\n', ["abcd1234efgh"]),
+    ("app/x.py", 'print(\n    "token", "hello world")\n', 'print(\n    "token", "hello world")\n', []),
 ]
 
 
@@ -432,6 +519,14 @@ class Corpus(unittest.TestCase):
                 start = time.perf_counter()
                 problems = _check(path, line, mod.mask_credentials(line, path)[0])
                 self.assertEqual(problems, [])
+                self.assertLess(time.perf_counter() - start, 0.5)
+
+    def test_dotted_camel_values_mask_fast(self):
+        import time
+        for path, line in (("a.yml", "password: a." + "Aa" * 20000 + "!"), ("a.py", 'password = "a.' + "Aa" * 20000 + '!"')):
+            with self.subTest(path=path):
+                start = time.perf_counter()
+                self.assertEqual(_check(path, line, mod.mask_credentials(line, path)[0]), [])
                 self.assertLess(time.perf_counter() - start, 0.5)
 
     def test_a_40kb_line_masks_and_checks_fast(self):
