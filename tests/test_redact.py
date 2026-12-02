@@ -2092,6 +2092,10 @@ _TF_REGION = 'variable "region" {\n  default = "eu-west-1"\n}\n'
 _BATCH = {
     # F1: a Spring ${name:default} placeholder in a code literal under a sensitive name loses its default
     "F1": [
+        ("src/A.java", '@Value("${jwt.secret:%s}")' % S, S),
+        ("src/A.java", '@Value("${spring.datasource.password:%s}")' % S, S),
+        ("src/A.java", '@Value("${app.api-key:%s}")' % S, S),
+        ("src/A.kt", '@Value("\\${jwt.secret:%s}")' % S, S),
         ("src/A.java", '@Value("${jwt.secret}")', None),
         ("src/A.java", '@Value("${jwt.expiration:3600}")', None),
         ("src/A.java", '@Value("${server.port:8080}")', None),
@@ -2131,6 +2135,11 @@ _BATCH = {
     ],
     # F4: the default= literal of an option call whose flag literal is sensitive, on one line or up to its )
     "F4": [
+        ("cli.py", 'parser.add_argument("--password", default="%s")' % S, S),
+        ("cli.py", 'parser.add_argument("-p", "--db-password", default="%s", help="Database password")' % S, S),
+        ("cli.py", 'parser.add_argument(\n    "--db-password",\n    default="%s",\n)' % S, S),
+        ("cli.py", '@click.option("--api-key", envvar="API_KEY", default="%s")' % S, S),
+        ("cli.py", 'token: str = typer.Option("%s", "--token")' % S, S),
         ("cli.py", 'parser.add_argument("--password", help="Database password")', None),
         ("cli.py", 'parser.add_argument("--password", default=None)', None),
         ("cli.py", 'parser.add_argument("--password", default=os.environ.get("DB_PASSWORD"))', None),
@@ -2444,7 +2453,6 @@ class FrozenProbes(unittest.TestCase):
     def test_batch_shapes_mask_and_check_fast(self):
         # task-R-batch.md: each form's new path at 40 KB and 160 KB
         _assert_fast(self, [
-            _R("src/A.java", '@Value("${jwt.secret:a}") '), _R("src/A.java", "${jwt.secret:a} ", 'x = "', '"'),  # F1
             _R("db/init.sql", "ALTER USER a PASSWORD 'x' "), _R("db/init.sql", "SET PASSWORD FOR a = "),  # F2
             _R("app/m.py", "IDENTIFIED BY '", 'q = "', '"'), _R("app/m.py", "PASSWORD FOR ", 'q = "', '"'),
             _R("main.tf", 'variable "db_password" { default = "x" }\n'), _R("main.tf", 'variable "db_password" {\n'),  # F3
