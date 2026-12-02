@@ -43,6 +43,8 @@ _LOOKUP = re.compile(r"(?:\b(?:getenv|getEnv|get_env|env|config|fetch|getOrDefau
                      r"|\benviron\.setdefault|\benv\.\w+)\(\s*$")
 _CALL_ARG = re.compile(r"[ \t]*,[ \t]*(?:default[ \t]*=[ \t]*)?")
 _CALL_END = re.compile(r"([\w$.]+)[ \t]*\([ \t]*$")
+# a code line that leaves a sensitive name's value to the next line: `NAME =`, `NAME :=`, `'NAME' =>`, `NAME = \`
+_NEXT_OPEN = re.compile(r"([\w.$-]+)[\"'`]?\]?[ \t]*(?:(?<![=!<>])(?::=|=>|=)[ \t]*\\?|\\)$")
 _ARG_SEP = re.compile(r"[ \t]*,[ \t]*")
 _JOIN = re.compile(r"[ \t]*(?:\+[ \t]*)?")
 # a log, print or option call may take a name and then prose: log.info("token", "was refreshed")
@@ -856,24 +858,85 @@ def _next_line(lines, after):
     return next((j for j in after if lines[j].strip()), None)
 
 
-def value_lines(lines, i, kind, ln=None, comment=None):
+@functools.lru_cache(maxsize=4096)
+def _depths(text, comment):
+    """(net bracket depth change, lowest depth reached) over one line's code outside its literals and comment."""
+    tops = [sp for sp in literal_spans(text) if not sp[4]]
+    starts, end = [sp[0] for sp in tops], len(text)
+    for m in comment.finditer(text) if comment is not None else ():
+        k = bisect.bisect_right(starts, m.start()) - 1
+        if k < 0 or tops[k][3] <= m.start():
+            end = m.start()
+            break
+    d = low = i = 0
+    for a, _, _, e, _ in tops + [(end, 0, 0, end, 0)]:
+        for c in text[i:min(a, end)]:
+            if c in "([{":
+                d += 1
+            elif c in ")]}":
+                d -= 1
+                low = min(low, d)
+        i = max(i, e)
+        if i >= end:
+            break
+    return d, low
+
+
+def _close_line(lines, j, comment, closes):
+    """Index of the line that closes the brackets line j opens (j when it opens none, the last line when none does);
+    closes caches the whole file's answers, found in one pass on first use."""
+    if not closes:
+        closes[None], stack, d = None, [], 0
+        for k, text in enumerate(lines):
+            net, low = _depths(text.rstrip("\r\n"), comment)
+            while stack and stack[-1][1] >= d + low:
+                closes[stack.pop()[0]] = k
+            if net > 0:
+                stack.append((k, d))
+            d += net
+    return closes.get(j, len(lines) - 1) if _depths(lines[j].rstrip("\r\n"), comment)[0] > 0 else j
+
+
+def _code_end(ln):
+    return ln.text[:ln.comment].rstrip()
+
+
+def value_lines(lines, i, kind, ln=None, comment=None, closes=None):
     """(how, 0-based indices) of the lines after line i holding the multi-line value it opens under a sensitive
     name, or None: a YAML block scalar, a YAML plain scalar or sequence (config files), the string-literal lines
-    of a `(` or `[`, the lines of a triple-quoted or backtick string, or the `value:` line after `- name: NAME`.
-    In code also the line after `NAME =`, `NAME:` or `NAME = \\`, the values of a `{` mapping, and the argument
-    after a call's name argument on its own line. A mapping in a config file is no value."""
+    of a `(` or `[` through its close, the lines of a triple-quoted or backtick string, or the `value:` line after
+    `- name: NAME`. In code also the value after a line ending in `NAME =`, `:=`, `=>` or a backslash (the next line,
+    through the bracket it opens and the lines a backslash joins), and the arguments after a call's name argument on
+    its own line (a lookup call's through its close). A mapping is no value: its lines are judged by their own keys."""
     ln = ln or _Line(lines[i].rstrip("\r\n"), comment, _code(kind, lines[i]))
-    line, after = ln.text, range(i + 1, len(lines))
+    line, after, closes = ln.text, range(i + 1, len(lines)), {} if closes is None else closes
     pair = _PAIR_NAME.match(line)
     if pair and _sensitive(pair.group(2), ln.code):
         j = _next_line(lines, after)
         return (("pair", None), [j]) if j is not None and _PAIR_VALUE.match(lines[j]) else None
-    arg = _ARG_LINE.fullmatch(line[:ln.comment].rstrip())
+    code = ln.code and kind not in ("shell", "make")
+    arg = _ARG_LINE.fullmatch(_code_end(ln))
     if arg and _sensitive(arg.group(2), ln.code) and ln.code:  # getenv(\n "API_TOKEN",\n "default")
-        before = next((lines[j] for j in range(i - 1, -1, -1) if lines[j].strip()), "")
-        call = _CALL_END.search(before, max(0, len(before) - 200)) if before.rstrip().endswith("(") else None
+        b = next((j for j in range(i - 1, -1, -1) if lines[j].strip()), None)
+        before = _code_end(_Line(lines[b].rstrip("\r\n"), comment)) if b is not None else ""
+        call = _CALL_END.search(before, max(0, len(before) - 200))
         j = _next_line(lines, after)
-        return (("arg", call.group(1)), [j]) if call and j is not None else None
+        if not call or call.group(1) in _KEYWORDS or j is None:
+            return None
+        if _LOOKUP.search(call.group(1) + "("):  # every literal through the call's close
+            return ("lookup", None), list(range(i + 1, _close_line(lines, b, comment, closes) + 1))
+        return ("arg", call.group(1)), [j]
+    tail = _code_end(ln)[-200:]
+    opener = _NEXT_OPEN.search(tail) if code and tail.endswith(("=", "=>", "\\")) else None
+    if opener and _sensitive(opener.group(1), True):  # const API_TOKEN =\n "x";  API_KEY = \\n "a" \\n "b"
+        held, j = [], _next_line(lines, after)
+        while j is not None:
+            k = _close_line(lines, j, comment, closes)
+            held += range(j, k + 1)
+            if not lines[k].rstrip().endswith("\\"):
+                break
+            j = _next_line(lines, range(k + 1, len(lines)))
+        return ("next", None), held
     last = None
     for last in _keys(ln, _OP_PLAIN):
         pass
@@ -887,7 +950,6 @@ def value_lines(lines, i, kind, ln=None, comment=None):
         quote = line[opened[0]:opened[1]].lstrip("bBrRuUfF")
         j = next((j for j in after if quote in lines[j]), len(lines) - 1)
         return ("triple", quote), list(range(i + 1, j + 1))
-    code = ln.code and kind not in ("shell", "make")
     if op.group("op") == ":" and (_BLOCK.fullmatch(rest) or not code and _BLOCK.fullmatch(rest.split(" ", 1)[0])):
         held = []
         for j in after:
@@ -897,19 +959,8 @@ def value_lines(lines, i, kind, ln=None, comment=None):
                 held.append(j)
         return ("block", None), held
     if rest in ("(", "["):
-        closer = ")" if rest == "(" else "]"
-        j = next((j for j in after if lines[j].strip().startswith(closer)), len(lines))
-        return ("strings", None), [k for k in range(i + 1, j) if _literal_only(lines[k].rstrip("\r\n"), comment)]
-    if rest == "\\" and code:  # API_KEY = \ then "x" on the next line
-        j = _next_line(lines, after)
-        return (("strings", None), [j]) if j is not None and _literal_only(lines[j].rstrip("\r\n"), comment) else None
-    if rest == "{" and code:  # API_KEYS = { "prod": "x" }: the mapping's values
-        j = next((j for j in after if lines[j].strip().startswith("}") and _indent(lines[j]) <= _indent(line)),
-                 len(lines))
-        return ("mapping", None), list(range(i + 1, j))
-    if not rest and code:  # const API_TOKEN =\n "x";  password:\n "x",
-        j = _next_line(lines, after)
-        return (("next", None), [j]) if j is not None else None
+        k = _close_line(lines, i, comment, closes)
+        return ("strings", None), [j for j in range(i + 1, k + 1) if _literal_only(lines[j].rstrip("\r\n"), comment)]
     if not rest and kind in ("config", "strict"):
         held = []
         for j in after:
@@ -947,15 +998,8 @@ def _value_edits(ln, how):
     if how[0] == "arg":  # the default after a name argument, unless a log or option call's prose
         sp = ln.at.get(lead)
         return [(sp[1], sp[2])] if sp in tops and not (_LOGGY.search(how[1]) and " " in t[sp[1]:sp[2]]) else []
-    if how[0] == "mapping":  # "key": "value", 'key' => 'value': the literal after a colon, arrow or equals sign
-        out = []
-        for sp in tops:
-            j = sp[0] - 1
-            while j >= 0 and t[j] in " \t":
-                j -= 1
-            if j >= 0 and t[j] in ":=>":
-                out.append((sp[1], sp[2]))
-        return out
+    if how[0] == "lookup":  # a lookup call's literal arguments after its name argument
+        return [(sp[1], sp[2]) for sp in tops]
     if how[0] == "next":  # a literal leading the line and those joined to it, else the one after a fallback
         out, j = [], lead
         while j in ln.at and ln.at[j] in tops:
@@ -984,7 +1028,7 @@ def _pem_inline(line):
 
 def _mask_lines(lines, kind, comment=None):
     """(masked lines, a PEM body line None, aligned with lines; number of masks) for lines without line ends."""
-    out, count, i, pending, call = [None] * len(lines), 0, 0, {}, False
+    out, count, i, pending, call, closes = [None] * len(lines), 0, 0, {}, None, {}
     while i < len(lines):
         line, inline = _pem_inline(lines[i])
         count += inline
@@ -1009,17 +1053,18 @@ def _mask_lines(lines, kind, comment=None):
                 i = j
             continue
         ln = _Line(line, comment, _code(kind, line))
-        if i in pending:
-            edits = _value_edits(ln, pending[i])
-        else:
-            edits = _edits(ln, kind, call and call.group(1))
-            opened = value_lines(lines, i, kind, ln, comment)
-            if opened:
-                pending.update((j, opened[0]) for j in opened[1])
+        edits = _edits(ln, kind, call)
+        for how in pending.get(i, ()):  # a multi-line value only adds masks to the line's own
+            edits += _value_edits(ln, how)
+        opened = value_lines(lines, i, kind, ln, comment, closes)
+        for j in opened[1] if opened else ():
+            pending.setdefault(j, []).append(opened[0])
         out[i], n = _apply(line, edits)
         count += n
-        # a call's arguments may start on the next line
-        call = _CALL_END.search(line, max(0, len(line) - 200)) if line.rstrip().endswith("(") else None
+        # a call's arguments may start on the next line; a keyword opens no call
+        c = _code_end(ln)
+        m = _CALL_END.search(c, max(0, len(c) - 200))
+        call = m.group(1) if m and m.group(1) not in _KEYWORDS else None
         i += 1
     return out, count
 

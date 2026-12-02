@@ -467,7 +467,6 @@ class CaptureTests(unittest.TestCase):
         self.assertEqual(mod._mask_snippets(rec, mod._source_reader(self.work)), 1)
         self.assertEqual(rec["code_snippet"], [["    [REDACTED]"], {"a": "    [REDACTED]", "b": [{"c": "    [REDACTED]"}]}, 5])
 
-    @unittest.expectedFailure  # task-R-fix5.md N1 (reviewer probe rr5/f_e2e.py)
     def test_probe_value_under_an_if_colon_masked(self):
         s = self.S
         target = self._probe_target({"app/settings.py": 'import os\n\nif not settings.SECRET_KEY:\n    settings.SECRET_KEY = "%s"\n' % s})

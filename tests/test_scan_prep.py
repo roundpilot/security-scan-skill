@@ -385,7 +385,6 @@ class ScanPrepTests(unittest.TestCase):
         found = list(mod._match_values(text, "app/settings.py"))
         self.assertEqual([(line, val, held) for line, _, val, held in found], [(1, "abcd1234efgh", [1])])
 
-    @unittest.expectedFailure  # task-R-fix5.md N1.2
     def test_lead_value_never_a_mapping_key(self):
         # a `{` mapping opens no multi-line value, so its first key is never hashed as the value
         found = list(mod._match_values('API_KEYS = {\n    "prod": "abcd1234efgh",\n}\n', "app/settings.py"))

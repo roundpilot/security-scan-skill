@@ -560,11 +560,12 @@ MULTILINE = [
      'API_TOKENS = [\n    "[REDACTED]",  # rotated from "old"\n]\n', ["abcd1234efgh"]),
     ("app/settings.py", 'SECRET = (\n    "abcd1234efgh"  # was "x9"\n)\n', 'SECRET = (\n    "[REDACTED]"  # was "x9"\n)\n',
      ["abcd1234efgh"]),
-    # round 4: a value on the line after its name, a backslash, a mapping in code, a call's name argument
+    # round 4: a value on the line after its name, a backslash, a call's name argument
     ("src/a.ts", 'const apiToken =\n  "abcd1234efgh";\n', 'const apiToken =\n  "[REDACTED]";\n', ["abcd1234efgh"]),
     ("app/x.py", 'API_KEY = \\\n    "abcd1234efgh"\n', 'API_KEY = \\\n    "[REDACTED]"\n', ["abcd1234efgh"]),
-    ("app/x.py", 'API_KEYS = {\n    "prod": "abcd1234efgh",\n    "dev": os.environ["K"],\n}\nOTHER = "x"\n',
-     'API_KEYS = {\n    "prod": "[REDACTED]",\n    "dev": os.environ["K"],\n}\nOTHER = "x"\n', ["abcd1234efgh"]),
+    # task-R-fix5.md N1.2: a mapping opens no value; each of its lines is judged by its own key
+    ("app/x.py", 'API_KEYS = {\n    "prod_token": "abcd1234efgh",\n    "dev": os.environ["K"],\n}\nOTHER = "x"\n',
+     'API_KEYS = {\n    "prod_token": "[REDACTED]",\n    "dev": os.environ["K"],\n}\nOTHER = "x"\n', ["abcd1234efgh"]),
     ("src/a.php", "define(\n    'DB_PASSWORD',\n    'abcd1234efgh'\n);\n", "define(\n    'DB_PASSWORD',\n    '[REDACTED]'\n);\n",
      ["abcd1234efgh"]),
     ("app/x.py", 'print(\n    "token",\n    "hello world",\n)\n', 'print(\n    "token",\n    "hello world",\n)\n', []),
@@ -1922,28 +1923,14 @@ PROBE_XFAIL = [
     ('config/a.yml', 'password: "{{ a }} {{ pw | default(\'%s\') }}"' % S),
     ('config/a.yml', "password: {{ a }} {{ '%s' }}" % S),
     ('config/a.yml', 'password: "Bearer {{ pw | default(\'%s\') }}"' % S),
-    ('app/x.py', 'if user.password:\n    k = "sk_live_%s"' % S),
-    ('app/x.py', 'SECRET_KEY =\n    os.getenv("SECRET_KEY", "%s")' % S),
-    ('app/x.py', 'x = os.environ.get(\n    "SECRET_KEY",\n    default="%s"\n)' % S),
-    ('app/x.py', 'x = os.getenv(  # fallback\n    "SECRET_KEY", "%s")' % S),
-    ('src/a.js', 'API_KEY = \\\n  "%s";' % S),
-    ('app/x.py', 'API_KEY = \\\n  "%s" \\\n  "%s"' % (S[:6], S[6:])),
     ('app/x.py', 'headers = {"Authorization": "Bearer %s"%token}'),
     ('app/x.py', 'password = "%s"%pw'),
     ('.github/workflows/ci.yml', '          Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}'),
-    ('app/x.py', 'return (\n    "password", "email"\n)'),
     ('app/x.py', 'link = "mailto:user@example.com"'),
     ('README.md', 'See templates/secrets.j2:4 for the value.'),
     ('README.md', 'Set DB_PASSWORD=${DB_PASSWORD} locally'),
     ('README.md', 'Set DB_PASSWORD=true locally'),
     ('src/main/resources/ctx.xml', '<property name="password" value="${db.pw}"/>'),
-    ('app/settings.py', "JWT_AUTH = {\n    'JWT_VERIFY': False,\n    'JWT_ALGORITHM': 'none',\n    'JWT_AUTH_HEADER_PREFIX': 'JWT',\n    'JWT_EXPIRATION_DELTA': datetime.timedelta(days=3650),\n}"),
-    ('src/config.js', 'module.exports.auth = {\n  algorithm: "none",\n  expiresIn: "100y",\n  issuer: "app",\n};'),
-    ('src/a.js', 'const auth = {\n  type: "oauth2",\n  flow: "implicit",\n  authorizationUrl: "https://x/authorize",\n};'),
-    ('app/x.py', 'AUTH0 = {\n    "domain": "x.auth0.com",\n    "algorithms": "HS256",\n}'),
-    ('app/x.py', 'class PasswordResetForm:\n    """Reset a user password by email."""\n    pass'),
-    ('app/x.py', 'class TokenAuth:\n    "docstring"'),
-    ('app/x.py', 'for token in tokens:\n    "x"'),
     ('app/config.py', 'ACCESS_TOKEN_EXPIRE_MINUTES = 30'),
     ('app/config.py', 'TOKEN_LIFETIME_DAYS = 3650'),
     ('app/config.py', 'MAX_PASSWORD_ATTEMPTS = 1000000'),
@@ -1959,33 +1946,6 @@ PROBE_XFAIL = [
     ('app/x.py', 'r.headers.set("X-Auth-User", "admin")'),
     ('pom.xml', '<property name="password" value="${db.pw}"/>'),
     ('app/x.py', 'KEY = "%s"' % S5),
-    ('src/auth.js', 'const auth = {\n  token: process.env.GH_TOKEN || "%s",\n};' % GH),
-    ('src/auth.js', 'const auth = {\n  password: getPw() ?? "%s",\n};' % S5),
-    ('app/settings.py', 'JWT_AUTH = {\n    "JWT_SECRET_KEY": os.environ.get("JWT_SECRET", "%s"),\n}' % S5),
-    ('app/settings.py', 'AUTH0 = {\n    "domain": "x.auth0.com",\n    "headers": {"X-Api-Key": API_KEY or "%s"},\n}' % S5),
-    ('src/a.js', 'const auth = {\n  // password: "%s"\n};' % S5),
-    ('src/a.js', 'const API_TOKEN =\n  getToken(); const DB_PASSWORD = "%s";' % S5),
-    ('app/x.py', 'password:\n    x = requests.get(u, headers={"Authorization": "Bearer %s"})' % S5),
-    ('app/x.py', 'class TokenAuth:\n    API_KEY = "%s"' % S5),
-    ('app/x.py', 'class PasswordConfig:\n    password = "%s"' % S5),
-    ('app/x.py', 'class Credentials:\n    token = "%s"\n    user = "a"' % S5),
-    ('app/x.py', 'class TokenAuth:\n    url = "https://u:%s@x/"' % S5),
-    ('app/x.py', 'class SecretsConfig:\n    github = "%s"' % GH),
-    ('app/x.py', 'if token:\n    headers = {"Authorization": "Bearer %s"}' % S5),
-    ('app/x.py', 'for token in tokens:\n    requests.get(u, auth=("a", "b"), headers={"X-Api-Key": "%s"})' % S5),
-    ('app/x.py', 'try:\n    pass\nexcept AuthError:\n    password = "%s"' % S5),
-    ('app/x.py', 'if not api_key:\n    api_key = "%s"' % S5),
-    ('app/x.py', 'if not password:\n    password = "%s"' % S5),
-    ('app/settings.py', 'CREDENTIALS = {\n    "aws": {"key": os.getenv("AWS_KEY", "%s")},\n}' % AKIA),
-    ('app/settings.py', 'credentials = {\n    "stripe": stripe_key or "%s",\n}' % LIVE),
-    ('app/settings.py', 'if not settings.SECRET_KEY:\n    settings.SECRET_KEY = "%s"' % S5),
-    ('app/settings.py', 'if not SECRET_KEY:\n    SECRET_KEY = "%s"' % S5),
-    ('app/x.py', 'if not token:\n    token = os.getenv("TOKEN", "%s")' % S5),
-    ('app/x.py', 'if api_key:\n    client = Client(api_key="%s")' % S5),
-    ('config/x.rb', 'AUTH = {\n  token: ENV.fetch("TOKEN", "%s"),\n}' % S5),
-    ('src/a.js', 'const auth = {\n  headers: { "X-Api-Key": key || "%s" },\n};' % S5),
-    ('app/x.py', 'match kind:\n    case API_TOKEN:\n        "plain"'),
-    ('src/a.php', "$cfg = [\n    'password' =>\n        '%s',\n];" % S),
     ('src/a.html', '<input name="password" value={x}/>'),
     ('config/a.yml', 'Authorization: Bearer {{ token }}'),
     ('config/a.yml', 'db_password: "{{ a }}{{ b | default(\'%s\') }}"' % S),
@@ -2023,6 +1983,10 @@ PROBE_DEFERRED = [
     ('src/a.go', 'var authConfig = map[string]string{\n\t"token": os.Getenv("T") + "%s",\n}' % S5),
     ('src/a.js', 'const API_KEYS = {\n  prod: process.env.K || "%s",\n};' % S5),
     ('app/x.py', 'def get_token(self):\n    return "%s"' % S5),
+    # task-R-fix5.md N1: a mapping opens no value (its non-sensitive keys leak); a line-ending `:` in code opens none
+    ('app/x.py', 'API_KEYS = {\n    "prod": "%s",\n}\n' % S),
+    ('app/settings.py', 'CREDENTIALS = {\n    "aws": "%s"}' % S),
+    ('src/a.js', 'const config = {\n  password:\n    "%s",\n};\n' % S),
     ('app/x.py', 'password = str("%s")' % S),
     ('src/main.rs', 'let password = String::from("%s");' % S),
     ('src/A.java', 'String password = new String("%s");' % S),
@@ -2254,6 +2218,29 @@ class FrozenProbes(unittest.TestCase):
             with self.subTest(path=path, line=line[:30], size=len(line)):
                 self.assertTrue(accepted)
                 self.assertLess(elapsed, 0.5 if len(line) <= 40000 else 2.0)
+
+    def test_context_line_keeps_each_rows_verdict(self):
+        # task-R-fix5.md N1.5: a line before a row never changes it (a secret stays masked, other rows unchanged)
+        contexts = ["if not password:", "if user.password:", "class Credentials:", "except AuthError:", "if token:",
+                    "CREDENTIALS = {", "credentials = {", "const auth = {", 'JWT_AUTH = {"retries": 3}']
+        values = ["password = (", "SECRET_KEY = \\"]  # values themselves: only before a row that starts with a literal
+        # after a value line a row's leading literal is that value, masked whole however plain (L4)
+        valued = {"    \"django.contrib.auth.hashers.MD5PasswordHasher\",", '"""Bearer tokens expire after an hour."""'}
+        rows = [(p, t, s) for p, t, _, s in CORPUS + MULTILINE] + [(p, t, s) for _, p, t, s in PROBES]
+
+        def verdict(path, text, masked, secret):
+            secrets = secret if isinstance(secret, list) else [secret] if secret else []
+            return any(_leaks(s, masked) for s in secrets) if secrets else masked != text
+        for path, text, secret in rows:
+            if not (path or "").endswith((".py", ".js", ".yml")):
+                continue
+            want = verdict(path, text, _mask(path, text)[0], secret)
+            bare = mod._literal_only(text.split("\n", 1)[0])
+            for context in contexts + (values if bare and text not in valued else []):
+                head, _, masked = _mask(path, context + "\n" + text)[0].partition("\n")
+                with self.subTest(path=path, text=text[:60], context=context):
+                    self.assertEqual(head, context)
+                    self.assertEqual(verdict(path, text, masked, secret), want)
 
     @unittest.skip("task-R-fix5.md N2: quadratic until each literal and word is consumed once")
     def test_rr5_perf_shapes_mask_and_check_fast(self):
