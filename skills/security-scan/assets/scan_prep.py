@@ -210,7 +210,7 @@ def _later_value(lines: list, n: int, kind: str):
 
 def _match_values(text: str, path=None):
     """Yield (1-based line, pattern, value, 0-based lines that hold the value) for each secret-like match."""
-    lines, pem, kind = text.splitlines(), set(), _kind(path)
+    lines, pem, kind = text.splitlines(), set(), _kind(path, text)
     for n, line in enumerate(lines, 1):
         if n - 1 in pem:
             continue

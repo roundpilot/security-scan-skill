@@ -347,6 +347,12 @@ class ScanPrepTests(unittest.TestCase):
                                                "other: 1"])
         self.assertNotIn("p4ssValue66", json.dumps(leads))
 
+    def test_lead_values_read_with_the_shebang(self):
+        text = "password:\n  hunter2hunter2\n"
+        plain = [v for _, _, v, _ in mod._match_values(text, "deploy/config")]
+        shell = [v for _, _, v, _ in mod._match_values("#!/bin/sh\n" + text, "deploy/config")]
+        self.assertEqual((plain, shell), (["hunter2hunter2"], [""]))
+
     def test_each_blob_masked_once(self):
         body = "A_TOKEN = 'abcd1234efgh'\nB_TOKEN = 'ijkl5678mnop'\nC_SECRET = 'qrst9012uvwx'\n"
         root = self._history_repo("settings.py", body)
