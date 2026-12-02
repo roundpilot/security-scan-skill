@@ -2460,6 +2460,8 @@ class FrozenProbes(unittest.TestCase):
             ("main.tf", lambda n: _rep('variable "db_password" {\n', n // 2) + _rep("}\n", n // 2)),
             _R("src/a.ts", 'const apiToken: string =\n  "x";\n'), _R("app/s.py", "SECRET_KEY: str = \\\n"),  # F5
             _R("src/a.ts", "x: " * 60 + "=\n"),
+            _R("app/x.py", "password=", 'x = "', '"'), _R("app/x.py", "token:", 'x = "', '"'),  # a glued run in one literal
+            _R("src/a.js", "password=", 'x = "', '"'), _R("src/a.js", "token:", 'x = "', '"'),
         ])
 
     def test_context_line_keeps_each_rows_verdict(self):

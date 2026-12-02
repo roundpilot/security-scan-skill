@@ -754,6 +754,7 @@ def _edits(ln, kind, after_call=None):
         if words and (len(words) < 3 or "=" in words[1]):
             scheme(sp[1], sp[2])
     # rule 3: NAME=token or NAME: token inside a literal
+    reach = (None, -1)  # the literal and token end of rule 3's last whole mask
     for m in ln.names:
         sp = ln.inner(m.start())
         op = _INNER_OP.match(t, m.end(), sp[2]) if sp is not None and m.end() <= sp[2] else None
@@ -762,6 +763,8 @@ def _edits(ln, kind, after_call=None):
         p, authz = op.end(), _authz(m.group())
         if inner_lit(p, sp, authz):
             continue
+        if sp is reach[0] and p < reach[1] and not _SCHEME.fullmatch(t, p, reach[1]):
+            continue  # a tail of a token masked whole already: each glued run walked once
         e = ln.token_end(p)
         word = t[p:e]
         if _SCHEME.fullmatch(word) and authz:  # "X-Auth: Bearer x": the credential after the scheme
@@ -772,7 +775,9 @@ def _edits(ln, kind, after_call=None):
             if e < q < sp[2]:
                 tok(q, ln.token_end(q), check=False)
         elif word and not _placeholder(word.split("&")[0], sql=True) and word.strip("\"'`(){}[],;+") not in ("", MARK):
+            k = len(edits)
             tok(p, e)
+            reach = (sp, e) if len(edits) > k and edits[-1][0] == p else reach
     # name/value pairs, XML elements, #define, command-line flags: every file type
     for m in _PAIR.finditer(t) if "value" in t.lower() else ():
         if _sensitive(m.group(2), ln.code) and (not ln.code or m.end() in ln.at):  # in code an unquoted value is code
