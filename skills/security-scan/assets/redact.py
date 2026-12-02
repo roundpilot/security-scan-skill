@@ -29,6 +29,7 @@ _OP_CODE = re.compile(r"(?:\[\w*\])?\]?(?:\s*:\s*[^=;,(){}\"`\n]{1,60}?(?=\s*=(?
                       r"[ \t]*(?P<op>:=|===|!==|==|!=|=>|=|:(?!:))[ \t]*")
 _OP_PLAIN = re.compile(r"\]?[*_~]*[ \t]*(?P<op>:=|=(?![=>])|:(?!:))[ \t]*")
 _PAIR_WORD = re.compile(r"[\w.$-]+=")
+_VERBS = {"pass", "pin", "pwd", "auth", "oauth", "authorization", "key", "keys"}  # in prose a word, not a name
 _PROSE_NEXT = re.compile(r"[ \t]+(?:(?:is|was|to|as|be|=)[ \t]+)?", re.I)
 _PROSE_STOP = frozenset("in on at from to for of and or but which that with by as the a an if when so then it this its into "
                         "via per after before until where while because has have had not is are was were be been can could "
@@ -770,7 +771,7 @@ def _edits(ln, kind, after_call=None):
                     e, k = ln.ws[k][1], k + 1
             for m in ln.names:  # the api_key ab12cd34 was rotated, password 'x' is hardcoded, sets `token` to `x`
                 sp = ln.inner(m.start())
-                if sp is not None and (sp[4] or (m.start(), m.end()) != (sp[1], sp[2])):
+                if sp is not None and (sp[4] or (m.start(), m.end()) != (sp[1], sp[2])) or m.group().lower() in _VERBS:
                     continue
                 w = _PROSE_NEXT.match(t, sp[3] if sp is not None else m.end())
                 p = w.end() if w else n

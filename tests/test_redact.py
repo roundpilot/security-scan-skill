@@ -508,6 +508,8 @@ CORPUS = [
     (PROSE, "The password is hashed with bcrypt.", None, None),
     (PROSE, "the `password` field is required", None, None),
     (PROSE, "The token expires after 3600 seconds.", None, None),
+    (PROSE, "pass `user_input2` to `eval` and pin `v1.2.3`", None, None),  # pass, pin: verbs in prose
+    ("README.md", "the OAuth `state1` parameter is not checked", None, None),
     # round 4 O4: a file name with any known extension names no credential
     (PROSE, "see src/auth.cpp:18 and db/auth.sql:10", None, None),
     ("app/x.py", 'REF = "infra/secrets.tf:4"', None, None),
