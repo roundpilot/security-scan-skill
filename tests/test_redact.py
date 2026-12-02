@@ -494,6 +494,13 @@ CORPUS = [
     ("Makefile", "export DB_PASSWORD=$(echo secret123)", "export DB_PASSWORD=[REDACTED] [REDACTED]", "secret123"),
     # round 4: emphasis between a config key and its colon
     ("config/app.yml", "  **password**: %s" % S2, "  **password**: [REDACTED]", S2),
+    # round 4 L6: a template's literals are values, except the arguments of a lookup or a hash filter
+    ("config/app.yml", "password: \"{{ pw | default('%s', true) }}\"" % S2,
+     "password: \"{{ pw | default('[REDACTED]', true) }}\"", S2),
+    ("config/app.yml", "password: \"{{ lookup('env', 'DB_PASSWORD') | default('%s') }}\"" % S2,
+     "password: \"{{ lookup('env', 'DB_PASSWORD') | default('[REDACTED]') }}\"", S2),
+    ("config/app.yml", "password: {{ a }} %s {{ 'b' }}" % S2,
+     "password: [REDACTED] [REDACTED] [REDACTED] [REDACTED] [REDACTED] [REDACTED] [REDACTED]", S2),
     # round 4 O4: a file name with any known extension names no credential
     (PROSE, "see src/auth.cpp:18 and db/auth.sql:10", None, None),
     ("app/x.py", 'REF = "infra/secrets.tf:4"', None, None),
@@ -1623,9 +1630,6 @@ PROBE_XFAIL = [
     (PROSE, 'the token %s is committed' % S),
     (PROSE, 'sets `password` to `%s`' % S),
     (PROSE, 'sets password to "%s"' % S),
-    ('config/app.yml', 'password: "{{ db_password | default(\'%s\') }}"' % S),
-    ('config/app.yml', 'password: "{{ lookup(\'env\', \'DB_PASS\') | default(\'%s\', true) }}"' % S),
-    ('config/app.yml', 'password: "{{ lookup(\'env\', \'DB_PASSWORD\') }}"'),
 ]
 # accepted: forms deferred in task-R-fix2.md (positional credentials, initialisers, Terraform defaults, split
 # JSON pairs, whitespace .properties, list items, JS regex literals)

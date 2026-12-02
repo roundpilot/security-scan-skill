@@ -81,8 +81,9 @@ _ENUMS = {"true", "false", "yes", "no", "on", "off", "enabled", "disabled", "non
 _REFERENCE = re.compile(r"\$(?:[A-Z_][A-Z0-9_]*|[a-z_][a-z0-9_]*|\d)|\$\{[A-Za-z_]\w*(?::?[-=?+])?\}"
                         r"|\$?\{\{[^{}'\"]*\}\}")
 _DEFAULTED = re.compile(r"\$\{[A-Za-z_]\w*:?[-=?+](?P<d>[^{}]+)\}")
-_TEMPLATE = re.compile(r"\s*\$?\{\{.*\}\}\s*", re.S)
+_TEMPLATE = re.compile(r"\s*\$?\{\{(?:(?!\}\}).)*\}\}\s*", re.S)  # one {{ }} block
 _INNER_LITERAL = re.compile(r"(['\"])((?:\\.|(?!\1).)*)\1")
+_TEMPLATE_ARGS = {"lookup", "query", "q", "env", "password_hash", "hash"}  # their arguments name a source or a method
 _EVIDENCE = re.compile(r"(?:\./|\.\./|~/|[A-Za-z]:[\\/])\S*|/[^/\s]+(?:/[^/\s]*)+"
                        r"|(?:[\^~]|[<>]=?|=)?\d+(?:\.\d+){2,}(?:-(?:alpha|beta|rc|pre|dev|preview)(?:\.?\d+)*)?"
                        r"|\d+\.\d+-(?:alpha|beta|rc|pre|dev|preview)(?:\.?\d+)*"
@@ -387,6 +388,31 @@ def _placeholder(text, sql=False):
     return bool(_PLACEHOLDER.fullmatch(text) or sql and _SQL_PLACEHOLDER.fullmatch(text))
 
 
+def _template_values(body):
+    """(start, end) of each literal's contents in a {{ }} template that holds a value: any but the arguments of
+    lookup(), query(), env() or a hash filter ({{ lookup('env', 'X') | default('value') }})."""
+    out, calls, i, lits = [], [], 0, {m.start(): m for m in _INNER_LITERAL.finditer(body)}
+    while i < len(body):
+        m = lits.get(i)
+        if m:
+            if not (calls and calls[-1] in _TEMPLATE_ARGS):
+                out.append(m.span(2))
+            i = m.end()
+            continue
+        if body[i] == "(":
+            j = i
+            while j > 0 and body[j - 1] in " \t":
+                j -= 1
+            k = j
+            while k > 0 and (body[k - 1].isalnum() or body[k - 1] in "_."):
+                k -= 1
+            calls.append(body[k:j].rsplit(".", 1)[-1].lower())
+        elif body[i] == ")" and calls:
+            calls.pop()
+        i += 1
+    return out
+
+
 def _evidence(value):
     """True for a value that is no secret and that a reader needs: an enum, a reference ($VAR, ${VAR}, {{ x }},
     $(cmd) of paths and flags), a path, a version or a dotted identifier."""
@@ -429,10 +455,7 @@ def _edits(ln, kind, after_call=None):
             return
         if check:
             if "{{" in body and _TEMPLATE.fullmatch(body) and re.search(r"[\"']", body):
-                for m in _INNER_LITERAL.finditer(body):  # {{ 'x' | password_hash('sha512') }}: the value, not the args
-                    a, b = s + m.start(2), s + m.end(2)
-                    if b > a and t[a:b] != MARK and not body[:m.start()].rstrip().endswith("("):
-                        edits.append((a, b))
+                edits.extend((s + a, s + b) for a, b in _template_values(body) if b > a and body[a:b] != MARK)
                 return
             d = _DEFAULTED.fullmatch(body)
             if d:  # ${NAME:-default}: the reference stays, a literal default goes
