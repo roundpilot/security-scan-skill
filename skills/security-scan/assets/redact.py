@@ -50,6 +50,8 @@ _CALL_END = re.compile(r"([\w$.]+)[ \t]*\([ \t]*$")
 _NEXT_OPEN = re.compile(r"([\w.$-]+)[\"'`]?\]?[ \t]*(?:(?<![=!<>])(?::=|=>|=)[ \t]*\\?|\\)$")
 _KEY_COLON = re.compile(r"\s*[\"'`]?([\w$-]+)[\"'`]?[ \t]*:")
 _LEAD_CALL = re.compile(r"\s*([\w$.]+)[ \t]*\(")
+# a non-call lookup: process.env.NAME, process.env["NAME"], os.environ["NAME"], ENV["NAME"]
+_LEAD_ENV = re.compile(r"\s*(?:process\.env(?:\.\w+|\[[\"']\w+[\"']\])|(?:os\.)?environ\[[\"']\w+[\"']\]|ENV\[[\"']\w+[\"']\])")
 _ARG_SEP = re.compile(r"[ \t]*,[ \t]*")
 _JOIN = re.compile(r"[ \t]*(?:\+[ \t]*)?")
 # a log, print or option call may take a name and then prose: log.info("token", "was refreshed")
@@ -1058,6 +1060,9 @@ def _next_value(lines, j, comment, closes):
         name = next(((x, sp[0]) for x in held for sp in literal_spans(lines[x].rstrip("\r\n"))
                      if not sp[4] and (x > j or sp[0] >= call.end())), None)
         return ("lookup", name), held
+    env = _LEAD_ENV.match(text)
+    if env:  # the looked-up name stays; a fallback literal after it is masked
+        return ("lookup", next(((j, sp[0]) for sp in literal_spans(text) if not sp[4] and sp[0] < env.end()), None)), [j]
     held = []
     while j is not None:
         spans = literal_spans(text)

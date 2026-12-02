@@ -2098,14 +2098,8 @@ def _frozen_rows():
 
 
 PROBES = _frozen_rows()
-# rows a round has yet to fix, each failing until its fix lands (task-R-breaker-2.md)
-PROBE_XFAIL = [
-    ('src/a.js', "const secret =\n  process.env.S || '%s';\n" % S),
-    ('src/a.js', "const secret =\n  process.env.S ?? '%s';\n" % S),
-    ('src/a.js', "const secret =\n  process.env['S'] || '%s';\n" % S),
-    ('app/x.py', 'SECRET_KEY = \\\n    os.environ["S"] or "%s"\n' % S),
-    ('config/x.rb', 'secret =\n  ENV["S"] || "%s"\n' % S),
-]
+# rows a round has yet to fix, each failing until its fix lands (none left after task-R-breaker-2.md)
+PROBE_XFAIL = []
 # accepted: forms deferred in task-R-fix2.md (positional credentials, initialisers, Terraform defaults, split
 # JSON pairs, whitespace .properties, list items, JS regex literals)
 PROBE_DEFERRED = [
