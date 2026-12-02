@@ -242,6 +242,39 @@ class CaptureTests(unittest.TestCase):
         self.assertEqual(got[7], 'CORRECTED: code_snippet: quotes it -> "password: [REDACTED] [REDACTED]"')
         self.assertNotIn(pw, json.dumps(self.rec()))
 
+    def test_snippets_masked_against_the_target_file(self):
+        import subprocess
+        target, pw = os.path.join(self.tmp.name, "target"), "s3cret" + "Value99"
+        os.makedirs(os.path.join(target, "config"))
+        src = "db:\n  password: |\n    %s\n  user: app\n" % pw
+        for name in ("app.yml", "old.yml"):
+            with open(os.path.join(target, "config", name), "w", encoding="utf-8", newline="\n") as f:
+                f.write(src)
+
+        def git(*args):
+            return subprocess.run(["git", "-C", target, "-c", "user.name=t", "-c", "user.email=t@t"] + list(args),
+                                  capture_output=True, text=True, check=True).stdout.strip()
+        git("init", "-q")
+        git("add", ".")
+        git("commit", "-q", "-m", "c1")
+        commit = git("rev-parse", "HEAD")
+        os.remove(os.path.join(target, "config", "old.yml"))  # gone at HEAD: read from the commit
+        with open(os.path.join(self.work, "scan-prep.json"), "w", encoding="utf-8") as f:
+            json.dump({"target_path": target}, f)
+        cands = [{"file": "config/app.yml", "line_start": 3, "line_end": 3, "code_snippet": "    " + pw, "title": "t"},
+                 {"file": "config/old.yml", "commit": commit, "line_start": 2, "line_end": 3, "title": "t",
+                  "code_snippet": "  password: |\n    " + pw}]
+        body = json.dumps({"candidates": cands, "held_back": ""})
+        self.run_hook(handback("security-scan:s4", "```json\n" + body + "\n```"))
+        got = [c["code_snippet"] for c in self.rec()["result"]["candidates"]]
+        self.assertEqual(got, ["    [REDACTED]", "  password: |\n    [REDACTED]"])
+        os.makedirs(os.path.join(self.work, "s10"))
+        with open(os.path.join(self.work, "s10", "group-1.json"), "w", encoding="utf-8") as f:
+            json.dump({"findings": [dict(cands[0], id="a" * 16)], "precheck": [], "ranges": []}, f)
+        self.run_hook(handback("security-scan:s10", 'ID: %s\nCORRECTED: code_snippet: the value -> "%s"\n' % ("a" * 16, pw)))
+        self.assertEqual(self.rec()["text"].splitlines()[1], 'CORRECTED: code_snippet: the value -> "[REDACTED]"')
+        self.assertNotIn(pw, json.dumps(self.rec()))
+
     def test_hook_command_falls_back_to_python3(self):
         with open(os.path.join(os.path.dirname(HERE), "hooks", "hooks.json"), encoding="utf-8") as f:
             hooks = json.load(f)["hooks"]

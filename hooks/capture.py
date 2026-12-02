@@ -20,6 +20,7 @@ ARROW = re.compile(r"(?= -> )")
 FIELD = re.compile(r"\s*`?[A-Za-z_][\w.]*`?\s*")
 JSON_STRING = re.compile(r'"(?:\\.|[^"\\\n])*"')
 ID_LINE = re.compile(r"\s*ID:\s*(\S+)")
+MARK = "[REDACTED]"
 
 
 def marker_path():
@@ -84,7 +85,7 @@ def _correction(line):
 
 
 def _bundle_files(work_dir):
-    """{finding id: file} from the s6 and s10 bundles in work_dir; unreadable bundles are skipped."""
+    """{finding id: its record} from the s6 and s10 bundles in work_dir; unreadable bundles are skipped."""
     out = {}
     for sub in ("s6", "s10"):
         folder = os.path.join(work_dir, sub)
@@ -99,11 +100,61 @@ def _bundle_files(work_dir):
             recs = data.get("findings") if isinstance(data, dict) else data
             for r in recs if isinstance(recs, list) else []:
                 if isinstance(r, dict) and isinstance(r.get("id"), str) and isinstance(r.get("file"), str):
-                    out[r["id"]] = r["file"]
+                    out[r["id"]] = r
     return out
 
 
-def _mask_reply(raw, files=None):
+def _source_reader(work_dir):
+    """A cached function (file, commit) -> [(source line, its whole-file mask)] of the target named in
+    <work_dir>/scan-prep.json, None for a file it cannot read; None when there is no target."""
+    try:
+        with open(os.path.join(work_dir, "scan-prep.json"), encoding="utf-8") as f:
+            target = json.load(f).get("target_path")
+    except (OSError, ValueError, RecursionError, AttributeError):
+        return None
+    if not isinstance(target, str) or not os.path.isdir(target):
+        return None
+    from check_snippets_match_source import _commit_text, _read_source, _real_under, _split_lines
+    from redact import mask_lines
+    cache = {}
+
+    def read(rel, commit=None):
+        if (rel, commit) not in cache:
+            text = None
+            try:
+                if isinstance(commit, str) and commit:
+                    text = _commit_text(target, commit, rel)
+                else:
+                    full = _real_under(target, rel)
+                    text = _read_source(full) if full is not None and os.path.isfile(full) else None
+            except OSError:
+                pass
+            lines = _split_lines(text) if text is not None else None
+            cache[(rel, commit)] = list(zip(lines, mask_lines(lines, rel))) if lines else None
+        return cache[(rel, commit)]
+    return read
+
+
+def _mask_snippet(snippet, rec, read):
+    """snippet with each line that is a line of rec's file (its cited lines first) replaced by that line as the
+    whole file masks it; unchanged when the file cannot be read."""
+    rel = rec.get("file") if isinstance(rec, dict) else None
+    src = read(rel, rec.get("commit")) if read and isinstance(rel, str) and isinstance(snippet, str) else None
+    if not src:
+        return snippet
+    lo, hi = rec.get("line_start"), rec.get("line_end")
+    lo = lo if isinstance(lo, int) and not isinstance(lo, bool) and lo >= 1 else 1
+    hi = hi if isinstance(hi, int) and not isinstance(hi, bool) and hi >= lo else len(src)
+    out = []
+    for line in snippet.split("\n"):
+        key = line.strip()
+        hit = next((m for raw, m in src[lo - 1:hi] + src if raw.strip() == key), False) if key else False
+        indent = line[:len(line) - len(line.lstrip())]
+        out.append(line if hit is False else indent + (MARK if hit is None else hit.strip()))
+    return "\n".join(out)
+
+
+def _mask_reply(raw, files=None, read=None):
     """Mask an s6/s10 reply as prose, except a CORRECTED line's head and JSON value: the value is decoded, its
     strings masked by the rules of the file of the finding its `ID:` block names (strictest rules when that file
     is unknown; a structural field's for token shapes only) and re-encoded."""
@@ -118,8 +169,15 @@ def _mask_reply(raw, files=None):
             continue
         head, prose, field, value, vtext = parts
         (masked, n), (prose, m) = mask_credentials(run, kind="prose"), mask_credentials(prose, kind="prose")
-        path = (files or {}).get(fid)
+        rec = (files or {}).get(fid)
+        path = rec.get("file") if isinstance(rec, dict) else rec
+        if field.split(".")[0] == "code_snippet":
+            snippet = _mask_snippet(value, rec, read)
+            k0, value = int(snippet != value), snippet
+        else:
+            k0 = 0
         value, k = mask_record({field.split(".")[0]: value}, path, None if path else "strict")
+        k += k0
         if k:
             body = vtext.rstrip("\r\n")
             vtext = json.dumps(next(iter(value.values())), ensure_ascii=False) + vtext[len(body):]
@@ -146,7 +204,7 @@ def _mask_json_text(raw):
     return masked, hit[0] + n
 
 
-def parse(agent_type, raw, files=None):
+def parse(agent_type, raw, files=None, read=None):
     from redact import mask_credentials, mask_record
     injection, hit = [], 0
     for m in INJECTION.findall(raw):
@@ -164,6 +222,10 @@ def parse(agent_type, raw, files=None):
             except ValueError:
                 parsed = None
             if isinstance(parsed, dict):
+                for item in (parsed.get("candidates") or []) + [c.get("record") for c in parsed.get("checks") or []
+                                                                if isinstance(c, dict)]:
+                    if isinstance(item, dict) and "code_snippet" in item:
+                        item["code_snippet"] = _mask_snippet(item["code_snippet"], item, read)
                 result, n = _mask_result(parsed, mask_record)
                 hit += n
                 status = "ok"
@@ -173,7 +235,7 @@ def parse(agent_type, raw, files=None):
         # JSON escapes can hide a credential from the line masker, so a parsed reply keeps only its masked result
         text = "".join("INJECTION: %s\n" % i for i in injection) + json.dumps(result, indent=2)
     else:
-        text, n = _mask_json_text(raw) if agent_type in JSON_AGENTS else _mask_reply(raw, files)
+        text, n = _mask_json_text(raw) if agent_type in JSON_AGENTS else _mask_reply(raw, files, read)
         hit += n
     return {"status": status, "injection": injection, "result": result, "text": text, "masked": hit > 0}
 
@@ -210,7 +272,7 @@ def record(work_dir, event, info):
     if info["transcript_path"]:
         rec["transcript_path"] = info["transcript_path"]
     if info["text"] and (event == "PreToolUse" or not rec["text"]):
-        new = parse(info["agent_type"], info["text"], _bundle_files(work_dir))
+        new = parse(info["agent_type"], info["text"], _bundle_files(work_dir), _source_reader(work_dir))
         new["masked"] = new["masked"] or rec["masked"]
         rec.update(new)
     tmp = path + ".tmp"
