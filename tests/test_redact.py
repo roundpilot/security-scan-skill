@@ -2178,12 +2178,11 @@ def _frozen_rows():
 
 PROBES = _frozen_rows()
 # rows a round has yet to fix, each failing until its fix lands (task-R-batch.md: each form's masked rows)
-PROBE_XFAIL = [(p, t) for f in ("F3", "F4", "F5") for p, t, s in _BATCH[f] if s]
-# accepted: forms deferred in task-R-fix2.md (positional credentials, initialisers, Terraform defaults, split
-# JSON pairs, whitespace .properties, list items, JS regex literals)
+PROBE_XFAIL = [(p, t) for f in ("F4", "F5") for p, t, s in _BATCH[f] if s]
+# accepted: forms deferred in task-R-fix2.md (positional credentials, initialisers, split JSON pairs, whitespace
+# .properties, list items, JS regex literals)
 PROBE_DEFERRED = [
     ('ecs/task.json', '        {\n          "name": "API_TOKEN",\n          "value": "%s"\n        },\n' % S),
-    ('src/a.tf', 'variable "db_password" {\n  default = "%s"\n}\n' % S),
     ('app.properties', 'db.password  %s' % S),
     ('config/app.json', '"args": ["--password", "%s"]' % S),
     ('src/main.rs', 'let password: String = String::from("%s");' % S),
@@ -2447,6 +2446,9 @@ class FrozenProbes(unittest.TestCase):
             _R("src/A.java", '@Value("${jwt.secret:a}") '), _R("src/A.java", "${jwt.secret:a} ", 'x = "', '"'),  # F1
             _R("db/init.sql", "ALTER USER a PASSWORD 'x' "), _R("db/init.sql", "SET PASSWORD FOR a = "),  # F2
             _R("app/m.py", "IDENTIFIED BY '", 'q = "', '"'), _R("app/m.py", "PASSWORD FOR ", 'q = "', '"'),
+            _R("main.tf", 'variable "db_password" { default = "x" }\n'), _R("main.tf", 'variable "db_password" {\n'),  # F3
+            _R("main.tf", '  default = "x"\n', 'variable "db_password" {\n', "}\n"),
+            ("main.tf", lambda n: _rep('variable "db_password" {\n', n // 2) + _rep("}\n", n // 2)),
         ])
 
     def test_context_line_keeps_each_rows_verdict(self):
@@ -2477,7 +2479,6 @@ class FrozenProbes(unittest.TestCase):
         path, text = _EV12
         self.assertEqual(_mask(path, text)[0], text.replace('"dev"', '"[REDACTED]"'))
 
-    @unittest.expectedFailure
     def test_terraform_default_ends_at_its_block(self):
         # task-R-batch.md F3: a sensitive variable's block ends at its matching }, so the next block's default stays
         text = 'variable "db_password" {\n  default = "%s"\n}\n' % S + _TF_REGION

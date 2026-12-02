@@ -53,6 +53,8 @@ _LEAD_CALL = re.compile(r"\s*([\w$.]+)[ \t]*\(")
 # a non-call lookup: process.env.NAME, process.env["NAME"], os.environ["NAME"], ENV["NAME"]
 _LEAD_ENV = re.compile(r"\s*(?:process\.env(?:\.\w+|\[[\"']\w+[\"']\])|(?:os\.)?environ\[[\"']\w+[\"']\]|ENV\[[\"']\w+[\"']\])")
 _ARG_SEP = re.compile(r"[ \t]*,[ \t]*")
+_TF_VAR = re.compile(r'\s*variable[ \t]+"([\w-]+)"[ \t]*\{')  # Terraform: variable "db_password" {
+_TF_DEFAULT = re.compile(r"\bdefault[ \t]*=[ \t]*")
 _JOIN = re.compile(r"[ \t]*(?:\+[ \t]*)?")
 # a log, print or option call may take a name and then prose: log.info("token", "was refreshed")
 _LOGGY = re.compile(r"(?:^|\.)(?:log\w*|\w*print\w*|echo|puts|warn\w*|info|debug|error|fatal|trace|notice|critical"
@@ -848,6 +850,11 @@ def _edits(ln, kind, after_call=None):
                 stop = bisect.bisect_left(stops, v)
                 if f < len(fallbacks) and (stop == len(stops) or fallbacks[f] < stops[stop]):
                     lit(ln.at[fallbacks[f]])
+        tf = _TF_VAR.match(t) if "variable" in t else None
+        if tf and _sensitive(tf.group(1), True):  # variable "db_password" { default = "x" }: up to its }
+            d = _TF_DEFAULT.search(t, tf.end(), ln.close_of(tf.end() - 1))
+            if d and d.end() in ln.at:
+                lit(ln.at[d.end()])
         lead, walked, callees = n - len(t.lstrip()), -1, {}
         for m in ln.names:  # props.put("password", "x"), define('DB_PASSWORD', 'x'): the literal arguments after it
             sp = ln.inner(m.start())
@@ -1099,8 +1106,8 @@ def value_lines(lines, i, kind, ln=None, comment=None, closes=None):
     of a `(` or `[` through its close, the lines of a triple-quoted or backtick string, or the `value:` line after
     `- name: NAME`. In code also the value a line ending in `NAME =`, `:=`, `=>` or a backslash, or holding only
     `NAME:`, leaves to the next line (_next_value), and the arguments after a call's name argument on its own line (a
-    lookup call's through its close). A bracket that never closes holds no lines. A mapping is no value: its lines are
-    judged by their own keys."""
+    lookup call's through its close), and the default lines of a Terraform `variable "NAME" {` block through its close.
+    A bracket that never closes holds no lines. A mapping is no value: its lines are judged by their own keys."""
     ln = ln or _Line(lines[i].rstrip("\r\n"), comment, _code(kind, lines[i]))
     line, after, closes = ln.text, range(i + 1, len(lines)), {} if closes is None else closes
     pair = _PAIR_NAME.match(line)
@@ -1119,6 +1126,14 @@ def value_lines(lines, i, kind, ln=None, comment=None, closes=None):
         if _LOOKUP.search(call.group(1) + "("):  # every literal through the call's close
             return ("lookup", None), list(range(i + 1, _close_line(lines, b, comment, closes, last=True) + 1))
         return ("arg", call.group(1)), [j]
+    tf = _TF_VAR.match(line) if code else None
+    if tf and _sensitive(tf.group(1), True):  # variable "db_password" {\n  default = "x"\n}: through its matching }
+        held = []
+        for j in range(i + 1, _close_line(lines, i, comment, closes) + 1):
+            if _TF_VAR.match(lines[j]):
+                break  # variable blocks do not nest; also keeps nested crafted blocks linear
+            held += [j] if _TF_DEFAULT.match(lines[j].lstrip()) else []
+        return ("default", None), held
     if code and _opens(_code_end(ln)):  # const API_TOKEN =\n "x";  API_KEY = \\n "a" \\n "b";  password:\n "x"
         return _next_value(lines, _next_line(lines, after), comment, closes)
     last = None
@@ -1191,6 +1206,10 @@ def _value_edits(ln, how, i):
         return [(sp[1], sp[2])] if sp in tops and not (_LOGGY.search(how[1]) and " " in t[sp[1]:sp[2]]) else []
     if how[0] == "lookup":  # a lookup call's literal arguments but its name
         return [(sp[1], sp[2]) for sp in tops if (i, sp[0]) != how[1]]
+    if how[0] == "default":  # a Terraform variable's default literal
+        d = _TF_DEFAULT.match(t, lead)
+        sp = ln.at.get(d.end()) if d else None
+        return [(sp[1], sp[2])] if sp in tops else []
     if how[0] == "next":  # a literal leading the line and those joined to it
         out, j = [], lead
         while j in ln.at and not ln.at[j][4] and j < ln.comment:
