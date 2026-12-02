@@ -7,6 +7,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "hooks"))
@@ -332,15 +333,11 @@ class CaptureTests(unittest.TestCase):
                    ("s10", 'ID: %s\nCORRECTED: code_snippet: x -> "API_KEY=%s"\n' % (py, s)),
                    ("s10", 'ID: %s\nCORRECTED: code_snippet: x -> "password: %s %s"\n' % ("f" * 16, s, s)),
                    ("s6", 'ID: %s\nVERDICT: TRUE_POSITIVE (confidence: 9/10) - DB_PASSWORD=%s\n' % (env, s))]
-        xfail = {9, 10}  # **ID:** and - ID: headers, fixed this round
         accepted = {12}  # a .py finding's unquoted value is code (an expression) and no target file is readable
         for i, (agent, text) in enumerate(replies):
             leaked = self.leaks(json.dumps(mod.parse("security-scan:" + agent, text, files)))
             with self.subTest(reply=i):
-                if i in xfail:
-                    self.assertTrue(leaked, "fixed: drop it from xfail")
-                elif i not in accepted:
-                    self.assertFalse(leaked)
+                self.assertEqual(leaked, i in accepted)
 
     def _probe_target(self, files):
         target = os.path.join(self.tmp.name, "target")
@@ -416,21 +413,38 @@ class CaptureTests(unittest.TestCase):
                   {"candidates": [good], "positive_controls": [1, None, {"code_snippet": "password: " + s, "file": "a.yml"}]},
                   [good], "str", 5, {"candidates": [{"file": "../../etc/passwd", "code_snippet": "x"}]},
                   {"candidates": [{"file": "config/app.yml", "code_snippet": "    " + s + "\n" * 5000}]}]
-        xfail = {1, 2, 3, 4, 6, 9}  # every dict with a snippet gets file masking, fixed this round
         accepted = {5}  # a `file` that is no path cannot be read, and a bare value line has no key to mask by
         for i, bad in enumerate(shapes):
             for agent in ("security-scan:s4", "security-scan:fix-check"):
-                leaked = self.leaks(json.dumps(mod.parse(agent, "```json\n" + json.dumps(bad) + "\n```", {}, read)))
+                out = mod.parse(agent, "```json\n" + json.dumps(bad) + "\n```", {}, read)
                 with self.subTest(shape=i, agent=agent):
-                    if i in xfail:
-                        self.assertTrue(leaked, "fixed: drop it from xfail")
-                    elif i not in accepted:
-                        self.assertFalse(leaked)
+                    self.assertEqual(self.leaks(json.dumps(out)), i in accepted)
+                    listed = isinstance(bad, dict) and all(isinstance(bad.get(k, []), list)
+                                                           for k in ("candidates", "checks", "positive_controls"))
+                    self.assertEqual(out["status"], "ok" if listed else "unparsed")
 
     def test_probe_deep_nesting(self):
         raw = "```json\n" + "[" * 5000 + "]" * 5000 + "\n```"
-        with self.assertRaises(RecursionError):  # fixed this round
-            mod.parse("security-scan:s4", raw, {}, None)
+        self.assertEqual(mod.parse("security-scan:s4", raw, {}, None)["status"], "unparsed")
+        self.run_hook(handback("security-scan:s4", raw))  # the capture is still written
+        self.assertEqual(self.rec()["status"], "unparsed")
+
+    def test_record_masked_by_file_masking_alone(self):
+        s = self.S
+        self._probe_target({"config/app.yml": "db:\n  password: |\n    %s\n" % s})
+        cand = {"file": "config/app.yml", "line_start": 3, "line_end": 3, "code_snippet": "    " + s}
+        out = mod.parse("security-scan:s4", "```json\n" + json.dumps({"candidates": [cand, {"title": "t"}]}) + "\n```",
+                        {}, mod._source_reader(self.work))
+        self.assertEqual([c.get("masked", False) for c in out["result"]["candidates"]], [True, False])
+
+    def test_size_checked_before_reading(self):
+        self._probe_target({"app.yml": "password: |\n  x\n"})
+        old = mod.MAX_SOURCE
+        mod.MAX_SOURCE = 10
+        self.addCleanup(setattr, mod, "MAX_SOURCE", old)
+        import check_snippets_match_source as chk
+        with mock.patch.object(chk, "_read_source", side_effect=AssertionError("read a file over the cap")):
+            self.assertIsNone(mod._source_reader(self.work)("app.yml"))
 
     def test_hook_command_falls_back_to_python3(self):
         with open(os.path.join(os.path.dirname(HERE), "hooks", "hooks.json"), encoding="utf-8") as f:

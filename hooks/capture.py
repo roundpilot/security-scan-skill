@@ -19,7 +19,7 @@ SAFE_ID = re.compile(r"^[A-Za-z0-9_-]+$")
 ARROW = re.compile(r"(?= -> )")
 FIELD = re.compile(r"\s*`?[A-Za-z_][\w.]*`?\s*")
 JSON_STRING = re.compile(r'"(?:\\.|[^"\\\n])*"')
-ID_LINE = re.compile(r"\s*ID:\s*(\S+)")
+ID_LINE = re.compile(r"\s*(?:[-*+]\s+|#+\s*)?(?:\*\*|__)?ID(?:\*\*|__)?:(?:\*\*|__)?\s*`?([\w-]+)")
 MARK = "[REDACTED]"
 MAX_SOURCE = 2 << 20
 
@@ -125,9 +125,10 @@ def _source_reader(work_dir):
             try:
                 if isinstance(commit, str) and commit:
                     text = _commit_text(target, commit, rel)
-                else:
+                else:  # a file over the cap is not read: its snippets are masked on their own
                     full = _real_under(target, rel)
-                    text = _read_source(full) if full is not None and os.path.isfile(full) else None
+                    ok = full is not None and os.path.isfile(full) and os.path.getsize(full) <= MAX_SOURCE
+                    text = _read_source(full) if ok else None
             except OSError:
                 pass
             # a file over the cap is not masked whole; its snippets are masked on their own
@@ -154,6 +155,25 @@ def _mask_snippet(snippet, rec, read):
         indent = line[:len(line) - len(line.lstrip())]
         out.append(line if hit is False else indent + (MARK if hit is None else hit.strip()))
     return "\n".join(out)
+
+
+def _mask_snippets(value, read):
+    """Mask every code_snippet in a parsed reply (a string or a list of strings) against its record's file, at any
+    depth; a record changed gets "masked": true. Returns how many records changed."""
+    if isinstance(value, list):
+        return sum(_mask_snippets(v, read) for v in value)
+    if not isinstance(value, dict):
+        return 0
+    hit, snip = 0, value.get("code_snippet")
+    if isinstance(snip, str):
+        new = _mask_snippet(snip, value, read)
+    elif isinstance(snip, list):
+        new = [_mask_snippet(x, value, read) if isinstance(x, str) else x for x in snip]
+    else:
+        new = snip
+    if new != snip:
+        value["code_snippet"], value["masked"], hit = new, True, 1
+    return hit + sum(_mask_snippets(v, read) for k, v in value.items() if k != "code_snippet")
 
 
 def _mask_reply(raw, files=None, read=None):
@@ -213,33 +233,31 @@ def parse(agent_type, raw, files=None, read=None):
         masked, n = mask_credentials(m, kind="prose")
         injection.append(masked)
         hit += n
-    result, status = None, "unparsed"
+    result, status, unlisted = None, "unparsed", None
     if NOT_READ.fullmatch(raw):
         status = "input-not-read"
     elif agent_type in JSON_AGENTS:
         blocks = FENCE.findall(raw)
-        if len(blocks) == 1:
-            try:
-                parsed = json.loads(blocks[0])
-            except ValueError:
-                parsed = None
+        try:
+            parsed = json.loads(blocks[0]) if len(blocks) == 1 else None
+            hit += _mask_snippets(parsed, read)
             lists = ("candidates", "checks", "positive_controls")
             if isinstance(parsed, dict) and all(isinstance(parsed.get(k, []), list) for k in lists):
-                items = parsed.get("candidates", []) + [c.get("record") for c in parsed.get("checks", [])
-                                                        if isinstance(c, dict)]
-                for item in items:
-                    if isinstance(item, dict) and isinstance(item.get("code_snippet"), str):
-                        snippet = _mask_snippet(item["code_snippet"], item, read)
-                        hit += snippet != item["code_snippet"]
-                        item["code_snippet"] = snippet
                 result, n = _mask_result(parsed, mask_record)
-                hit += n
                 status = "ok"
+            elif parsed is not None:  # malformed lists: unparsed, its records still masked against their files
+                unlisted, n = mask_record(parsed)
+            else:
+                n = 0
+            hit += n
+        except (ValueError, RecursionError):  # not JSON, or nested too deep to walk
+            result, unlisted = None, None
     elif VERDICT.search(raw):
         status = "ok"
-    if result is not None:
+    if result is not None or unlisted is not None:
         # JSON escapes can hide a credential from the line masker, so a parsed reply keeps only its masked result
-        text = "".join("INJECTION: %s\n" % i for i in injection) + json.dumps(result, indent=2)
+        text = "".join("INJECTION: %s\n" % i for i in injection) + json.dumps(
+            result if result is not None else unlisted, indent=2)
     else:
         text, n = _mask_json_text(raw) if agent_type in JSON_AGENTS else _mask_reply(raw, files, read)
         hit += n
