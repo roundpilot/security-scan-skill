@@ -30,7 +30,7 @@ sys.path.insert(0, HERE)
 from check_snippets_match_source import check_finding, skip_set  # noqa: E402
 from file_hash import hash_files  # noqa: E402
 from finding_id import chain_id, finding_id  # noqa: E402
-from prefilter import _confirmed, load_history  # noqa: E402
+from prefilter import _confirmed, _fixed, load_history  # noqa: E402
 import validate_findings  # noqa: E402
 
 SCHEMA = os.path.join(HERE, "findings.schema.json")
@@ -351,10 +351,12 @@ def apply(path, work_dir, memory_dir=None):
         ch["steps"], ch["id"] = steps, cid
     for r in rejected:
         r["duplicate_of"] = renames.get(r["duplicate_of"], r["duplicate_of"])
-    known = set().union(*(_confirmed(d) for d in docs))
+    conf, closed = [_confirmed(d) for d in docs], set()
+    for d, c in zip(docs, conf):  # a prior run's fixed id stays closed until a later run reports it again
+        closed = (closed - set(c)) | _fixed(d)
     # an id a fix-check confirmed fixed, or one a finding moved from, is not merely absent
-    run["apparently_fixed"] = sorted(known - {f["id"] for f in findings} - {x["id"] for x in run.get("fixed") or []}
-                                     - {f.get("moved_from") for f in findings})
+    run["apparently_fixed"] = sorted(set().union(*conf) - {f["id"] for f in findings} - closed
+                                     - {x["id"] for x in run.get("fixed") or []} - {f.get("moved_from") for f in findings})
 
     write_json(path, doc)
     with open(os.path.join(work_dir, LEDGER), "w", encoding="utf-8") as fh:

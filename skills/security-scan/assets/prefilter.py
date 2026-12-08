@@ -275,6 +275,13 @@ def _rejected(doc):
         if isinstance(rs, list) else {}
 
 
+def _fixed(doc):
+    """Ids one prior document's run.fixed lists."""
+    listed = doc["run"].get("fixed") if isinstance(doc.get("run"), dict) else None
+    return {e["id"] for e in listed if isinstance(e, dict) and isinstance(e.get("id"), str)} \
+        if isinstance(listed, list) else set()
+
+
 def _hashes(rec):
     """Cited (path, sha256) pairs, or None without usable evidence."""
     try:
@@ -320,10 +327,7 @@ def contested_ids(prior_docs, target_root):
     # an id a fix-check found fixed stays settled until a later run reports it again
     fixed_in = {}
     for j, d in enumerate(prior_docs):
-        listed = d["run"].get("fixed") if isinstance(d.get("run"), dict) else None
-        for entry in listed if isinstance(listed, list) else []:
-            if isinstance(entry, dict) and isinstance(entry.get("id"), str):
-                fixed_in[entry["id"]] = j
+        fixed_in.update((i, j) for i in _fixed(d))
     return {i for i in out if i not in fixed_in
             or any(i in conf[j] or i in rej[j] for j in range(fixed_in[i] + 1, len(prior_docs)))}
 

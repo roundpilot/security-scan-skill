@@ -368,6 +368,20 @@ class TestSkipAndHistory(Base):
         code, out, doc = self.apply("--history", mem)
         self.assertEqual((code, doc["run"]["apparently_fixed"]), (0, [gone]), out)
 
+    def test_apparently_fixed_leaves_out_an_earlier_runs_fixed_until_reported_again(self):
+        mem = os.path.join(self.tmp.name, "memory")
+        closed, back = (finding_id("app.py", "CWE-89", s) for s in ("closed", "back"))
+        # run 1 reports both, run 2's fix-checks fix both, run 3 reports back again
+        for n, (ids, fixed) in {1: ([closed, back], []), 2: ([], [closed, back]), 3: ([back], [])}.items():
+            os.makedirs(os.path.join(mem, "run-%d" % n))
+            recs = [finding(self.target, "CWE-89", i, 2, "x", id=i) for i in ids]
+            run = {"mode": "incremental", "fixed": [{"id": i, "title": "t", "reason": "guarded"} for i in fixed]}
+            with open(os.path.join(mem, "run-%d" % n, "findings.json"), "w", encoding="utf-8") as fh:
+                json.dump({"run": run, "findings": recs, "rejected": []}, fh)
+        self.reply("ID: %s\nVERIFIED\nID: %s\nVERIFIED\n" % (A_ID, B_ID))
+        code, out, doc = self.apply("--history", mem)
+        self.assertEqual((code, doc["run"]["apparently_fixed"]), (0, [back]), out)
+
     def test_fresh_mode_ignores_history(self):
         mem = os.path.join(self.tmp.name, "memory")
         os.makedirs(os.path.join(mem, "run-1"))
