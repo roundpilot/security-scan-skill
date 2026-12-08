@@ -210,8 +210,8 @@ class TestBlocks(Base):
                 self.assertEqual(doc["findings"], [self.a, self.b])
 
     def test_markdown_decoration_around_keywords(self):
-        rows = {"**ID:** x": "ID: x", "### ID: x": "ID: x", "- ID: x": "ID: x", "> __ID__: x": "ID: x",
-                "**VERDICT:** CONFIRMED": "VERDICT: CONFIRMED", "**VERIFIED**": "VERIFIED", "- VERIFIED": "VERIFIED",
+        rows = {"**ID:** x": "ID: x", "### ID: x": "ID: x", "- ID: x": "ID: x", "+ ID: x": "ID: x", "> __ID__: x": "ID: x",
+                "**VERDICT:** CONFIRMED": "VERDICT: CONFIRMED", "**VERIFIED**": "VERIFIED", "- VERIFIED": "VERIFIED", "+ VERIFIED": "VERIFIED",
                 "**VERIFIED.**": "VERIFIED.", "- VERIFIED.": "VERIFIED.",
                 "VERIFIED — all checks pass": "VERIFIED — all checks pass", "IDs: x": "IDs: x",
                 '**CORRECTED:** title: x -> "a_"': 'CORRECTED: title: x -> "a_"', "`CVSS:` 9.8": "CVSS: 9.8"}

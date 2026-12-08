@@ -38,7 +38,7 @@ SCHEMA = os.path.join(HERE, "findings.schema.json")
 AGENT = "security-scan:s10"
 LEDGER = "s10-applied.json"
 HEADER = re.compile(r"ID:\s*(.*)")
-ID =re.compile(r"\b[0-9a-f]{16}(?:-[0-9]+)?\b")
+ID = re.compile(r"\b[0-9a-f]{16}(?:-[0-9]+)?\b")
 ARROW = re.compile(r"(?= -> )")
 ID_INPUTS = {"file", "cwe", "sink_symbol"}
 CITES = {"file", "source_ref", "sink_ref", "also_seen_at"}

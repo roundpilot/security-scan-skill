@@ -241,7 +241,7 @@ class CaptureTests(unittest.TestCase):
         self.assertNotIn(pw, fancy["text"])
         # a decorated ID: header picks its finding's file rules: code keeps a form lookup the strictest rules mask
         files = {"pyid": {"id": "pyid", "file": "app/v.py"}}
-        for header in ("> **ID:** pyid", "`ID`: pyid"):
+        for header in ("> **ID:** pyid", "`ID`: pyid", "+ ID: pyid"):
             with self.subTest(header=header):
                 out = mod.parse("security-scan:s10", header + '\nCORRECTED: code_snippet: reads it -> '
                                 '"password = form_password"\n', files)
