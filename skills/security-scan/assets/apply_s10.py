@@ -31,15 +31,14 @@ from check_snippets_match_source import check_finding, skip_set  # noqa: E402
 from file_hash import hash_files  # noqa: E402
 from finding_id import chain_id, finding_id  # noqa: E402
 from prefilter import _confirmed, _fixed, load_history  # noqa: E402
+from reply_lines import plain  # noqa: E402
 import validate_findings  # noqa: E402
 
 SCHEMA = os.path.join(HERE, "findings.schema.json")
 AGENT = "security-scan:s10"
 LEDGER = "s10-applied.json"
 HEADER = re.compile(r"ID:\s*(.*)")
-# markdown decoration before a reply line's keyword and around it and its colon or full stop; what follows is never touched
-KEYWORD = re.compile(r"[\s*_#>`-]*(ID|VERDICT|CVSS|VERIFIED|CORRECTED|REJECTED)(?![A-Za-z0-9])[*_`]*(?:([:.])[*_`]*)?(?=\s|$)")
-ID = re.compile(r"\b[0-9a-f]{16}(?:-[0-9]+)?\b")
+ID =re.compile(r"\b[0-9a-f]{16}(?:-[0-9]+)?\b")
 ARROW = re.compile(r"(?= -> )")
 ID_INPUTS = {"file", "cwe", "sink_symbol"}
 CITES = {"file", "source_ref", "sink_ref", "also_seen_at"}
@@ -55,12 +54,6 @@ def _load(path):
 def _work(work_dir, name, default):
     path = os.path.join(work_dir, name)
     return _load(path) if os.path.exists(path) else default
-
-
-def plain(line):
-    """line with the markdown decoration around its leading keyword and colon removed (KEYWORD)."""
-    m = KEYWORD.match(line)
-    return m.group(1) + (m.group(2) or "") + line[m.end():] if m else line
 
 
 def blocks(text):

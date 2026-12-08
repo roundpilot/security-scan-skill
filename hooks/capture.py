@@ -11,7 +11,7 @@ sys.path.insert(0, os.path.join(ROOT, "skills", "security-scan", "assets"))
 
 PREFIX = "security-scan:"
 JSON_AGENTS = ("security-scan:s4", "security-scan:fix-check")
-VERDICT = re.compile(r"^(VERDICT:|VERIFIED\b|CORRECTED:|REJECTED:)", re.M)
+VERDICT = re.compile(r"VERDICT:|VERIFIED\b|CORRECTED:|REJECTED:")  # matched against a line's plain() form
 FENCE = re.compile(r"```json\s*\n(.*?)\n\s*```", re.S)
 INJECTION = re.compile(r"^INJECTION: (.+?)\s*$", re.M)
 NOT_READ = re.compile(r"\s*INPUT NOT READ: .+\s*")
@@ -19,7 +19,7 @@ SAFE_ID = re.compile(r"^[A-Za-z0-9_-]+$")
 ARROW = re.compile(r"(?= -> )")
 FIELD = re.compile(r"\s*`?[A-Za-z_][\w.]*`?\s*")
 JSON_STRING = re.compile(r'"(?:\\.|[^"\\\n])*"')
-ID_LINE = re.compile(r"\s*(?:[-*+]\s+|#+\s*)?(?:\*\*|__)?ID(?:\*\*|__)?:(?:\*\*|__)?\s*`?([\w-]+)")
+ID_LINE = re.compile(r"ID:\s*`?([\w-]+)")  # matched against a line's plain() form
 MARK = "[REDACTED]"
 MAX_SOURCE = 2 << 20
 
@@ -68,10 +68,9 @@ def _mask_result(result, mask_record):
     return out, count
 
 
-def _correction(line):
-    """(head, prose, field, value, value text) of a `CORRECTED: <field>: <prose> -> <JSON>` line, taking the
-    rightmost ` -> ` whose rest parses; None for any other line."""
-    s = line.lstrip()
+def _correction(s):
+    """(head, prose, field, value, value text) of a `CORRECTED: <field>: <prose> -> <JSON>` line in its plain()
+    form, taking the rightmost ` -> ` whose rest parses; None for any other line."""
     field, sep, rest = s[len("CORRECTED:"):].partition(":")
     if not (s.startswith("CORRECTED:") and sep and FIELD.fullmatch(field)):
         return None
@@ -80,8 +79,8 @@ def _correction(line):
             value = json.loads(rest[m.start() + 4:])
         except (ValueError, RecursionError):
             continue
-        head = line[:len(line) - len(s) + len("CORRECTED:") + len(field) + 1]
-        return head, rest[:m.start()], field.strip().strip("`"), value, rest[m.start() + 4:]
+        return s[:len("CORRECTED:") + len(field) + 1], rest[:m.start()], field.strip().strip("`"), value, \
+            rest[m.start() + 4:]
     return None
 
 
@@ -186,13 +185,15 @@ def _mask_snippets(value, read):
 def _mask_reply(raw, files=None, read=None):
     """Mask an s6/s10 reply as prose, except a CORRECTED line's head and JSON value: the value is decoded, its
     strings masked by the rules of the file of the finding its `ID:` block names (strictest rules when that file
-    is unknown; a structural field's for token shapes only) and re-encoded."""
+    is unknown; a structural field's for token shapes only) and re-encoded. Keywords are read undecorated."""
     from redact import mask_credentials, mask_record
+    from reply_lines import plain
     out, run, hit, fid = [], "", 0, None
     for line in raw.splitlines(keepends=True):
-        m = ID_LINE.match(line)
+        bare = plain(line.lstrip())
+        m = ID_LINE.match(bare)
         fid = m.group(1) if m else fid
-        parts = _correction(line)
+        parts = _correction(bare)
         if parts is None:
             run += line
             continue
@@ -235,6 +236,7 @@ def _mask_json_text(raw):
 
 def parse(agent_type, raw, files=None, read=None):
     from redact import mask_credentials, mask_record
+    from reply_lines import plain
     injection, hit = [], 0
     for m in INJECTION.findall(raw):
         masked, n = mask_credentials(m, kind="prose")
@@ -259,7 +261,7 @@ def parse(agent_type, raw, files=None, read=None):
             hit += n
         except (ValueError, RecursionError):  # not JSON, or nested too deep to walk
             result, unlisted = None, None
-    elif VERDICT.search(raw):
+    elif any(VERDICT.match(plain(line.strip())) for line in raw.splitlines()):
         status = "ok"
     if result is not None or unlisted is not None:
         # JSON escapes can hide a credential from the line masker, so a parsed reply keeps only its masked result

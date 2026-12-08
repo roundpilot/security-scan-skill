@@ -224,6 +224,30 @@ class CaptureTests(unittest.TestCase):
         self.assertEqual(got[3], lines[2])
         self.assertEqual(got[4], "CORRECTED: description: bad value -> token: [REDACTED]")
 
+    def test_decorated_replies_read_like_bare_ones(self):
+        rows = [("s10", "**ID:** a\n**VERIFIED**"), ("s10", "- VERIFIED"), ("s10", "**VERIFIED.**"),
+                ("s10", '**CORRECTED:** title: vague -> "New"'), ("s10", "**REJECTED:** unreachable"),
+                ("s6", "**VERDICT:** TRUE_POSITIVE (confidence: 8/10) — r"),
+                ("s6", "- VERDICT: FALSE_POSITIVE (confidence: 9/10) — r")]
+        for agent, row in rows:
+            with self.subTest(row=row):
+                self.assertEqual(mod.parse("security-scan:" + agent, row + "\n")["status"], "ok")
+        # a decorated CORRECTED value is masked by its field's rules, as the bare line's is
+        pw = "Zq7" + "mX93" + "kLp2" + "Wv8"
+        value = json.dumps("password: |\n    " + pw)
+        bare, fancy = (mod.parse("security-scan:s10", "ID: x\n%s code_snippet: wrong lines -> %s\n" % (head, value))
+                       for head in ("CORRECTED:", "**CORRECTED:**"))
+        self.assertEqual(fancy["text"], bare["text"])
+        self.assertNotIn(pw, fancy["text"])
+        # a decorated ID: header picks its finding's file rules: code keeps a form lookup the strictest rules mask
+        files = {"pyid": {"id": "pyid", "file": "app/v.py"}}
+        for header in ("> **ID:** pyid", "`ID`: pyid"):
+            with self.subTest(header=header):
+                out = mod.parse("security-scan:s10", header + '\nCORRECTED: code_snippet: reads it -> '
+                                '"password = form_password"\n', files)
+                self.assertEqual(out["text"].splitlines()[1],
+                                 'CORRECTED: code_snippet: reads it -> "password = form_password"')
+
     def test_corrections_masked_by_their_finding_file(self):
         for sub, body in (("s10", {"findings": [{"id": "envid", "file": ".env"}, {"id": "pyid", "file": "app/v.py"}],
                                    "precheck": [], "ranges": []}),
