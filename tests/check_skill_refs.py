@@ -126,6 +126,14 @@ def main():
                          "then exactly one of the three outcomes above"}
         if stage in blocks and blocks[stage] not in " ".join(agent.split()):
             problems.append("agents/%s lacks the every-reply `ID: <id>` block rule" % name)
+    # the release docs describe v1.4's rescans
+    with open(os.path.join(ROOT, "README.md"), encoding="utf-8") as fh:
+        readme = fh.read()
+    if "Runs are additive by default" in readme or "**Rescans are incremental.**" not in readme:
+        problems.append("README.md's Cross-Run Memory does not describe incremental rescans")
+    with open(os.path.join(ROOT, "RELEASE_NOTES.md"), encoding="utf-8") as fh:
+        if not next((line for line in fh if line.startswith("## ")), "").startswith("## v1.4 "):
+            problems.append("RELEASE_NOTES.md does not open with v1.4")
     for lens in sorted(glob.glob(os.path.join(SKILL_DIR, "references", "lenses", "*.md"))):
         with open(lens, encoding="utf-8") as fh:
             if "scan-prep.json" in fh.read():

@@ -1,5 +1,24 @@
 # Release notes
 
+## v1.4 (2026-12-08)
+
+- Installs as a Claude Code plugin; the bare skill folder no longer works.
+- Four scan agents can only Read, Grep and Glob: no shell, no writes.
+- A hook saves each agent's reply, credentials masked, for the stage scripts.
+- Scripts handle git, filtering, ids, assembly and verdicts the orchestrator used to type.
+- Agents read a compact `scope.json` of in-scope paths, not the full prep file.
+- A scan stops if started inside a target that has its own Claude settings.
+- Secrets found only in git history are reported with the commit holding them.
+- Rescans default to incremental: changed files, their callers and the lenses covering them.
+- Unchanged confirmed findings carry forward without being found again.
+- Fix-check agents test each affected finding: fixed, still present, gap or inconclusive.
+- A coverage ledger records which files were deep-dived, at which content hash.
+- Each rescan deep-dives never-covered files until every attack-surface file is covered.
+- A rescan with no changes and full coverage reports "No changes since run N".
+- Schema 1.2 adds incremental mode, commits, fix-check verdicts and cumulative coverage.
+- Reports show fix-check verdicts, fixed findings and cumulative coverage.
+- v1.3 history still loads; the first rescan after upgrading runs in full.
+
 ## v1.3 (2026-11-30)
 
 - Scans cover only the files git tracks or would add.
