@@ -19,7 +19,7 @@ SAFE_ID = re.compile(r"^[A-Za-z0-9_-]+$")
 ARROW = re.compile(r"(?= -> )")
 FIELD = re.compile(r"\s*`?[A-Za-z_][\w.]*`?\s*")
 JSON_STRING = re.compile(r'"(?:\\.|[^"\\\n])*"')
-ID_LINE = re.compile(r"ID:\s*`?([\w-]+)")  # matched against a line's plain() form
+ID_LINE = re.compile(r"ID:\s*[*_`]*([A-Za-z0-9-]*)")  # on a line's plain() form; no readable id gives ""
 MARK = "[REDACTED]"
 MAX_SOURCE = 2 << 20
 
