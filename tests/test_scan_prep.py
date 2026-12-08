@@ -548,6 +548,10 @@ class ScanPrepTests(unittest.TestCase):
         _git(root, "branch", "-D", branch)
         _gc(root)
         self.assertEqual(self._reach(root, f1), {f1["id"]: False})
+        # no lead matched, but the leads were cut short or there was no hash to match one: unknown, never fixed
+        self.assertEqual(self._reach(root, _prior(commit=sha, file="a.py", secret_hash8=None)), {f1["id"]: None})
+        with mock.patch.object(mod, "_history_leads", return_value=([], True)):
+            self.assertEqual(self._reach(root, f1), {f1["id"]: None})
         f2 = _prior(commit="0" * 40, file="b.py")
         self.assertEqual(self._reach(root, f2), {f2["id"]: False})
         self.assertEqual(self._reach(root, _prior(commit=None, secret_hash8=None)), {})

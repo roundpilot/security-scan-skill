@@ -351,7 +351,10 @@ def build(target: str, prior=None) -> dict:
         pinned = [f for f in prior if f.get("commit")]
         live = {str(f.get("id")): _commit_reachable(target, f["commit"]) for f in pinned}
         found = {str(f.get("id")): _lead_for(f, leads) for f in pinned}
-        doc["history_reachable"] = {i: live[i] or found[i] is not None for i in live}
+        hashed = {str(f.get("id")): isinstance(f.get("secret_hash8"), str) for f in pinned}
+        # no lead matched is no proof the secret left history when the leads were cut short or nothing could match
+        doc["history_reachable"] = {i: True if live[i] or found[i] is not None
+                                    else None if truncated or not hashed[i] else False for i in live}
         # an unreachable commit whose secret a lead still holds is re-pinned to the lead's commit
         doc["history_repin"] = {i: found[i]["commit"] for i in live if not live[i] and found[i] is not None}
     return doc
