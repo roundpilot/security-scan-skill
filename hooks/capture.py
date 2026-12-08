@@ -318,7 +318,7 @@ def main():
         with open(marker_path(), encoding="utf-8") as f:
             marker = json.load(f)
         work_dir = marker["work_dir"]
-        payload = json.loads(sys.stdin.read())
+        payload = json.loads(sys.stdin.buffer.read().decode("utf-8"))
         if marker.get("session_id") is not None and payload.get("session_id") != marker["session_id"]:
             return 0
         info = extract(payload)

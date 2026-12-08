@@ -4,6 +4,7 @@ import contextlib
 import io
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -53,7 +54,7 @@ class CaptureTests(unittest.TestCase):
         raw = payload if isinstance(payload, str) else json.dumps(payload)
         out = io.StringIO()
         old = sys.stdin
-        sys.stdin = io.StringIO(raw)
+        sys.stdin = io.TextIOWrapper(io.BytesIO(raw.encode("utf-8")), encoding="utf-8")
         try:
             with contextlib.redirect_stdout(out):
                 code = mod.main()
@@ -488,6 +489,20 @@ class CaptureTests(unittest.TestCase):
         commands = [h["command"] for event in hooks.values() for entry in event for h in entry["hooks"]]
         self.assertEqual(sorted(hooks), ["PreToolUse", "SubagentStop"])
         self.assertEqual(commands, ["python %s || python3 %s" % (script, script)] * 2)
+
+    def test_hook_process_keeps_utf8_text(self):
+        home = os.path.join(self.tmp.name, "home")
+        os.makedirs(os.path.join(home, ".claude", "security-scan"))
+        with open(os.path.join(home, ".claude", "security-scan", "active-run.json"), "w", encoding="utf-8") as f:
+            json.dump({"work_dir": self.work, "session_id": SID}, f)
+        text = "VERDICT: TRUE_POSITIVE (confidence: 8/10) — the ”café” route\n"
+        raw = json.dumps(handback("security-scan:s6", text), ensure_ascii=False).encode("utf-8")
+        script = os.path.join(os.path.dirname(HERE), "hooks", "capture.py")
+        p = subprocess.run([sys.executable, "-I", script], input=raw, capture_output=True,
+                           env=dict(os.environ, HOME=home, USERPROFILE=home))
+        self.assertEqual((p.returncode, p.stdout), (0, b""))
+        self.assertFalse(os.path.exists(os.path.join(self.work, "hook-errors.log")))
+        self.assertEqual(self.rec()["text"], text)
 
     def test_never_raises(self):
         self.run_hook("not json {{{")
