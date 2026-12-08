@@ -134,7 +134,7 @@ python -I skills/security-scan/assets/ledger.py update <work-dir>/ledger <work-d
 ```
 
 `update` writes `<work-dir>/ledger/ledger.json`, which s11 saves, and `<work-dir>/ledger-totals.json`,
-which every later assembler run reads for `coverage.deep_dived_total` and `attack_surface_total`.
+which every later assembler run reads for `coverage.deep_dived_total`, `attack_surface_total` and `files_examined`.
 It never writes `<memory-dir>`, so a scan that stops before s11 credits no coverage. Exit 2 names
 bad input: fix it and re-run.
 

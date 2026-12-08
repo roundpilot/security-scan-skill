@@ -178,7 +178,7 @@ One object recording what was actually scanned. Silent truncation reads as full 
 - `lenses_run` — string[]
 - `lenses_skipped` — object[], `{lens, reason}` per skipped lens
 - `files_in_scope` — int
-- `files_examined` — int
+- `files_examined` — int; distinct in-scope files this run's s4 agents read, from `ledger-totals.json`
 - `truncation_notes` — string[]; besides the orchestrator's, the assembler adds one per s5 collision suffix, one per s4 reply whose `held_back` is not empty (`s4: held back: <tally>`), and one each for failed s4, s6 and fix-check agents
 - `deep_dived_total` — int or null; required in 1.2; attack-surface files deep-dived at their current hash across runs, from the `ledger-totals.json` that `ledger.py update` writes (`orchestrator-rules.md`); null without it
 - `attack_surface_total` — int or null; required in 1.2; attack-surface files in scope (the coverage denominator), from the same file; null without it

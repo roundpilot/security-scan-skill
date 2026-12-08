@@ -324,9 +324,12 @@ class S6(Base):
     def test_ledger_totals_fill_coverage(self):
         self.s5([survivor("CWE-89", "run", 2)])
         self.reply(block(A))
-        self.write("ledger-totals.json", {"deep_dived_total": 3, "attack_surface_total": 8})
+        self.s4("a1", examined=2)
+        self.s4("a2", examined=2)  # both read app.py and lib.py: two distinct files, not four
+        self.write("ledger-totals.json", {"deep_dived_total": 3, "attack_surface_total": 8, "files_examined": 2})
         doc = self.assemble()
-        self.assertEqual((doc["coverage"]["deep_dived_total"], doc["coverage"]["attack_surface_total"]), (3, 8))
+        self.assertEqual((doc["coverage"]["deep_dived_total"], doc["coverage"]["attack_surface_total"],
+                          doc["coverage"]["files_examined"]), (3, 8, 2))
         self.assertEqual(errors(doc), [])
 
     def test_restored_history_finding_rehashed_at_its_repinned_commit(self):

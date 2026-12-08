@@ -19,8 +19,8 @@ in `overridden`) while an s6 rejection puts its prior id (s5's `moved` maps a mo
 run.fixed. A restored record whose fix_check has no `run` was carried by this run's fix-check; s5's
 `fixcheck_failed` ids add a truncation note, and its `fixcheck_unanswered` ids stop the assembly
 (exit 2); its `positive_controls` (an incremental run's unchanged prior controls) join the s4 ones.
-<work_dir>/ledger-totals.json (ledger.py update), when present, fills coverage.deep_dived_total and
-attack_surface_total.
+<work_dir>/ledger-totals.json (ledger.py update), when present, fills coverage.deep_dived_total,
+attack_surface_total and files_examined (distinct in-scope files the s4 agents read; else their own counts summed).
 
 s7.json is [{"survivor": id, "collapsed": [id, ...]}], applied per references/reporting.md (s7);
 s8.json lists the chains, each with ordered `steps` (finding ids), or is
@@ -263,7 +263,7 @@ def assemble(work_dir, run, merges, chains, positive_controls, coverage, s6_fail
                              "filtered": len(survivors) + len(restored) + len(fixchecked), "verified": verified,
                              "deduped": len(findings), "s10_skipped_unchanged": 0})
     totals = _work(work_dir, "ledger-totals.json", {})
-    cov.update((k, totals[k]) for k in ("deep_dived_total", "attack_surface_total") if k in totals)
+    cov.update((k, totals[k]) for k in ("deep_dived_total", "attack_surface_total", "files_examined") if k in totals)
     cov.setdefault("deep_dived_total", None)
     cov.setdefault("attack_surface_total", None)
     run = dict(run)
