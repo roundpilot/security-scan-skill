@@ -24,7 +24,8 @@ s5 would read as this run's: delete it before `scan_prep.py`. `scan_prep.py` exi
 error or an unreadable `--prior`: fix it and re-run (a last run whose `findings.json` cannot be
 read: run `additive`, without `--prior`). Exit 3 wrote nothing: the scan continues only
 after the user removes the listed keys from the target's git config or points it at a fresh
-clone, and `scan_prep.py` then exits 0. Never write `scan-prep.json` yourself.
+clone, and `scan_prep.py` then exits 0. Never write `scan-prep.json` yourself. Beside it,
+`scan_prep.py` writes `scope.json`, the compact copy whose path the s4, s6 and fix-check prompts give.
 
 **Active-run marker.** After `scan_prep.py` exits 0, write the marker
 `~/.claude/security-scan/active-run.json`. While it exists, the plugin's capture hook

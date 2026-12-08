@@ -23,7 +23,7 @@ confirm explicitly:
     you show that field can actually hold something sensitive in a real request — an error that
     names `username` or echoes an already-public route parameter is not a finding just because it
     named a field.
-  - A secret found only in git history comes from `history_leads` in `scan-prep.json`: you cannot
+  - A secret found only in git history comes from `history_leads` in `scope.json`: you cannot
     open the value, so judge it from its `classification` (`placeholder`, `test-key`, `template`
     and `empty` are not findings; `looks-live` is a lead) and its masked `context`, then report it
     as `agents/s4.md` describes. Working-tree files are judged as below.
@@ -64,7 +64,7 @@ Where to look first (non-exhaustive — reason beyond this list):
   unopened, but still check its `history_leads` entries.
 - `.gitignore` coverage gaps: does it list `.env`/`*.pem`/`*.key`/local-override files at all, and
   — separately — is a file matching one of those patterns already tracked despite the ignore rule
-  (`ignored_tracked` in `scan-prep.json`)? An ignore entry added after the first commit does not retroactively untrack
+  (`ignored_tracked` in `scope.json`)? An ignore entry added after the first commit does not retroactively untrack
   what's already there.
 - Security-relevant `TODO`/`FIXME`/`HACK`/`XXX` comments: grep case-insensitively, then filter for
   ones sitting next to auth, authz, crypto, or input-validation code — "TODO: add permission

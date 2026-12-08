@@ -96,8 +96,11 @@ def main():
             for gone in ("git -C", "check-ignore", "One finding is the minimum, not the target"):
                 if gone in agent:
                     problems.append("agents/s4.md still contains %s" % gone)
-            if "scan-prep.json" not in agent:
-                problems.append("agents/s4.md does not name scan-prep.json")
+        # agents read the compact scope.json; scan-prep.json is the scripts' file
+        if "scan-prep.json" in agent:
+            problems.append("agents/%s names scan-prep.json, not scope.json" % name)
+        if stage != "s10" and "`scope.json`" not in agent:
+            problems.append("agents/%s does not name scope.json" % name)
         if stage == "s10" and ("-> <value>" not in agent or "must parse as JSON" not in agent):
             problems.append("agents/s10.md lacks `-> <value>` or `must parse as JSON`")
         # prefilter.py parses `checks` and enforces the history and deleted-file rules the brief states
@@ -112,6 +115,10 @@ def main():
                          "then exactly one of the three outcomes above"}
         if stage in blocks and blocks[stage] not in " ".join(agent.split()):
             problems.append("agents/%s lacks the every-reply `ID: <id>` block rule" % name)
+    for lens in sorted(glob.glob(os.path.join(SKILL_DIR, "references", "lenses", "*.md"))):
+        with open(lens, encoding="utf-8") as fh:
+            if "scan-prep.json" in fh.read():
+                problems.append("lenses/%s names scan-prep.json, not scope.json" % os.path.basename(lens))
     for doc in [os.path.join(AGENTS, "%s.md" % s) for s in ("s4", "s6", "s10", "fix-check")] + [os.path.join(SKILL_DIR, "references", "orchestrator-rules.md")]:
         with open(doc, encoding="utf-8") as fh:
             if NOTICE not in fh.read():

@@ -247,6 +247,30 @@ class ScanPrepTests(unittest.TestCase):
         self.assertEqual(doc["target_path"], mod.canonical_path(root))
         self.assertEqual(subprocess.run([sys.executable, "-I", CLI], capture_output=True).returncode, 2)
 
+    def test_scope_json_for_agents(self):
+        # 43-character paths, the average of a real 759-file repo
+        files = [{"path": "apps/web/src/components/mod%02d/Widget%03d.tsx" % (i % 40, i),
+                  "class": ("code", "config", "test", "doc")[i % 4], "lines": 10, "sha256": "f" * 64} for i in range(759)]
+        lead = {"commit": "a" * 40, "path": ".env", "line": 1, "pattern": "credential-assignment", "length": 9,
+                "hash8": "0badf00d", "context": ["API_KEY=[REDACTED]"], "classification": "looks-live"}
+        doc = {"target_path": "C:/repo", "repo_slug": "repo-1", "git": True, "commit": "b" * 40, "dirty": False,
+               "files": files, "ignored_tracked": ["dist/app.js"], "lockfiles": [], "excluded_bundles": [],
+               "skipped_links": [], "unreadable": [], "history_leads": [lead], "history_leads_truncated": False,
+               "lens_starts": {"crypto": [files[0]["path"]], "iac": []}}
+        with tempfile.TemporaryDirectory() as out, mock.patch.object(mod, "build", return_value=doc):
+            self.assertEqual(mod.main(["scan_prep.py", out, "--out", out]), 0)
+            with open(os.path.join(out, "scope.json"), "rb") as fh:
+                raw = fh.read()
+            with open(os.path.join(out, "scan-prep.json"), encoding="utf-8") as fh:
+                prep = json.load(fh)
+        scope = json.loads(raw.decode("utf-8"))
+        self.assertLess(len(raw), 40000)
+        self.assertEqual(list(scope), ["target_path", "commit", "ignored_tracked", "history_leads", "lens_starts", "files"])
+        self.assertEqual(sorted(p for paths in scope["files"].values() for p in paths), sorted(_paths(prep)))
+        self.assertEqual(scope["files"]["test"][:2], [files[2]["path"], files[6]["path"]])
+        self.assertEqual(scope["history_leads"], [{k: v for k, v in lead.items() if k != "hash8"}])
+        self.assertNotIn(b"f" * 64, raw)
+
     def _history_repo(self, name, body, delete=True):
         root = self._tmp({"a.py": b"x = 1\n"})
         _write(root, name, body.encode())

@@ -156,7 +156,7 @@ check for upstream protections before reporting, require a concrete exploit for 
 don't stop at one finding per chunk.
 
 Each `description` starts `chunk: <name>` or `lens: <lens-name>`. The prompt gives the target root
-and the absolute paths of `scan-prep.json` and `survey-map.md`; for a sweep,
+and the absolute paths of `scope.json` and `survey-map.md`; for a sweep,
 `skills/security-scan/references/lenses/<name>.md`; for a chunk, its files, hypothesis and T-ids,
 and s0's prior-run context (settle contested). **For Java chunks**, also
 `skills/security-scan/references/framework-hints-java.md` and the matching framework block(s) — a
@@ -210,7 +210,7 @@ regardless of verdict). Full brief, decision rule, CVSS grammar: `agents/s6.md`.
 s10 — so the array always records that this stage looked.
 
 Dispatch one `security-scan:s6` agent per `s6/group-<k>.json`, in parallel; the prompt gives the
-target root and the absolute paths of the bundle, `scan-prep.json` and `survey-map.md`. Then run
+target root and the absolute paths of the bundle, `scope.json` and `survey-map.md`. Then run
 the s9 assembler once with empty s7 and s8 (`references/orchestrator-rules.md`): the
 `findings.json` it writes is the confirmed set s7 and s8 work from.
 

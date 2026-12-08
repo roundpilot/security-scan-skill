@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Do the git work up front and write scan-prep.json for the orchestrator and the scan agents.
+"""Do the git work up front and write scan-prep.json for the orchestrator and scripts, scope.json for the agents.
 
 Usage:
     scan_prep.py <target> --out <work_dir>
         [--prior <findings.json>]
-        Write <work_dir>/scan-prep.json. Exit 2 on a usage error, 3 when the target's git config
+        Write <work_dir>/scan-prep.json and scope.json. Exit 2 on a usage error, 3 when the target's git config
         could run commands (stdout: one "<scope> <key>" line each, nothing written).
 """
 from __future__ import annotations
@@ -357,6 +357,16 @@ def build(target: str, prior=None) -> dict:
     return doc
 
 
+def scope(doc: dict) -> dict:
+    """The agents' scope.json: target, commit, the small sections, then the in-scope paths by class; no hashes."""
+    files = {}
+    for f in doc["files"]:
+        files.setdefault(f["class"], []).append(f["path"])
+    return {"target_path": doc["target_path"], "commit": doc["commit"], "ignored_tracked": doc["ignored_tracked"],
+            "history_leads": [{k: v for k, v in l.items() if k != "hash8"} for l in doc["history_leads"]],
+            "lens_starts": doc["lens_starts"], "files": files}
+
+
 def main(argv):
     if (len(argv) not in (4, 6) or argv[2] != "--out" or (len(argv) == 6 and argv[4] != "--prior")
             or not os.path.isdir(argv[1])):
@@ -373,9 +383,11 @@ def main(argv):
         print("".join("%s %s\n" % pair for pair in exc.args[0]), end="")
         return 3
     os.makedirs(argv[3], exist_ok=True)
-    with open(os.path.join(argv[3], "scan-prep.json"), "w", encoding="utf-8", newline="\n") as fh:
-        json.dump(doc, fh, indent=2)
-        fh.write("\n")
+    # indent 0 keeps one path per line, short enough for an agent's Read
+    for name, data, indent in (("scan-prep.json", doc, 2), ("scope.json", scope(doc), 0)):
+        with open(os.path.join(argv[3], name), "w", encoding="utf-8", newline="\n") as fh:
+            json.dump(data, fh, indent=indent)
+            fh.write("\n")
     return 0
 
 

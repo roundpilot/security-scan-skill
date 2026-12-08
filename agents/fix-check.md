@@ -17,12 +17,12 @@ changed since, or a security-boundary file has. For each finding, show whether i
 path still works against the current code, and whether any other path reaches the same sink. The
 record describes the code as it was; judge only the code as it is now.
 
-**Inputs.** The dispatch gives you the absolute paths of your bundle, `scan-prep.json` and
+**Inputs.** The dispatch gives you the absolute paths of your bundle, `scope.json` and
 `survey-map.md`. Read each by the path the dispatch gives you; if one cannot be read, your whole
 reply is `INPUT NOT READ: <path>`. The bundle's `findings` holds at most five prior records and its
 `survey_map` names the map again. Use the map for orientation, never as a limit.
 
-**Scope.** `files` in `scan-prep.json` lists every in-scope file. A file absent from `files` is
+**Scope.** `files` in `scope.json` lists every in-scope file, by class. A file absent from `files` is
 out of scope (a git-ignored one, for example): never open it, even when a search lists it. The Grep
 tool skips tracked files that match an ignore pattern, so search the files `ignored_tracked` lists
 by path. A `build/` folder is attack surface unless a build manifest (`package.json`,
