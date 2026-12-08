@@ -13,7 +13,7 @@ assembles nothing: the id is printed as `re-dispatch: <ids>`, the replies it was
 counting for it (<work_dir>/s6-superseded.json) and no output is written. A survivor named in
 --s6-failed that still has no verdict becomes a LOW_CONFIDENCE rejection at s6 with a truncation
 note instead. Records s5 restored whole go into findings[] as they are, a history-only one re-hashed
-at its commit. Fix-check results: s5's `fixchecked` records enter findings[] (verified_by ["fix-check"]) for s10, its `fixed` entries
+at its commit (its hashes kept when that commit is gone). Fix-check results: s5's `fixchecked` records enter findings[] (verified_by ["fix-check"]) for s10, its `fixed` entries
 ({id, title, reason}) go to run.fixed, and a survivor carrying fix_check that s6 confirms keeps it (overridden when s5 listed it
 in `overridden`) while an s6 rejection puts its prior id (s5's `moved` maps a moved one back) in
 run.fixed. A restored record whose fix_check has no `run` was carried by this run's fix-check; s5's
@@ -120,9 +120,11 @@ def _verdicts(work_dir, ids, replies, failed=frozenset()):
 
 
 def _hash(f, target):
-    """Fill f's cited_file_hashes; ValueError naming its id when a cited file cannot be hashed."""
+    """Fill f's cited_file_hashes; ValueError naming its id when a cited file cannot be hashed, unless f is a
+    history finding that keeps the hashes it has."""
     err = _rehash(f, target)
-    if err:
+    # a history rewrite or a fresh clone can drop the commit object; the hashes taken there still stand
+    if err and not (f.get("commit") and f.get("cited_file_hashes")):
         raise ValueError("%s: cited_file_hashes: %s" % (f["id"], err))
 
 

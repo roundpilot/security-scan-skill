@@ -354,6 +354,21 @@ class S6(Base):
         self.assertNotEqual(at(old), at(new))
         self.assertEqual(byid(self.assemble())[A]["cited_file_hashes"], at(new))
 
+    def test_history_findings_keep_their_hashes_when_their_commit_is_gone(self):
+        gone, kept = "0" * 40, [{"path": "app.py", "sha256": "ab" * 32}]  # self.target is no git repo
+        carried = restored(self.target, "CWE-89", "run", 2, commit=gone, secret_hash8="0badf00d", cited_file_hashes=kept)
+        checked = restored(self.target, "CWE-78", "other", 6, commit=gone, secret_hash8="0badf00d", cited_file_hashes=kept,
+                           fix_check={"verdict": "inconclusive", "overridden": False, "reason": "rotation is outside"})
+        self.s5([], restored=[carried], fixchecked=[checked])
+        code, out = self.cli()
+        self.assertEqual(code, 0, out)
+        with open(self.out, encoding="utf-8") as fh:
+            self.assertEqual({f["id"]: f["cited_file_hashes"] for f in json.load(fh)["findings"]}, {A: kept, B: kept})
+        # with no hashes to keep it still fails
+        self.s5([], restored=[{k: v for k, v in carried.items() if k != "cited_file_hashes"}])
+        with self.assertRaisesRegex(ValueError, "%s: cited_file_hashes" % A):
+            self.assemble()
+
     def test_fixcheck_failed_carried_and_noted(self):
         self.s5([], restored=[restored(self.target, "CWE-89", "run", 2)], fixcheck_failed=[A])
         doc = self.assemble()
