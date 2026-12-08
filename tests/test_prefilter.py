@@ -179,6 +179,14 @@ class Fixes(unittest.TestCase):
             self.assertEqual(rej[0]["reason_code"], "HALLUCINATED_REF")
             self.assertEqual(rej[0]["reason"], "malformed record: " + field)
 
+    def test_malformed_ref_commit_and_class_types_rejected(self):
+        bad = [(f, v) for f in ("commit", "source_ref", "sink_ref", "vuln_class") for v in (["x"], {"a": 1})]
+        kept, rej = mod.apply_filters([cand(**{f: v}) for f, v in bad] + [cand(vuln_class=None)], FILES)
+        self.assertEqual(kept, [])
+        self.assertEqual([(r["reason_code"], r["reason"]) for r in rej],
+                         [("HALLUCINATED_REF", "malformed record: " + f) for f, _ in bad + [("vuln_class", None)]])
+        self.assertEqual(len(mod.apply_filters([cand(commit=None, source_ref=None)], FILES)[0]), 1)
+
     def test_malformed_rejections_validate(self):
         with open(os.path.join(ASSETS, "findings.schema.json"), encoding="utf-8") as fh:
             item = json.load(fh)["properties"]["rejected"]["items"]
@@ -270,6 +278,21 @@ class Cli(unittest.TestCase):
         self.assertEqual(p.returncode, 0, p.stderr)
         with open(os.path.join(tmp.name, "s5.json")) as fh:
             return tmp.name, json.load(fh), p.stdout
+
+    def test_list_or_dict_fields_never_crash_the_run(self):
+        bad = [cand(commit=["a" * 40]), cand(commit={"a": 1}), cand(vuln_class=["injection"]),
+               cand(sink_ref={"a": 1}), cand(source_ref=["src/a.py:5"])]
+        _, out, _ = self.run_cli([("a1", "ok", bad)])
+        self.assertEqual((out["survivors"], [r["reason_code"] for r in out["rejected"]]),
+                         ([], ["HALLUCINATED_REF"] * len(bad)))
+
+    def test_backslash_and_dot_slash_paths_normalised(self):
+        _, out, _ = self.run_cli([("a1", "ok", [cand(file="src\\a.py", source_ref=".\\src\\a.py:5",
+                                                     sink_ref="./src/a.py:10")])])
+        self.assertEqual(out["rejected"], [])
+        s = out["survivors"][0]
+        self.assertEqual((s["id"], s["file"], s["source_ref"], s["sink_ref"]),
+                         (PRIOR_ID, "src/a.py", "src/a.py:5", "src/a.py:10"))
 
     def test_failed_agent_reported(self):
         _, out, stdout = self.run_cli([("a1", "unparsed", ()), ("a2", "ok", [cand()])])

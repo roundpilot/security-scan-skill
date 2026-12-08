@@ -55,8 +55,14 @@ def load_candidates(work_dir):
                 or not isinstance(res.get("candidates"), list):
             failed.append(agent)
             continue
-        cands += [dict(c, agent=agent) for c in res["candidates"] if isinstance(c, dict)]
+        cands += [dict(c, agent=agent, **_slashed(c)) for c in res["candidates"] if isinstance(c, dict)]
     return cands, failed
+
+
+def _slashed(c):
+    """c's string file, source_ref and sink_ref with forward slashes and no leading ./ (app\\x.py is app/x.py)."""
+    return {k: re.sub(r"^\./", "", c[k].replace("\\", "/")) for k in ("file", "source_ref", "sink_ref")
+            if isinstance(c.get(k), str)}
 
 
 def _rej(c, code, reason):
@@ -88,7 +94,10 @@ def _malformed(c):
     for f in ("line_start", "line_end"):
         if not _int(c.get(f)):
             return f
-    return None
+    if not isinstance(c.get("vuln_class"), str):
+        return "vuln_class"
+    # a list or dict here is unhashable where s5 keys on it
+    return next((f for f in ("commit", "source_ref", "sink_ref") if not isinstance(c.get(f), (str, type(None)))), None)
 
 
 def _line(ref):
