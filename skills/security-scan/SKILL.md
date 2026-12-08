@@ -168,9 +168,9 @@ held — parameterized queries, CSRF protection, output encoding, an authz gate 
 
 ## 5. Pre-filter (s5)
 
-Mechanical, no extra reasoning — `prefilter.py` applies it to the captured s4 results. Nothing is
-discarded: each exclusion moves to `rejected[]` with the stated `reason_code`,
-`rejected_at_stage: "s5"`.
+Mechanical, no extra reasoning — `prefilter.py` applies it to the captured s4 results. Each
+exclusion moves to `rejected[]` with its `reason_code`, `rejected_at_stage: "s5"`; a fix-check
+drops its s4 re-find.
 
 - Test/mock/example/fixture path **unless** it reports a hardcoded credential or secret →
   `reason_code: TEST_PATH`.

@@ -45,8 +45,10 @@ python -I -c "import os;p=os.path.expanduser('~/.claude/security-scan/active-run
 `run.json` needs these `scan-prep.json` fields; print them rather than counting `files` by eye:
 
 ```bash
-python -I -c "import json,sys;d=json.load(open(sys.argv[1],encoding='utf-8'));print(json.dumps(dict(target_path=d['target_path'],repo_slug=d['repo_slug'],commit=d['commit'],dirty=d['dirty'],file_count=len(d['files']))))" "<work-dir>/scan-prep.json"
+python -I -c "import json,sys;d=json.load(open(sys.argv[1],encoding='utf-8'));print(json.dumps(dict(target_path=d['target_path'],repo_slug=d['repo_slug'],commit=d['commit'],dirty=d['dirty'],file_count=len(d['files']),history_leads_truncated=d['history_leads_truncated'],skipped_links=d['skipped_links'],unreadable=d['unreadable'])))" "<work-dir>/scan-prep.json"
 ```
+
+The last three are for `coverage.json`: when `history_leads_truncated` is true or `skipped_links` or `unreadable` lists a path, add a `truncation_notes` entry naming it.
 
 ## s1: `boundary-files.json`
 

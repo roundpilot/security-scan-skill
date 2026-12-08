@@ -71,12 +71,20 @@ def main():
                    "CLAUDE.local.md", "incremental"):
         if needle not in skill_text:
             problems.append("SKILL.md lacks %s" % needle)
+    # an s4 re-find a fix-check supersedes is not in rejected[]
+    if "Nothing is discarded" in " ".join(skill_text.split()):
+        problems.append("SKILL.md says s5 discards nothing")
     # the capture hook reads the marker the orchestrator writes
     with open(os.path.join(ROOT, "hooks", "capture.py"), encoding="utf-8") as fh:
         hook_marker = '"security-scan", "active-run.json"' in fh.read()
     with open(ORCH, encoding="utf-8") as fh:
-        if not hook_marker or MARKER not in fh.read():
-            problems.append("orchestrator-rules.md and hooks/capture.py disagree on %s" % MARKER)
+        orch = fh.read()
+    if not hook_marker or MARKER not in orch:
+        problems.append("orchestrator-rules.md and hooks/capture.py disagree on %s" % MARKER)
+    # scan_prep.py's truncation flags reach coverage.truncation_notes only through the orchestrator
+    for flag in ("`history_leads_truncated`", "`skipped_links`", "`unreadable`"):
+        if flag not in orch:
+            problems.append("orchestrator-rules.md lacks %s" % flag)
     for stage in ("s4", "s6", "s10", "fix-check"):
         name = "%s.md" % stage
         try:
@@ -92,10 +100,13 @@ def main():
                 problems.append("agents/%s lacks %s" % (name, needle))
         if "INPUT NOT READ: <path>" not in agent:
             problems.append("agents/%s lacks `INPUT NOT READ: <path>`" % name)
-        if stage == "s4":
-            for gone in ("git -C", "check-ignore", "One finding is the minimum, not the target"):
-                if gone in agent:
-                    problems.append("agents/s4.md still contains %s" % gone)
+        # s4 and s10 briefs speak to the agent itself, never to the orchestrator
+        gone = {"s4": ("git -C", "check-ignore", "One finding is the minimum, not the target",
+                       "Give a chunk-scoped agent", "Ask each s4 agent", "if working inline"),
+                "s10": ("Give each agent", "Prefix each record", "source windows")}
+        for text in gone.get(stage, ()):
+            if text in agent:
+                problems.append("agents/%s still contains %s" % (name, text))
         # agents read the compact scope.json; scan-prep.json is the scripts' file
         if "scan-prep.json" in agent:
             problems.append("agents/%s names scan-prep.json, not scope.json" % name)
