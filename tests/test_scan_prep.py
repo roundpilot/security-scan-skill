@@ -271,6 +271,31 @@ class ScanPrepTests(unittest.TestCase):
         self.assertEqual(scope["history_leads"], [{k: v for k, v in lead.items() if k != "hash8"}])
         self.assertNotIn(b"f" * 64, raw)
 
+    def test_scope_json_fits_one_read(self):
+        files = [{"path": "apps/web/src/components/mod%02d/Widget%03d.tsx" % (i % 40, i),
+                  "class": ("code", "config", "test", "doc")[i % 4], "lines": 10, "sha256": "f" * 64} for i in range(758)]
+        context = ['  "api": {', '    "base_url": "https://api.example.invalid/v1",', '    "API_KEY": "[REDACTED]",',
+                   '    "timeout": 30', "  },"]
+        leads = [{"commit": "%040x" % i, "path": "config/settings_%02d.json" % i, "line": 3, "length": 40,
+                  "pattern": "credential-assignment", "hash8": "%08x" % i, "context": context,
+                  "classification": "looks-live"} for i in range(74)]
+        lens = {k: [f["path"] for f in files[j::6][:50]] for j, k in enumerate(LENSES)}  # 300 entries
+        doc = {"target_path": "C:/repo", "repo_slug": "repo-1", "git": True, "commit": "b" * 40, "dirty": False,
+               "files": files, "ignored_tracked": ["dist/app.js"], "lockfiles": [], "excluded_bundles": [],
+               "skipped_links": [], "unreadable": [], "history_leads": leads, "history_leads_truncated": False,
+               "lens_starts": lens}
+        with tempfile.TemporaryDirectory() as out, mock.patch.object(mod, "build", return_value=doc):
+            self.assertEqual(mod.main(["scan_prep.py", out, "--out", out]), 0)
+            with open(os.path.join(out, "scope.json"), encoding="utf-8") as fh:
+                text = fh.read()
+        lines, scope = text.splitlines(), json.loads(text)
+        # the Read tool returns 2,000 lines and cuts a line at 2,000 characters
+        self.assertLess(len(lines), 2000)
+        self.assertLess(max(map(len, lines)), 2000)
+        self.assertEqual(list(scope), ["target_path", "commit", "ignored_tracked", "history_leads", "lens_starts", "files"])
+        self.assertEqual(sorted(p for paths in scope["files"].values() for p in paths), sorted(_paths(doc)))
+        self.assertEqual((scope["lens_starts"], len(scope["history_leads"])), (lens, 74))
+
     def _history_repo(self, name, body, delete=True):
         root = self._tmp({"a.py": b"x = 1\n"})
         _write(root, name, body.encode())

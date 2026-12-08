@@ -22,7 +22,8 @@ record describes the code as it was; judge only the code as it is now.
 reply is `INPUT NOT READ: <path>`. The bundle's `findings` holds at most five prior records and its
 `survey_map` names the map again. Use the map for orientation, never as a limit.
 
-**Scope.** `files` in `scope.json` lists every in-scope file, by class. A file absent from `files` is
+**Scope.** `files` in `scope.json` lists every in-scope file, by class. Read `scope.json` to its end, paging with
+`offset` if the Read tool stops early. A file absent from `files` is
 out of scope (a git-ignored one, for example): never open it, even when a search lists it. The Grep
 tool skips tracked files that match an ignore pattern, so search the files `ignored_tracked` lists
 by path. A `build/` folder is attack surface unless a build manifest (`package.json`,

@@ -112,6 +112,8 @@ def main():
             problems.append("agents/%s names scan-prep.json, not scope.json" % name)
         if stage != "s10" and "`scope.json`" not in agent:
             problems.append("agents/%s does not name scope.json" % name)
+        if stage != "s10" and "Read `scope.json` to its end" not in agent:
+            problems.append("agents/%s does not say to read scope.json to its end" % name)
         if stage == "s10" and ("-> <value>" not in agent or "must parse as JSON" not in agent):
             problems.append("agents/s10.md lacks `-> <value>` or `must parse as JSON`")
         # prefilter.py parses `checks` and enforces the history and deleted-file rules the brief states

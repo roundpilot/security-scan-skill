@@ -370,6 +370,18 @@ def scope(doc: dict) -> dict:
             "lens_starts": doc["lens_starts"], "files": files}
 
 
+def scope_text(value, inline=False):
+    """scope.json's JSON: dicts and lists one item per line (one path per line), a dict inside a list (a history
+    lead) on one line, so one Read of 2,000 lines holds a repo of about 1,500 paths."""
+    if isinstance(value, list):
+        items, ends = [scope_text(x, True) for x in value], "[]"
+    elif isinstance(value, dict) and not inline:
+        items, ends = [json.dumps(k) + ": " + scope_text(v) for k, v in value.items()], "{}"
+    else:
+        return json.dumps(value)
+    return ends[0] + "\n" + ",\n".join(items) + "\n" + ends[1] if items else ends
+
+
 def main(argv):
     if (len(argv) not in (4, 6) or argv[2] != "--out" or (len(argv) == 6 and argv[4] != "--prior")
             or not os.path.isdir(argv[1])):
@@ -386,11 +398,9 @@ def main(argv):
         print("".join("%s %s\n" % pair for pair in exc.args[0]), end="")
         return 3
     os.makedirs(argv[3], exist_ok=True)
-    # indent 0 keeps one path per line, short enough for an agent's Read
-    for name, data, indent in (("scan-prep.json", doc, 2), ("scope.json", scope(doc), 0)):
+    for name, text in (("scan-prep.json", json.dumps(doc, indent=2)), ("scope.json", scope_text(scope(doc)))):
         with open(os.path.join(argv[3], name), "w", encoding="utf-8", newline="\n") as fh:
-            json.dump(data, fh, indent=indent)
-            fh.write("\n")
+            fh.write(text + "\n")
     return 0
 
 
