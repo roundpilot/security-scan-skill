@@ -100,9 +100,11 @@ def main():
                 problems.append("agents/%s lacks %s" % (name, needle))
         if "INPUT NOT READ: <path>" not in agent:
             problems.append("agents/%s lacks `INPUT NOT READ: <path>`" % name)
-        # s4 and s10 briefs speak to the agent itself, never to the orchestrator
+        # briefs speak to the agent itself, never to the orchestrator
         gone = {"s4": ("git -C", "check-ignore", "One finding is the minimum, not the target",
                        "Give a chunk-scoped agent", "Ask each s4 agent", "if working inline"),
+                "s6": ("Give each verifying agent", "during verification too", "Ask the verifying agent",
+                       "the orchestrator re-dispatches", "continue to s7/s8"),
                 "s10": ("Give each agent", "Prefix each record", "source windows")}
         for text in gone.get(stage, ()):
             if text in agent:
