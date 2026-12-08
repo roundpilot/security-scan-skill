@@ -12,8 +12,8 @@ sink_ref and cited_file_hashes. A missing, repeated, shared, conflicting or unpa
 assembles nothing: the id is printed as `re-dispatch: <ids>`, the replies it was listed over stop
 counting for it (<work_dir>/s6-superseded.json) and no output is written. A survivor named in
 --s6-failed that still has no verdict becomes a LOW_CONFIDENCE rejection at s6 with a truncation
-note instead. Records s5 restored whole go into findings[] as they are. Fix-check results: s5's
-`fixchecked` records enter findings[] (verified_by ["fix-check"]) for s10, its `fixed` entries
+note instead. Records s5 restored whole go into findings[] as they are, a history-only one re-hashed
+at its commit. Fix-check results: s5's `fixchecked` records enter findings[] (verified_by ["fix-check"]) for s10, its `fixed` entries
 ({id, title, reason}) go to run.fixed, and a survivor carrying fix_check that s6 confirms keeps it (overridden when s5 listed it
 in `overridden`) while an s6 rejection puts its prior id (s5's `moved` maps a moved one back) in
 run.fixed. A restored record whose fix_check has no `run` was carried by this run's fix-check; s5's
@@ -231,7 +231,8 @@ def assemble(work_dir, run, merges, chains, positive_controls, coverage, s6_fail
                     grown.add(keep["id"])
     findings = [f for f in findings if f["id"] in by_id]
     for f in findings:
-        if f["id"] not in was_restored or f["id"] in grown:
+        # prefilter may have re-pinned a restored history finding to another commit
+        if f["id"] not in was_restored or f["id"] in grown or f.get("commit"):
             _hash(f, target)
     for r in rejected:
         r["duplicate_of"] = resolve(r["duplicate_of"])

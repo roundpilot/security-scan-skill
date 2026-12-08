@@ -329,6 +329,28 @@ class S6(Base):
         self.assertEqual((doc["coverage"]["deep_dived_total"], doc["coverage"]["attack_surface_total"]), (3, 8))
         self.assertEqual(errors(doc), [])
 
+    def test_restored_history_finding_rehashed_at_its_repinned_commit(self):
+        def git(*args):
+            return subprocess.run(["git", "-C", self.target, "-c", "core.autocrlf=false", "-c", "user.name=t",
+                                   "-c", "user.email=t@example.invalid"] + list(args),
+                                  check=True, capture_output=True, text=True).stdout.strip()
+        git("init", "-q")
+        git("add", "-A")
+        git("commit", "-qm", "old")
+        old = git("rev-parse", "HEAD")
+        with open(os.path.join(self.target, "app.py"), "ab") as fh:
+            fh.write(b"# rebased\n")
+        git("commit", "-qam", "new")
+        new = git("rev-parse", "HEAD")
+
+        def at(commit):
+            return [{"path": p, "sha256": h} for p, h in file_hash.hash_files(self.target, ["app.py"], commit)]
+        # prefilter's history_repin moved the restored record to new; its hashes are still old's
+        self.s5([], restored=[restored(self.target, "CWE-89", "run", 2, commit=new, secret_hash8="0badf00d",
+                                       cited_file_hashes=at(old))])
+        self.assertNotEqual(at(old), at(new))
+        self.assertEqual(byid(self.assemble())[A]["cited_file_hashes"], at(new))
+
     def test_fixcheck_failed_carried_and_noted(self):
         self.s5([], restored=[restored(self.target, "CWE-89", "run", 2)], fixcheck_failed=[A])
         doc = self.assemble()
