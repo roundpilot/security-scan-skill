@@ -853,6 +853,15 @@ class FixCheckRun(unittest.TestCase):
         self.assertNotIn("history_reachable", r)
         self.assertNotIn(FAKE_KEY, json.dumps(out))  # the hook masks captures; bundles are masked too
 
+    def test_fix_check_record_paths_read_as_repo_paths(self):
+        refreshed = {"file": "src\\a.py", "source_ref": ".\\src\\a.py:5", "sink_ref": "./src/a.py:14",
+                     "also_seen_at": ["src\\a.py:20"], "line_start": 14, "line_end": 15}
+        out = self.s5([], [check(PRIOR_ID, "still-present", refreshed)])
+        self.assertEqual(out["failed_fixcheck"], [])
+        (r,) = out["fixchecked"]
+        self.assertEqual((r["file"], r["source_ref"], r["sink_ref"], r["also_seen_at"]),
+                         ("src/a.py", "src/a.py:5", "src/a.py:14", ["src/a.py:20"]))
+
     def test_bad_reply_fails_the_agent_and_fixes_nothing(self):
         secret = dict(self.prior, commit="a" * 40, secret_hash8="deadbeef")
         cases = [("unparsed", [], None, None),

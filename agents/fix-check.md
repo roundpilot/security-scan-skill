@@ -57,8 +57,8 @@ citation stays as the bundle has it.
 
 **Records.** For `still-present`, `gap` and `inconclusive`, `record` is the bundle's record
 refreshed against the current code: `file`, `line_start`, `line_end`, `source_ref`, `sink_ref`,
-`sink_symbol`, `code_snippet` and `also_seen_at` cite the code as it is now (drop a location that
-no longer exists), and any other field the change made wrong is rewritten (`cwe` and `confidence`
+`sink_symbol`, `code_snippet` and `also_seen_at` cite the code as it is now, paths relative to the
+repo root with forward slashes (drop a location that no longer exists), and any other field the change made wrong is rewritten (`cwe` and `confidence`
 stay the bundle's). For `gap`, the record
 describes the new path: its `source_ref`, `description` and `exploit_scenario` are the new path's.
 `code_snippet` quotes the current lines exactly, a credential value written `[REDACTED]` as the

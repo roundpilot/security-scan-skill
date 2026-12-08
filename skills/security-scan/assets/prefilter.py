@@ -59,10 +59,17 @@ def load_candidates(work_dir):
     return cands, failed
 
 
+def _repo_path(p):
+    """p with forward slashes and no leading ./ (app\\x.py is app/x.py)."""
+    return re.sub(r"^\./", "", p.replace("\\", "/"))
+
+
 def _slashed(c):
-    """c's string file, source_ref and sink_ref with forward slashes and no leading ./ (app\\x.py is app/x.py)."""
-    return {k: re.sub(r"^\./", "", c[k].replace("\\", "/")) for k in ("file", "source_ref", "sink_ref")
-            if isinstance(c.get(k), str)}
+    """c's string file, source_ref and sink_ref, and the strings of a list also_seen_at, as _repo_path gives them."""
+    out = {k: _repo_path(c[k]) for k in ("file", "source_ref", "sink_ref") if isinstance(c.get(k), str)}
+    if isinstance(c.get("also_seen_at"), list):
+        out["also_seen_at"] = [_repo_path(x) if isinstance(x, str) else x for x in c["also_seen_at"]]
+    return out
 
 
 def _rej(c, code, reason):
@@ -448,6 +455,7 @@ def _check(item, sent, files):
     if verdict != "fixed":
         if not isinstance(rec, dict):
             return None
+        rec = dict(rec, **_slashed(rec))
         fields = REFRESH - FROZEN if prior.get("commit") else REFRESH
         rec = dict(prior, **{k: v for k, v in rec.items() if k in fields})
         if _malformed(rec) or not isinstance(rec.get("also_seen_at", []), list):
