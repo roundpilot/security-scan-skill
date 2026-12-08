@@ -209,6 +209,27 @@ class TestBlocks(Base):
                 self.assertIn("re-dispatch: %s %s" % (A_ID, B_ID), out.splitlines())
                 self.assertEqual(doc["findings"], [self.a, self.b])
 
+    def test_markdown_decoration_around_keywords(self):
+        rows = {"**ID:** x": "ID: x", "### ID: x": "ID: x", "- ID: x": "ID: x", "> __ID__: x": "ID: x",
+                "**VERDICT:** CONFIRMED": "VERDICT: CONFIRMED", "**VERIFIED**": "VERIFIED", "- VERIFIED": "VERIFIED",
+                "VERIFIED — all checks pass": "VERIFIED — all checks pass", "IDs: x": "IDs: x",
+                '**CORRECTED:** title: x -> "a_"': 'CORRECTED: title: x -> "a_"', "`CVSS:` 9.8": "CVSS: 9.8"}
+        self.assertEqual({r: mod.plain(r) for r in rows}, rows)
+        cases = {"bold": ('**ID:** {a}\n**VERIFIED**\n**ID:** {b}\n**CORRECTED:** title: vague -> "Login_"\n'
+                          '- `CORRECTED:` root_cause: vague -> "matches *"\n', ("Login_", "matches *")),
+                 "heading and list": ("### ID: {a}\n- VERIFIED\n- ID: {b}\nVERIFIED — all checks pass\n",
+                                      (self.b["title"], self.b["root_cause"]))}
+        for label, (text, fixed) in cases.items():
+            with self.subTest(label):
+                self.reset([self.a, self.b])
+                self.reply(text.format(a=A_ID, b=B_ID))
+                code, out, doc = self.apply()
+                self.assertEqual(code, 0, out)
+                self.assertNotIn("re-dispatch", out)
+                f = self.byid(doc)
+                self.assertEqual([f[i]["verification"]["verified_by"] for i in (A_ID, B_ID)], [["s6", "s10"]] * 2)
+                self.assertEqual((f[B_ID]["title"], f[B_ID]["root_cause"]), fixed)
+
     def test_corrected_value_scanned_from_the_right(self):
         self.reply("ID: %s\nCORRECTED: title: says a -> b -> \"Shell call -> injection\"\n"
                    "ID: %s\nCORRECTED: title: fine -> \"New\"\nCORRECTED: root_cause: vague -> not json\n" % (A_ID, B_ID))

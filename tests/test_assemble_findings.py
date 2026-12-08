@@ -155,6 +155,14 @@ class S6(Base):
         self.assertEqual({i: got[i] for i in (C, L, L + "-2", L + "-3")}, dict.fromkeys((C, L, L + "-2", L + "-3")))
         self.assertEqual(mod.parse_s6("VERDICT: TRUE_POSITIVE (confidence: 8/10) — r\nCVSS: %s\n" % CVSS), {})
 
+    def test_parse_markdown_decorated_blocks(self):
+        text = ("**ID:** %s\nVERDICT: first I traced the caller\n**VERDICT:** TRUE_POSITIVE (confidence: 8/10) — r\n"
+                "**CVSS:** `%s` (9.8 Critical)\n### ID: %s\n- VERDICT: FALSE_POSITIVE (confidence: 9/10) — allow-listed\n"
+                "- CVSS: %s — 4.3\n" % (A, CVSS, B, LOW))
+        self.assertEqual(mod.parse_s6(text), {
+            A: {"verdict": "TRUE_POSITIVE", "confidence": 8, "reason": "r", "cvss": CVSS},
+            B: {"verdict": "FALSE_POSITIVE", "confidence": 9, "reason": "allow-listed", "cvss": LOW}})
+
     def test_missing_block_listed_for_redispatch(self):
         self.s5([survivor("CWE-89", "run", 2), survivor("CWE-78", "other", 6), survivor("CWE-22", "third", 10)])
         self.reply(block(A) + block(B) + block(B))  # B repeated, C missing

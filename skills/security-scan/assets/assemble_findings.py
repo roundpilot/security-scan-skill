@@ -48,7 +48,7 @@ MIN_CONFIDENCE = 7
 S6_FAILED = "s6 could not verify (dispatch failed twice)"
 VERDICT = re.compile(r"VERDICT:\s*(TRUE_POSITIVE|FALSE_POSITIVE)\s*\(confidence:\s*([0-9]+(?:\.[0-9]+)?)\s*/\s*10\s*\)"
                      r"\s*(?:[—–-]+\s*)?(.*)")
-CVSS = re.compile(r"CVSS:\s*(CVSS:3\.1/AV:[NALP]/AC:[LH]/PR:[NLH]/UI:[NR]/S:[UC]/C:[NLH]/I:[NLH]/A:[NLH])")
+CVSS = re.compile(r"CVSS:3\.1/AV:[NALP]/AC:[LH]/PR:[NLH]/UI:[NR]/S:[UC]/C:[NLH]/I:[NLH]/A:[NLH]")
 CONTROL = ("title", "description", "file_refs")
 
 
@@ -61,14 +61,16 @@ class Pending(Exception):
 
 
 def parse_s6(text):
-    """{id: {verdict, confidence, reason, cvss}} per `ID:` block of one s6 reply; None for a repeated, shared or unparsable block."""
+    """{id: {verdict, confidence, reason, cvss}} per `ID:` block of one s6 reply (its last `VERDICT:` line); None for a
+    repeated, shared or unparsable block."""
     out = {}
     for fid, lines in blocks(text).items():
-        v = [VERDICT.fullmatch(s) for s in lines or [] if s.startswith("VERDICT:")]
-        c = [CVSS.fullmatch(s) for s in lines or [] if s.startswith("CVSS:")]
-        ok = len(v) == len(c) == 1 and v[0] and c[0] and float(v[0].group(2)) <= 10
-        out[fid] = {"verdict": v[0].group(1), "confidence": float(v[0].group(2)),
-                    "reason": v[0].group(3).strip(), "cvss": c[0].group(1)} if ok else None
+        last = [s for s in lines or [] if s.startswith("VERDICT:")][-1:]
+        v = VERDICT.fullmatch(last[0]) if last else None
+        c = [CVSS.search(s) for s in lines or [] if s.startswith("CVSS:")]
+        ok = v and len(c) == 1 and c[0] and float(v.group(2)) <= 10
+        out[fid] = {"verdict": v.group(1), "confidence": float(v.group(2)),
+                    "reason": v.group(3).strip(), "cvss": c[0].group(0)} if ok else None
     return out
 
 

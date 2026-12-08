@@ -37,6 +37,8 @@ SCHEMA = os.path.join(HERE, "findings.schema.json")
 AGENT = "security-scan:s10"
 LEDGER = "s10-applied.json"
 HEADER = re.compile(r"ID:\s*(.*)")
+# markdown decoration before a reply line's keyword and around it and its colon; what follows is never touched
+KEYWORD = re.compile(r"[\s*_#>`-]*(ID|VERDICT|CVSS|VERIFIED|CORRECTED|REJECTED)(?![A-Za-z0-9])[*_`]*(?:(:)[*_`]*)?(?=\s|$)")
 ID = re.compile(r"\b[0-9a-f]{16}(?:-[0-9]+)?\b")
 ARROW = re.compile(r"(?= -> )")
 ID_INPUTS = {"file", "cwe", "sink_symbol"}
@@ -55,10 +57,16 @@ def _work(work_dir, name, default):
     return _load(path) if os.path.exists(path) else default
 
 
+def plain(line):
+    """line with the markdown decoration around its leading keyword and colon removed (KEYWORD)."""
+    m = KEYWORD.match(line)
+    return m.group(1) + (m.group(2) or "") + line[m.end():] if m else line
+
+
 def blocks(text):
-    """{id: its non-blank lines} for one reply; None for an id whose block is repeated or shared."""
+    """{id: its non-blank lines, keywords undecorated} for one reply; None for an id whose block is repeated or shared."""
     found = []
-    for line in (raw.strip() for raw in text.splitlines()):
+    for line in (plain(raw.strip()) for raw in text.splitlines()):
         m = HEADER.match(line)
         if m and found and not found[-1][1]:  # a header right under a header shares its block
             found[-1][0].extend(ID.findall(m.group(1)))
@@ -90,7 +98,7 @@ def load_replies(work_dir):
 
 def verdict(lines):
     """("VERIFIED", None), ("REJECTED", reason) or ("CORRECTED", [bodies]); (None, None) unless exactly one outcome."""
-    v = [s for s in lines if re.fullmatch(r"VERIFIED\.?", s)]
+    v = [s for s in lines if re.fullmatch(r"VERIFIED[.:]?(?:\s.*)?", s)]
     c = [s[len("CORRECTED:"):].strip() for s in lines if s.startswith("CORRECTED:")]
     r = [s[len("REJECTED:"):].strip() for s in lines if s.startswith("REJECTED:")]
     if len(v) == 1 and not c and not r:
