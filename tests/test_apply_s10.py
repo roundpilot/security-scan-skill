@@ -212,12 +212,13 @@ class TestBlocks(Base):
     def test_markdown_decoration_around_keywords(self):
         rows = {"**ID:** x": "ID: x", "### ID: x": "ID: x", "- ID: x": "ID: x", "> __ID__: x": "ID: x",
                 "**VERDICT:** CONFIRMED": "VERDICT: CONFIRMED", "**VERIFIED**": "VERIFIED", "- VERIFIED": "VERIFIED",
+                "**VERIFIED.**": "VERIFIED.", "- VERIFIED.": "VERIFIED.",
                 "VERIFIED — all checks pass": "VERIFIED — all checks pass", "IDs: x": "IDs: x",
                 '**CORRECTED:** title: x -> "a_"': 'CORRECTED: title: x -> "a_"', "`CVSS:` 9.8": "CVSS: 9.8"}
         self.assertEqual({r: mod.plain(r) for r in rows}, rows)
         cases = {"bold": ('**ID:** {a}\n**VERIFIED**\n**ID:** {b}\n**CORRECTED:** title: vague -> "Login_"\n'
                           '- `CORRECTED:` root_cause: vague -> "matches *"\n', ("Login_", "matches *")),
-                 "heading and list": ("### ID: {a}\n- VERIFIED\n- ID: {b}\nVERIFIED — all checks pass\n",
+                 "heading and list": ("### ID: {a}\n**VERIFIED.**\n- ID: {b}\nVERIFIED — all checks pass\n",
                                       (self.b["title"], self.b["root_cause"]))}
         for label, (text, fixed) in cases.items():
             with self.subTest(label):
